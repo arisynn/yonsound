@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>Backward wedge with a separate track boundary.</title>
+  <path d="M4 5.5 V18.5"/>
+  <path d="M17.85 5.7 C18.65 5.23 19.6 5.8 19.6 6.72 V17.28 C19.6 18.2 18.65 18.77 17.85 18.3 L9.35 13.16 C8.48 12.64 8.48 11.36 9.35 10.84 Z"/>
+</svg>

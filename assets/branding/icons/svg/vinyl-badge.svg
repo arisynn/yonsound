@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>YonSound vinyl badge</title>
+  <defs>
+    <linearGradient id="tile" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#283E54"/>
+      <stop offset="1" stop-color="#0D151F"/>
+    </linearGradient>
+    <linearGradient id="record" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#4D6B7D"/>
+      <stop offset=".58" stop-color="#283E54"/>
+      <stop offset="1" stop-color="#152333"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.3" y="1.3" width="21.4" height="21.4" rx="4.25" fill="url(#tile)" stroke="#547B96" stroke-width=".28"/>
+  <circle cx="12" cy="12" r="8.35" fill="url(#record)" stroke="#748FA1" stroke-width=".36"/>
+  <circle cx="12" cy="12" r="6.9" fill="none" stroke="#8CB4CE" stroke-opacity=".38" stroke-width=".24"/>
+  <circle cx="12" cy="12" r="5.55" fill="none" stroke="#9FB3BF" stroke-opacity=".35" stroke-width=".24"/>
+  <path d="M5.6 11 A6.5 6.5 0 0 1 11 5.6 M13 18.4 A6.5 6.5 0 0 0 18.4 13" fill="none"
+        stroke="#9FB3BF" stroke-width=".53" stroke-linecap="round"/>
+  <circle cx="12" cy="12" r="3.55" fill="#8CB4CE"/>
+  <path d="M8.9 12.5 C10.35 11.35 11.6 11.65 12.9 12.5 S14.8 13.35 15.25 13.15" fill="none"
+        stroke="#C6D4DB" stroke-opacity=".8" stroke-width=".42" stroke-linecap="round"/>
+  <circle cx="12" cy="12" r="1.02" fill="#0D151F" stroke="#F0F6FA" stroke-width=".24"/>
+</svg>

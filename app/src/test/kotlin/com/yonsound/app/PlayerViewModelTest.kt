@@ -1,0 +1,482 @@
+package com.yonsound.app
+
+import com.yonsound.app.state.PlayerViewModel
+import com.yonsound.app.state.artistCreditMatches
+import com.yonsound.app.ui.home.buildExploreArtists
+import com.yonsound.app.ui.home.extractPrimaryArtistName
+import com.yonsound.app.ui.player.updateContiguousLyricSelection
+import com.yonsound.app.ui.theme.FontPreference
+import com.yonsound.app.ui.theme.YonsoundSansFontFamily
+import com.yonsound.app.ui.theme.yonsoundTypographyFor
+import com.yonsound.app.update.ReleaseAssetMeta
+import com.yonsound.app.update.parseReleaseChangelog
+import com.yonsound.app.update.parseRequiredUpdateFromFields
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.yonsound.engine.api.AlbumItem
+import com.yonsound.engine.api.ArtistItem
+import com.yonsound.engine.api.ArtistProfile
+import com.yonsound.engine.api.AudioQuality
+import com.yonsound.engine.api.AuthState
+import com.yonsound.engine.api.DiscoverFeed
+import com.yonsound.engine.api.EngineEvent
+import com.yonsound.engine.api.EngineFlags
+import com.yonsound.engine.api.HomeRecommendations
+import com.yonsound.engine.api.LibraryState
+import com.yonsound.engine.api.ListeningEvent
+import com.yonsound.engine.api.PlaybackContextType
+import com.yonsound.engine.api.PlaybackState
+import com.yonsound.engine.api.PlaylistItem
+import com.yonsound.engine.api.RadioMood
+import com.yonsound.engine.api.RepeatMode
+import com.yonsound.engine.api.RewindArtistStat
+import com.yonsound.engine.api.RewindPeriod
+import com.yonsound.engine.api.RewindSummary
+import com.yonsound.engine.api.TrackItem
+import com.yonsound.engine.api.YonsoundEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlayerViewModelTest {
+    @Test
+    fun showsOnlyTheLatestQueryEvenIfTheOldProviderFinishesLate() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val engine = FakeEngine()
+            val viewModel = ViewModelProvider.create(
+                store, viewModelFactory { initializer { PlayerViewModel(engine) } }
+            )[PlayerViewModel::class]
+            viewModel.changeQuery("awal")
+            advanceTimeBy(400)
+            viewModel.changeQuery("lama")
+            advanceTimeBy(400)
+            viewModel.changeQuery("baru")
+            assertTrue(viewModel.results.value.loading)
+            assertEquals(listOf("awal"), viewModel.results.value.tracks.map { it.title })
+            advanceTimeBy(400)
+            runCurrent()
+            assertEquals(listOf("awal", "lama", "baru"), engine.requested)
+            assertEquals(listOf("baru"), viewModel.results.value.tracks.map { it.title })
+            advanceTimeBy(1_000)
+            assertEquals(listOf("baru"), viewModel.results.value.tracks.map { it.title })
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun createsPlaylistAndTogglesLikedTrack() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val engine = FakeEngine()
+            val viewModel = ViewModelProvider.create(
+                store, viewModelFactory { initializer { PlayerViewModel(engine) } }
+            )[PlayerViewModel::class]
+            val track = TrackItem("id123456", "Lagu Baru", "Artis", durationMs = 2000L)
+            viewModel.createPlaylist("Favoritku")
+            viewModel.toggleLike(track)
+            runCurrent()
+            assertEquals(listOf("Favoritku"), engine.libraryState.value.playlists.map { it.title })
+            assertEquals(listOf("id123456"), engine.libraryState.value.likedTracks.map { it.id })
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun contiguousLyricSelectionFlowsWithoutGapsUpToFiveLines() {
+        var sel = updateContiguousLyricSelection(listOf(2, 3), 5)
+        assertEquals(listOf(2, 3, 4, 5), sel)
+
+        sel = updateContiguousLyricSelection(sel, 6)
+        assertEquals(listOf(2, 3, 4, 5, 6), sel)
+
+        // Adding a 6th consecutive line slides the 5-line window forward
+        sel = updateContiguousLyricSelection(sel, 7)
+        assertEquals(listOf(3, 4, 5, 6, 7), sel)
+
+        // Tapping a distant non-adjacent line resets cleanly so no gaps exist
+        sel = updateContiguousLyricSelection(sel, 15)
+        assertEquals(listOf(15), sel)
+
+        // Tapping an interior line trims downward
+        sel = updateContiguousLyricSelection(listOf(4, 5, 6, 7), 5)
+        assertEquals(listOf(4, 5), sel)
+    }
+
+    @Test
+    fun togglesAndPersistsAodSetting() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val engine = FakeEngine()
+            var persisted = true
+            val viewModel = ViewModelProvider.create(
+                store,
+                viewModelFactory {
+                    initializer {
+                        PlayerViewModel(
+                            engine = engine,
+                            initialAodEnabled = true,
+                            onPersistAodEnabled = { persisted = it }
+                        )
+                    }
+                }
+            )[PlayerViewModel::class]
+            assertTrue(viewModel.aodEnabled.value)
+            viewModel.setAodEnabled(false)
+            assertEquals(false, viewModel.aodEnabled.value)
+            assertEquals(false, persisted)
+            viewModel.setAodEnabled(true)
+            assertTrue(viewModel.aodEnabled.value)
+            assertTrue(persisted)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    private class FakeEngine : YonsoundEngine {
+        val requested = mutableListOf<String>()
+        val movedPairs = mutableListOf<Pair<Int, Int>>()
+        val playNextTracks = mutableListOf<TrackItem>()
+        var artistSearchResult: Result<List<ArtistItem>> = Result.success(emptyList())
+        var artistTracksResult: Result<List<TrackItem>> = Result.success(emptyList())
+        var artistProfileResult: Result<ArtistProfile>? = null
+        var discoverFeedResult: Result<DiscoverFeed> = Result.success(DiscoverFeed())
+        override val flags = MutableStateFlow(EngineFlags())
+        override val playbackState = MutableStateFlow(PlaybackState())
+        override val libraryState = MutableStateFlow(LibraryState())
+        override val authState = MutableStateFlow(AuthState())
+        override val listeningHistory = MutableStateFlow<List<ListeningEvent>>(emptyList())
+        override val events = MutableSharedFlow<EngineEvent>()
+
+        override suspend fun searchArtists(query: String, limit: Int): Result<List<ArtistItem>> = artistSearchResult
+
+        override suspend fun getArtistTracks(artist: ArtistItem, limit: Int): Result<List<TrackItem>> = artistTracksResult
+
+        override suspend fun getArtistProfile(artist: ArtistItem, limit: Int): Result<ArtistProfile> =
+            artistProfileResult ?: super.getArtistProfile(artist, limit)
+
+        override suspend fun getDiscoverFeed(forceRefresh: Boolean): Result<DiscoverFeed> = discoverFeedResult
+
+        override fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+            movedPairs += fromIndex to toIndex
+        }
+
+        override fun playNextInQueue(track: TrackItem) {
+            playNextTracks += track
+        }
+
+        override suspend fun searchTracks(query: String, limit: Int): Result<List<TrackItem>> {
+            requested += query
+            if (query == "lama") withContext(NonCancellable) { delay(650) }
+            return Result.success(listOf(TrackItem(query, query, "Artis", durationMs = 1000L)))
+        }
+
+        override suspend fun createPlaylist(title: String): Result<PlaylistItem> {
+            val item = PlaylistItem(id = "pl_1", title = title)
+            libraryState.value = libraryState.value.copy(playlists = libraryState.value.playlists + item)
+            return Result.success(item)
+        }
+
+        override suspend fun toggleLike(track: TrackItem): Boolean {
+            val current = libraryState.value.likedTracks
+            val exists = current.any { it.id == track.id }
+            libraryState.value = libraryState.value.copy(
+                likedTracks = if (exists) current.filterNot { it.id == track.id } else current + track
+            )
+            return !exists
+        }
+
+        override suspend fun initialize() = Unit
+        override suspend fun getRelatedTracks(trackId: String, limit: Int) = Result.success(emptyList<TrackItem>())
+        override suspend fun playTrack(
+            track: TrackItem,
+            queue: List<TrackItem>,
+            contextType: PlaybackContextType,
+            contextTitle: String?
+        ) = Unit
+        override suspend fun playQueue(
+            queue: List<TrackItem>,
+            startIndex: Int,
+            contextType: PlaybackContextType,
+            contextTitle: String?
+        ) = Unit
+        override fun pause() = Unit
+        override fun resume() = Unit
+        override fun stop() = Unit
+        override fun seekTo(positionMs: Long) = Unit
+        override fun skipNext() = Unit
+        override fun skipPrevious() = Unit
+        override fun addToQueue(track: TrackItem) = Unit
+        override fun removeFromQueue(index: Int) = Unit
+        override fun clearQueue() = Unit
+        override fun setShuffle(enabled: Boolean) = Unit
+        override fun setRepeatMode(mode: RepeatMode) = Unit
+        override fun setAudioQuality(quality: AudioQuality) = Unit
+        override fun setSkipSilence(enabled: Boolean) = Unit
+        override fun setSleepTimer(durationMinutes: Int?) = Unit
+        override suspend fun renamePlaylist(playlistId: String, newTitle: String) = Result.success(Unit)
+        override suspend fun deletePlaylist(playlistId: String) = Result.success(Unit)
+        override suspend fun addTrackToPlaylist(playlistId: String, track: TrackItem) = Result.success(Unit)
+        override suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) = Result.success(Unit)
+        override suspend fun importPublicPlaylist(urlOrId: String) = Result.failure<PlaylistItem>(UnsupportedOperationException())
+        override suspend fun saveYtMusicSession(cookieHeader: String, visitorData: String?) = Result.success(AuthState(isSignedIn = true))
+        override suspend fun syncYtMusicLibrary() = Result.success(0)
+        override suspend fun signOutYtMusic() = Unit
+        override fun getRewindSummary(period: RewindPeriod) = RewindSummary(period = period)
+        override fun release() = Unit
+    }
+
+    @Test
+    fun parseReleaseChangelogStripsMetadataChecksumsAndFormatsBullets() {
+        val raw = """
+            <!-- yonsound-min-version-code: 18 -->
+            ### Apa yang Baru di v0.4.0
+            - Tampilan **Liquid Glass** dengan animasi tekan
+            * Piringan vinyl dengan kilau cahaya berputar
+            - Perbaikan sinkronisasi `LRCLIB`
+
+            ### SHA-256 Checksums
+            ```
+            abc123 Yonsound-v0.4.0.apk
+            ```
+        """.trimIndent()
+
+        val parsed = parseReleaseChangelog(raw)
+        assertEquals(
+            "Apa yang Baru di v0.4.0\n" +
+                "• Tampilan Liquid Glass dengan animasi tekan\n" +
+                "• Piringan vinyl dengan kilau cahaya berputar\n" +
+                "• Perbaikan sinkronisasi LRCLIB",
+            parsed
+        )
+        assertNull(parseReleaseChangelog("<!-- yonsound-min-version-code: 18 -->"))
+    }
+
+    @Test
+    fun parseRequiredUpdateExtractsChangelogAndRespectsMinimumVersion() {
+        val assets = listOf(
+            ReleaseAssetMeta(
+                name = "Yonsound-v0.4.0.apk",
+                state = "uploaded",
+                size = 12_345_678L,
+                digest = "sha256:" + "a".repeat(64)
+            )
+        )
+        val body = "<!-- yonsound-min-version-code: 18 -->\n### Perubahan\n- Fitur Rekap Musik baru"
+
+        val required = parseRequiredUpdateFromFields(
+            tagName = "v0.4.0",
+            body = body,
+            draft = false,
+            prerelease = false,
+            assets = assets,
+            installedVersionCode = 17
+        )
+        assertEquals("v0.4.0", required?.tag)
+        assertEquals(18, required?.minimumVersionCode)
+        assertEquals("Perubahan\n• Fitur Rekap Musik baru", required?.releaseNotes)
+        assertEquals("a".repeat(64), required?.apkSha256)
+        assertNull(
+            parseRequiredUpdateFromFields(
+                tagName = "v0.4.0",
+                body = body,
+                draft = false,
+                prerelease = false,
+                assets = assets,
+                installedVersionCode = 18
+            )
+        )
+    }
+
+    @Test
+    fun buildExploreArtistsPrioritizesRewindThenRecentAndHomeTasteDeduplicated() {
+        val rewindArtists = listOf(
+            RewindArtistStat(artist = "Kunto Aji", playCount = 14, totalListenedMs = 3_000_000L, thumbnailUrl = "https://img/kunto.jpg"),
+            RewindArtistStat(artist = "Unknown Artist", playCount = 5, totalListenedMs = 500_000L)
+        )
+        val recent = listOf(
+            TrackItem("t1", "Rehat", "kunto aji", durationMs = 200_000L, thumbnailUrl = "https://img/rehat.jpg"),
+            TrackItem("t2", "Coffee", "beabadoobee", durationMs = 180_000L, thumbnailUrl = "https://img/coffee.jpg")
+        )
+        val homeRecs = HomeRecommendations(
+            forYouTracks = listOf(
+                TrackItem("t3", "Secukupnya", "Hindia", durationMs = 210_000L, thumbnailUrl = "https://img/hindia.jpg"),
+                TrackItem("t4", "Lantas", "Juicy Luicy", durationMs = 220_000L, thumbnailUrl = "https://img/juicy.jpg")
+            ),
+            mixes = listOf(
+                com.yonsound.engine.api.SmartMix(
+                    id = "m1",
+                    title = "Mix",
+                    subtitle = "",
+                    mood = RadioMood.MATCH,
+                    tracks = listOf(TrackItem("t5", "Perayaan Mati Rasa", "Nadin Amizah", durationMs = 230_000L, thumbnailUrl = "https://img/nadin.jpg"))
+                )
+            ),
+            isPersonalized = true
+        )
+
+        val artists = buildExploreArtists(rewindArtists, recent, homeRecs, limit = 10)
+        assertEquals(listOf("Kunto Aji", "beabadoobee", "Hindia", "Juicy Luicy", "Nadin Amizah"), artists.map { it.name })
+        assertEquals(listOf(true, true, false, false, false), artists.map { it.fromHistory })
+        assertEquals("https://img/kunto.jpg", artists.first().thumbnailUrl)
+        assertTrue(artistCreditMatches("Hindia, Feast", "hindia"))
+        assertTrue(!artistCreditMatches("Hindiani", "hindia"))
+    }
+
+    @Test
+    fun openArtistByNameResolvesExactMatchCachesAndDoesNotTriggerWrongArtist() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val engine = FakeEngine().apply {
+                artistSearchResult = Result.success(
+                    listOf(
+                        ArtistItem("UC_WRONG", "Kunto Aji Cover", null),
+                        ArtistItem("UC_KUNTO", "Kunto Aji", "https://img/kunto.jpg")
+                    )
+                )
+                artistTracksResult = Result.success(listOf(TrackItem("tr1", "Rehat", "Kunto Aji", durationMs = 200_000L)))
+            }
+            val viewModel = ViewModelProvider.create(
+                store, viewModelFactory { initializer { PlayerViewModel(engine) } }
+            )[PlayerViewModel::class]
+
+            viewModel.openArtistByName("Kunto Aji")
+            runCurrent()
+            val resolved = viewModel.artistCatalog.value
+            assertEquals("UC_KUNTO", resolved?.artist?.id)
+            assertEquals(listOf("Rehat"), resolved?.tracks?.map { it.title })
+            assertEquals(false, resolved?.loading)
+
+            // Reopening returns immediately from cache with loading == false
+            viewModel.closeArtist()
+            viewModel.openArtistByName("Kunto Aji")
+            val cachedState = viewModel.artistCatalog.value
+            assertEquals(false, cachedState?.loading)
+            assertEquals("UC_KUNTO", cachedState?.artist?.id)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun filtersInvalidArtistCreditsAndExtractsCleanPrimaryArtistName() {
+        assertEquals("Hindia", extractPrimaryArtistName("Hindia - Topic"))
+        assertEquals("Nadin Amizah", extractPrimaryArtistName("Nadin Amizah feat. Sal Priadi"))
+        assertEquals("Feast", extractPrimaryArtistName("Feast, Hindia"))
+        assertNull(extractPrimaryArtistName("Unknown Artist"))
+        assertNull(extractPrimaryArtistName("YouTube Music"))
+        assertNull(extractPrimaryArtistName("Various Artists"))
+        assertNull(extractPrimaryArtistName("   "))
+    }
+
+    @Test
+    fun opensFullArtistProfileBridgesQueueMovePlayNextAndDiscoverFeed() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val album = AlbumItem("MPREb_1", "Mantra Mantra", "Kunto Aji", "2018")
+            val track = TrackItem("tr1", "Rehat", "Kunto Aji", durationMs = 200_000L)
+            val artist = ArtistItem("UC_KUNTO", "Kunto Aji", "https://img/kunto.jpg")
+            val engine = FakeEngine().apply {
+                artistProfileResult = Result.success(
+                    ArtistProfile(
+                        artist = artist,
+                        bannerUrl = "https://img/banner.jpg",
+                        monthlyListeners = "4,1 jt pendengar bulanan",
+                        latestRelease = album,
+                        popularTracks = listOf(track),
+                        albums = listOf(album)
+                    )
+                )
+                discoverFeedResult = Result.success(
+                    DiscoverFeed(
+                        hotArtists = listOf(artist),
+                        hotSongs = listOf(track),
+                        hotAlbums = listOf(album)
+                    )
+                )
+            }
+            val viewModel = ViewModelProvider.create(
+                store, viewModelFactory { initializer { PlayerViewModel(engine) } }
+            )[PlayerViewModel::class]
+
+            runCurrent()
+            assertEquals(listOf("Kunto Aji"), viewModel.discoverFeed.value.hotArtists.map { it.name })
+            assertEquals(listOf("Rehat"), viewModel.discoverFeed.value.hotSongs.map { it.title })
+
+            viewModel.openArtist(artist)
+            runCurrent()
+            val profile = viewModel.artistCatalog.value
+            assertEquals("4,1 jt pendengar bulanan", profile?.monthlyListeners)
+            assertEquals("MPREb_1", profile?.latestRelease?.id)
+            assertEquals(1, profile?.albums?.size)
+
+            viewModel.moveQueueItem(3, 1)
+            viewModel.playNextInQueue(track)
+            assertEquals(listOf(3 to 1), engine.movedPairs)
+            assertEquals(listOf(track), engine.playNextTracks)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun fontPreferenceDefaultsToYonsoundAndSwitchesToSystem() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        var persisted: FontPreference? = null
+        try {
+            val engine = FakeEngine()
+            val viewModel = ViewModelProvider.create(
+                store,
+                viewModelFactory {
+                    initializer {
+                        PlayerViewModel(
+                            engine = engine,
+                            onPersistFontPreference = { persisted = it }
+                        )
+                    }
+                }
+            )[PlayerViewModel::class]
+
+            assertEquals(FontPreference.YONSOUND, viewModel.fontPreference.value)
+            assertEquals(YonsoundSansFontFamily, yonsoundTypographyFor(FontPreference.YONSOUND).bodyMedium.fontFamily)
+            assertEquals(androidx.compose.ui.text.font.FontFamily.Default, yonsoundTypographyFor(FontPreference.SYSTEM).bodyMedium.fontFamily)
+
+            viewModel.setFontPreference(FontPreference.SYSTEM)
+            assertEquals(FontPreference.SYSTEM, viewModel.fontPreference.value)
+            assertEquals(FontPreference.SYSTEM, persisted)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+}

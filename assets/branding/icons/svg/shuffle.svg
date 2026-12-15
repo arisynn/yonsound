@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>Two crossing tracks with a gap to keep the crossing readable.</title>
+  <path d="M3.25 6.5 H6.15 C8 6.5 8.95 7.65 10 9.1 M14 14.9 C15.05 16.35 16 17.5 17.85 17.5 H20.75"/>
+  <path d="M3.25 17.5 H6.15 C11.2 17.5 12.8 6.5 17.85 6.5 H20.75"/>
+  <path d="M18 3.75 L20.75 6.5 L18 9.25 M18 14.75 L20.75 17.5 L18 20.25"/>
+</svg>

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Vinyl and acoustic wave app icon</title>
+  <defs>
+    <linearGradient id="crest" gradientUnits="userSpaceOnUse" x1="29" y1="24" x2="78" y2="65">
+      <stop offset="0" stop-color="#F0F6FA"/>
+      <stop offset="0.53" stop-color="#C6D4DB"/>
+      <stop offset="1" stop-color="#8CB4CE"/>
+    </linearGradient>
+    <linearGradient id="resonance" gradientUnits="userSpaceOnUse" x1="73" y1="64" x2="25" y2="23">
+      <stop offset="0" stop-color="#C6D4DB"/>
+      <stop offset="0.46" stop-color="#8CB4CE"/>
+      <stop offset="1" stop-color="#748FA1"/>
+    </linearGradient>
+    <radialGradient id="backdrop" gradientUnits="userSpaceOnUse" cx="43" cy="38" r="66">
+      <stop offset="0" stop-color="#244666"/>
+      <stop offset="0.62" stop-color="#14283C"/>
+      <stop offset="1" stop-color="#0A131E"/>
+    </radialGradient>
+  </defs>
+  <defs>
+    <clipPath id="tile">
+      <rect width="512" height="512" rx="116"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <svg width="512" height="512" viewBox="12 12 84 84">
+      <path fill="url(#backdrop)" d="M0 0 H108 V108 H0 Z"/>
+      <path fill="url(#crest)" fill-rule="evenodd"
+            d="M23.896 58.9 H32 C36.45 58.9 37.72 51.42 40.14 45.4
+                C43.37 37.38 47.58 36.7 51.08 43.48 L58.26 57.34
+                C61.1 62.76 63.61 61.62 66.46 55.98 C69.9 49.16 72.64 44.25 77.88 44.25 H82.9
+                A30.5 30.5 0 0 0 23.896 58.9 Z M31.2 44.1 C34.8 34.6 44.6 28.7 54.45 29.15
+                C56.65 29.3 56.55 32.35 54.5 32.65 C45.8 32.65 37.8 37.7 34.45 45.05
+                C33.44 47.05 30.72 46.15 31.2 44.1 Z"/>
+      <path fill="url(#resonance)" fill-rule="evenodd" transform="rotate(180 54 54)"
+            d="M23.896 58.9 H32 C36.45 58.9 37.72 51.42 40.14 45.4
+                C43.37 37.38 47.58 36.7 51.08 43.48 L58.26 57.34
+                C61.1 62.76 63.61 61.62 66.46 55.98 C69.9 49.16 72.64 44.25 77.88 44.25 H82.9
+                A30.5 30.5 0 0 0 23.896 58.9 Z M31.2 44.1 C34.8 34.6 44.6 28.7 54.45 29.15
+                C56.65 29.3 56.55 32.35 54.5 32.65 C45.8 32.65 37.8 37.7 34.45 45.05
+                C33.44 47.05 30.72 46.15 31.2 44.1 Z"/>
+    </svg>
+  </g>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="114.5" fill="none"
+        stroke="#748FA1" stroke-opacity=".2" stroke-width="3"/>
+</svg>

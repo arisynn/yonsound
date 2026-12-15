@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>Over-ear headphones with rounded cups and a continuous headband.</title>
+  <path d="M4 14 V11.75 A8 8 0 0 1 20 11.75 V14"/>
+  <path d="M4 14 Q4 12.5 5.5 12.5 H6.5 Q8 12.5 8 14 V18.5 Q8 20 6.5 20 H5.5 Q4 20 4 18.5 Z"/>
+  <path d="M20 14 Q20 12.5 18.5 12.5 H17.5 Q16 12.5 16 14 V18.5 Q16 20 17.5 20 H18.5 Q20 20 20 18.5 Z"/>
+</svg>

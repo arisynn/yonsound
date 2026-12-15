@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>The playback loop with a numeral centered between the two tracks.</title>
+  <path d="M3.5 12 V9.5 Q3.5 6.65 6.5 6.65 H20.5 M17.3 3.5 L20.5 6.65 L17.3 9.8"/>
+  <path d="M20.5 12 V14.5 Q20.5 17.35 17.5 17.35 H3.5 M6.7 14.2 L3.5 17.35 L6.7 20.5"/>
+  <path d="M10.8 11 L12.25 9.65 V14.35"/>
+</svg>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>Quiet crescent with a single accent for the sleep timer.</title>
+  <path d="M11.6 3.6 A8.6 8.6 0 1 0 20.4 15.6 A7.4 7.4 0 0 1 11.6 3.6 Z"/>
+  <path fill="#9FB3BF" stroke="none" d="M19.9 6.75 A1.35 1.35 0 1 1 17.2 6.75 A1.35 1.35 0 1 1 19.9 6.75 Z"/>
+</svg>

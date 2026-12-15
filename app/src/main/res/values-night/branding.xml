@@ -1,0 +1,14 @@
+<resources>
+    <color name="brand_background">#0D151F</color>
+
+    <style name="Theme.Yonsound" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/brand_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.Yonsound.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/brand_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_transparent</item>
+        <item name="postSplashScreenTheme">@style/Theme.Yonsound</item>
+    </style>
+</resources>

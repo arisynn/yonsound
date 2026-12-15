@@ -1,0 +1,266 @@
+package com.yonsound.app
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.os.Bundle
+import android.util.LruCache
+import android.view.View
+import android.widget.RemoteViews
+import com.yonsound.engine.playback.YonsoundMediaService
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+/**
+ * Blue Mist home screen player widget for YonSound.
+ * Displays album cover artwork (when playing) or the YonSound wave emblem, and routes button taps
+ * via broadcast PendingIntents directly to the running YonsoundMediaService.
+ */
+class YonsoundWidgetProvider : AppWidgetProvider() {
+
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val title = prefs.getString(KEY_TITLE, "").orEmpty()
+        val artist = prefs.getString(KEY_ARTIST, "").orEmpty()
+        val artworkUrl = prefs.getString(KEY_ARTWORK_URL, "").orEmpty()
+        val isPlaying = prefs.getBoolean(KEY_IS_PLAYING, false)
+        val hasTrack = prefs.getBoolean(KEY_HAS_TRACK, false)
+        refreshWidgets(context, appWidgetManager, appWidgetIds, title, artist, artworkUrl, isPlaying, hasTrack)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        onUpdate(context, appWidgetManager, intArrayOf(appWidgetId))
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        when (intent.action) {
+            ACTION_WIDGET_STATE_CHANGED -> {
+                val title = intent.getStringExtra("title").orEmpty()
+                val artist = intent.getStringExtra("artist").orEmpty()
+                val artworkUrl = intent.getStringExtra("artworkUrl").orEmpty()
+                val isPlaying = intent.getBooleanExtra("isPlaying", false)
+                val hasTrack = intent.getBooleanExtra("hasTrack", false)
+
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_TITLE, title)
+                    .putString(KEY_ARTIST, artist)
+                    .putString(KEY_ARTWORK_URL, artworkUrl)
+                    .putBoolean(KEY_IS_PLAYING, isPlaying)
+                    .putBoolean(KEY_HAS_TRACK, hasTrack)
+                    .apply()
+
+                val manager = AppWidgetManager.getInstance(context)
+                val ids = manager.getAppWidgetIds(ComponentName(context, YonsoundWidgetProvider::class.java))
+                refreshWidgets(context, manager, ids, title, artist, artworkUrl, isPlaying, hasTrack)
+            }
+            ACTION_PLAY_PAUSE, ACTION_NEXT, ACTION_PREV -> {
+                val action = intent.action ?: return
+                val runningService = YonsoundMediaService.activeInstance
+                if (runningService != null) {
+                    runningService.handleWidgetCommand(action)
+                } else {
+                    val openApp = Intent(context, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    }
+                    runCatching { context.startActivity(openApp) }
+                }
+            }
+        }
+    }
+
+    private fun refreshWidgets(
+        context: Context,
+        manager: AppWidgetManager,
+        widgetIds: IntArray,
+        title: String,
+        artist: String,
+        artworkUrl: String,
+        isPlaying: Boolean,
+        hasTrack: Boolean
+    ) {
+        if (widgetIds.isEmpty()) return
+        val cachedArt = if (hasTrack && artworkUrl.startsWith("https://")) artworkCache.get(artworkUrl) else null
+        widgetIds.forEach { widgetId ->
+            updateWidget(context, manager, widgetId, title, artist, isPlaying, hasTrack, cachedArt)
+        }
+        if (hasTrack && artworkUrl.startsWith("https://") && cachedArt == null) {
+            val pendingResult = goAsync()
+            artworkExecutor.execute {
+                try {
+                    val fetched = fetchRoundedArtwork(context, artworkUrl)
+                    if (fetched != null) {
+                        artworkCache.put(artworkUrl, fetched)
+                        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        if (prefs.getString(KEY_ARTWORK_URL, "") == artworkUrl && prefs.getBoolean(KEY_HAS_TRACK, false)) {
+                            widgetIds.forEach { widgetId ->
+                                updateWidget(
+                                    context,
+                                    manager,
+                                    widgetId,
+                                    prefs.getString(KEY_TITLE, "").orEmpty(),
+                                    prefs.getString(KEY_ARTIST, "").orEmpty(),
+                                    prefs.getBoolean(KEY_IS_PLAYING, false),
+                                    true,
+                                    fetched
+                                )
+                            }
+                        }
+                    }
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+        }
+    }
+
+    private fun updateWidget(
+        context: Context,
+        manager: AppWidgetManager,
+        widgetId: Int,
+        title: String,
+        artist: String,
+        isPlaying: Boolean,
+        hasTrack: Boolean,
+        artworkBitmap: Bitmap?
+    ) {
+        val views = RemoteViews(context.packageName, R.layout.widget_yonsound_player)
+        views.setViewVisibility(R.id.widget_brand_tag, if (hasTrack) View.VISIBLE else View.GONE)
+        views.setTextViewText(
+            R.id.widget_title,
+            if (hasTrack && title.isNotBlank()) title else context.getString(R.string.app_name)
+        )
+        views.setTextViewText(
+            R.id.widget_artist,
+            if (hasTrack) artist else context.getString(R.string.widget_idle)
+        )
+        views.setImageViewResource(
+            R.id.widget_btn_play,
+            if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
+        )
+        if (hasTrack && artworkBitmap != null) {
+            views.setImageViewBitmap(R.id.widget_vinyl_icon, artworkBitmap)
+        } else {
+            views.setImageViewResource(R.id.widget_vinyl_icon, R.drawable.ic_widget_vinyl)
+        }
+
+        val width = manager.getAppWidgetOptions(widgetId).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+        views.setViewVisibility(R.id.widget_vinyl_icon, if (!hasTrack || width == 0 || width >= 180) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.widget_artist, if (!hasTrack || artist.isNotBlank()) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.widget_btn_prev, if (hasTrack) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.widget_btn_next, if (hasTrack) View.VISIBLE else View.GONE)
+        val playDescription = when {
+            !hasTrack -> R.string.widget_idle
+            isPlaying -> R.string.widget_pause
+            else -> R.string.widget_play
+        }
+        views.setContentDescription(R.id.widget_btn_play, context.getString(playDescription))
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            context,
+            100,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        views.setOnClickPendingIntent(R.id.widget_text_container, openPending)
+        views.setOnClickPendingIntent(R.id.widget_vinyl_icon, openPending)
+
+        views.setOnClickPendingIntent(
+            R.id.widget_btn_prev,
+            broadcastActionPendingIntent(context, ACTION_PREV, 101)
+        )
+        views.setOnClickPendingIntent(
+            R.id.widget_btn_play,
+            if (hasTrack) broadcastActionPendingIntent(context, ACTION_PLAY_PAUSE, 102) else openPending
+        )
+        views.setOnClickPendingIntent(
+            R.id.widget_btn_next,
+            broadcastActionPendingIntent(context, ACTION_NEXT, 103)
+        )
+
+        manager.updateAppWidget(widgetId, views)
+    }
+
+    private fun fetchRoundedArtwork(context: Context, artworkUrl: String): Bitmap? {
+        return runCatching {
+            val conn = (URL(artworkUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4_000
+                readTimeout = 4_000
+                instanceFollowRedirects = true
+            }
+            try {
+                if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+                val raw = conn.inputStream.use { BitmapFactory.decodeStream(it) } ?: return null
+                val sizePx = (48f * context.resources.displayMetrics.density).toInt().coerceIn(96, 192)
+                val radiusPx = sizePx * 0.24f
+                val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(out)
+                val clip = Path().apply {
+                    addRoundRect(RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat()), radiusPx, radiusPx, Path.Direction.CW)
+                }
+                canvas.clipPath(clip)
+                val minSide = minOf(raw.width, raw.height)
+                val srcX = (raw.width - minSide) / 2
+                val srcY = (raw.height - minSide) / 2
+                val srcRect = android.graphics.Rect(srcX, srcY, srcX + minSide, srcY + minSide)
+                val dstRect = RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat())
+                canvas.drawBitmap(raw, srcRect, dstRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                raw.recycle()
+                out
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    private fun broadcastActionPendingIntent(context: Context, action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(context, YonsoundWidgetProvider::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    companion object {
+        const val ACTION_WIDGET_STATE_CHANGED = "com.yonsound.app.WIDGET_STATE_CHANGED"
+        private const val ACTION_PLAY_PAUSE = "com.yonsound.engine.WIDGET_PLAY_PAUSE"
+        private const val ACTION_NEXT = "com.yonsound.engine.WIDGET_NEXT"
+        private const val ACTION_PREV = "com.yonsound.engine.WIDGET_PREV"
+        private const val PREFS_NAME = "yonsound_widget_prefs"
+        private const val KEY_TITLE = "title"
+        private const val KEY_ARTIST = "artist"
+        private const val KEY_ARTWORK_URL = "artwork_url"
+        private const val KEY_IS_PLAYING = "is_playing"
+        private const val KEY_HAS_TRACK = "has_track"
+
+        private val artworkExecutor = Executors.newSingleThreadExecutor()
+        private val artworkCache = LruCache<String, Bitmap>(6)
+    }
+}

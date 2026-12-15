@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>Bin with a raised lid and two internal rails.</title>
+  <path d="M3.75 6.5 H20.25 M9 6.5 V4.75 Q9 3.75 10 3.75 H14 Q15 3.75 15 4.75 V6.5"/>
+  <path d="M5.75 6.5 L6.65 18.5 Q6.8 20.25 8.5 20.25 H15.5 Q17.2 20.25 17.35 18.5 L18.25 6.5"/>
+  <path d="M10 10.25 V16.5 M14 10.25 V16.5"/>
+</svg>

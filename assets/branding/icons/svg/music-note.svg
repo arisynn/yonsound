@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>Single music note with an elliptical head and rounded flag.</title>
+  <path d="M13.25 16 V4.8 Q13.25 4 14 4.35 L19.5 6.8 V10.15"/>
+  <path d="M13.25 16.65 C13.25 18.25 11.55 19.55 9.65 19.55 C7.95 19.55 6.8 18.65 6.8 17.45 C6.8 15.85 8.45 14.6 10.4 14.6 C12.1 14.6 13.25 15.45 13.25 16.65 Z"/>
+</svg>

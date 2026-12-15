@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>Two upright sleeves and a tilted record sleeve on a single shelf.</title>
+  <path d="M3 20 H21 M4 17 V6 Q4 5 5 5 H6.8 M7.8 17 V4.7 Q7.8 3.7 8.8 3.7 H10.6"/>
+  <path d="M10.8 5.8 L15.8 4.45 Q16.8 4.2 17.1 5.15 L20.1 16.35 Q20.35 17.3 19.35 17.55 L14.4 18.9 Q13.45 19.15 13.18 18.2 L10.1 7 Q9.85 6.05 10.8 5.8 Z"/>
+  <path d="M13.25 8.75 L15.1 8.25 M14.85 14.75 L16.7 14.25"/>
+</svg>

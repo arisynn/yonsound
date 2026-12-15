@@ -1,0 +1,55 @@
+name: Package for Microsoft Store
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_name:
+        description: Package/Identity/Name from Partner Center
+        type: string
+        required: true
+      publisher:
+        description: Package/Identity/Publisher from Partner Center
+        type: string
+        required: true
+      publisher_display_name:
+        description: Package/Properties/PublisherDisplayName from Partner Center
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build Windows desktop distribution
+        env:
+          YONSOUND_SUPABASE_URL: ${{ vars.YONSOUND_SUPABASE_URL }}
+          YONSOUND_SUPABASE_PUBLISHABLE_KEY: ${{ vars.YONSOUND_SUPABASE_PUBLISHABLE_KEY }}
+        run: gradle --no-daemon --project-dir desktop installDist
+      - name: Build Store package
+        shell: pwsh
+        env:
+          STORE_PACKAGE_NAME: ${{ inputs.package_name }}
+          STORE_PUBLISHER: ${{ inputs.publisher }}
+          STORE_PUBLISHER_NAME: ${{ inputs.publisher_display_name }}
+        run: |
+          $version = (Select-String -Path app/build.gradle.kts -Pattern 'versionName = "([0-9]+\.[0-9]+\.[0-9]+)"').Matches[0].Groups[1].Value
+          ./desktop/build-app-image.ps1 -Version $version
+          ./desktop/build-store-package.ps1 -Version $version -PackageName $env:STORE_PACKAGE_NAME `
+            -Publisher $env:STORE_PUBLISHER -PublisherDisplayName $env:STORE_PUBLISHER_NAME
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yonsound-microsoft-store-submission
+          path: dist-store/*.msix
+          if-no-files-found: error

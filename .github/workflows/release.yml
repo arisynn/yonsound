@@ -1,0 +1,185 @@
+name: Release builds
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      android_only:
+        description: Build only the signed Android APK
+        type: boolean
+        default: false
+      publish:
+        description: Publish the selected packages to GitHub Releases
+        type: boolean
+        default: false
+      allow_older_min_version:
+        description: Allow the minimum version code to stay lower for an optional update
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify minimum supported version code sync
+        shell: bash
+        run: |
+          if [[ "${{ inputs.allow_older_min_version }}" == "true" ]]; then
+            bash release/check-version-sync.sh
+          else
+            bash release/check-version-sync.sh --strict
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$KEYSTORE_BASE64"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          printf 'KEYSTORE_PATH=%s/release.keystore\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Build signed release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle --no-daemon -PstrictReleaseSigning=true :app:assembleRelease
+      - name: Verify and collect APK
+        shell: bash
+        run: |
+          mkdir -p dist-android
+          APK=app/build/outputs/apk/release/app-release.apk
+          VER=$(sed -n 's/^[[:space:]]*versionName = "\([0-9.]*\)"$/\1/p' app/build.gradle.kts)
+          VER_CODE=$(sed -n 's/^[[:space:]]*versionCode = \([0-9]*\)$/\1/p' app/build.gradle.kts)
+          [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$VER_CODE" =~ ^[1-9][0-9]*$ ]]
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          SIGNING=$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK")
+          printf '%s\n' "$SIGNING"
+          CERTIFICATE=$(printf '%s\n' "$SIGNING" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          test "$CERTIFICATE" = b7e14c394b2e8c2d105f40caa9b7fe4347670444af87087eae90f5351113bd3c
+          BADGING=$("$BUILD_TOOLS/aapt2" dump badging "$APK")
+          PACKAGE_LINE=${BADGING%%$'\n'*}
+          [[ "$PACKAGE_LINE" == "package: name='com.yonsound.app' versionCode='$VER_CODE' versionName='$VER'"* ]]
+          echo "$PACKAGE_LINE"
+          APK_NAME="Yonsound-v$VER.apk"
+          cp "$APK" "dist-android/$APK_NAME"
+          (cd dist-android && sha256sum "$APK_NAME" | tee sha256sums.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yonsound-android-release
+          path: dist-android/
+          if-no-files-found: error
+
+  windows:
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.android_only) }}
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build Windows desktop distribution
+        env:
+          YONSOUND_SUPABASE_URL: ${{ vars.YONSOUND_SUPABASE_URL }}
+          YONSOUND_SUPABASE_PUBLISHABLE_KEY: ${{ vars.YONSOUND_SUPABASE_PUBLISHABLE_KEY }}
+        run: gradle --no-daemon --project-dir desktop installDist
+      - name: Bundle Java runtime and build installer & portable zip
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path app/build.gradle.kts -Pattern 'versionName = "([0-9]+\.[0-9]+\.[0-9]+)"').Matches[0].Groups[1].Value
+          if (-not $version) { throw 'Release version is missing' }
+          ./desktop/build-app-image.ps1 -Version $version
+          New-Item -ItemType Directory -Path 'dist-windows' -Force | Out-Null
+          Copy-Item -LiteralPath 'LICENSE' -Destination 'desktop/build/image/YonSound/LICENSE' -Force
+          $portable = "dist-windows/Yonsound-v$version-Windows-x64-Portable.zip"
+          Compress-Archive -Path 'desktop/build/image/YonSound' -DestinationPath $portable -Force
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          & $iscc "/DAppVersion=$version" 'desktop/setup.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create the YonSound installer' }
+          $setup = "dist-windows/Yonsound-v$version-Windows-x64-Setup.exe"
+          $reader = [System.IO.BinaryReader]::new([System.IO.File]::OpenRead((Resolve-Path $setup)))
+          try {
+            if ($reader.ReadUInt16() -ne 0x5A4D) { throw 'Installer is not a Windows executable' }
+          } finally { $reader.Dispose() }
+          Get-FileHash $setup -Algorithm SHA256
+          Get-FileHash $portable -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yonsound-windows-release
+          path: |
+            dist-windows/*.exe
+            dist-windows/*.zip
+          if-no-files-found: error
+
+  publish:
+    if: >-
+      ${{ !cancelled() &&
+        needs.android.result == 'success' &&
+        (needs.windows.result == 'success' || needs.windows.result == 'skipped') &&
+        (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && inputs.publish)) }}
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: yonsound-*-release
+          merge-multiple: true
+          path: dist
+      - name: Publish packages to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WINDOWS_BUILT: ${{ needs.windows.result == 'success' }}
+        shell: bash
+        run: |
+          VER=$(sed -n 's/^[[:space:]]*versionName = "\([0-9.]*\)"$/\1/p' app/build.gradle.kts)
+          if [[ "${{ inputs.allow_older_min_version }}" == "true" ]]; then
+            bash release/check-version-sync.sh
+          else
+            bash release/check-version-sync.sh --strict
+          fi
+          MIN_CODE=$(tr -d '[:space:]' < release/minimum-supported-version-code.txt)
+          TAG="v$VER"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$TAG" ]]; then
+            echo "Release tag $GITHUB_REF_NAME does not match $TAG"
+            exit 1
+          fi
+          APK="Yonsound-$TAG.apk"
+          EXE="Yonsound-$TAG-Windows-x64-Setup.exe"
+          PORTABLE="Yonsound-$TAG-Windows-x64-Portable.zip"
+          (cd dist && sha256sum --check sha256sums.txt)
+          ASSETS=("dist/$APK" dist/sha256sums.txt)
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          printf '<!-- yonsound-min-version-code: %s -->\n\n' "$MIN_CODE" > "$NOTES"
+          printf '### Unduhan\n\n- Android — %s\n' "$APK" >> "$NOTES"
+          if [[ "$WINDOWS_BUILT" == "true" ]]; then
+            (cd dist && sha256sum "$EXE" "$PORTABLE" >> sha256sums.txt)
+            printf -- '- Windows x64 Installer — %s\n' "$EXE" >> "$NOTES"
+            printf -- '- Windows x64 Portable — %s\n' "$PORTABLE" >> "$NOTES"
+            ASSETS+=("dist/$EXE" "dist/$PORTABLE")
+          fi
+          printf '\n' >> "$NOTES"
+          printf '[Source code for %s](https://github.com/%s/tree/%s)\n\n' "$TAG" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$NOTES"
+          gh release create "$TAG" "${ASSETS[@]}" --target "$GITHUB_SHA" --latest \
+            --title "YonSound $TAG" --notes-file "$NOTES" --generate-notes

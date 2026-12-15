@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <title>Empty YonSound library</title>
+  <defs>
+    <linearGradient id="sleeve" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#395261"/>
+      <stop offset="1" stop-color="#283E54"/>
+    </linearGradient>
+  </defs>
+  <path d="M3.1 20.5 H21 M4.55 21.85 H19.65" fill="none" stroke="#748FA1" stroke-width=".48" stroke-linecap="round"/>
+  <circle cx="15.34" cy="11.1" r="6.15" fill="#152333" stroke="#8CB4CE" stroke-width=".48"/>
+  <circle cx="15.34" cy="11.1" r="4.96" fill="none" stroke="#547B96" stroke-width=".24"/>
+  <circle cx="15.34" cy="11.1" r="3.95" fill="none" stroke="#748FA1" stroke-width=".24"/>
+  <circle cx="15.34" cy="11.1" r="2.2" fill="#8CB4CE"/>
+  <circle cx="15.34" cy="11.1" r=".58" fill="#0D151F"/>
+  <rect x="4.7" y="5.7" width="11.7" height="12.6" rx="1.2" transform="rotate(-9 10.55 12)" fill="#547B96"/>
+  <rect x="2.7" y="6.1" width="11.85" height="12.7" rx="1.45" fill="url(#sleeve)" stroke="#9FB3BF" stroke-width=".46"/>
+  <circle cx="8.62" cy="11.75" r="3.4" fill="none" stroke="#748FA1" stroke-width=".32"/>
+  <path d="M4.85 12.15 H5.65 L6.6 10.5 L7.8 13.4 L9.05 10.05 L10.25 12.85 L11 11.55 H12.2"
+        fill="none" stroke="#C6D4DB" stroke-width=".48" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4.9 16.65 H7.65 M8.9 16.65 H10.4" fill="none" stroke="#8CB4CE"
+        stroke-width=".42" stroke-linecap="round"/>
+  <circle cx="4.25" cy="3.9" r=".45" fill="#9FB3BF"/>
+  <path d="M17.2 3.45 Q17.95 2.55 18.75 3.33 T20.25 3.25"
+        fill="none" stroke="#9FB3BF" stroke-width=".39" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,28 @@
+name: Laporan bug
+description: Laporkan masalah pada YonSound.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Versi YonSound dan perangkat
+      placeholder: v0.3.6, Android 15, model perangkat
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Langkah untuk memunculkan masalah
+      description: Sertakan layar atau fitur yang dibuka sebelum masalah muncul.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Hasil yang terjadi dan hasil yang diharapkan
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Tangkapan layar atau log
+      description: Hapus informasi akun, token, dan kredensial proxy sebelum mengunggah.

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>Three vertical mixer faders for app preferences.</title>
+  <path d="M5 4 V9 M5 13 V20 M12 4 V13 M12 17 V20 M19 4 V6 M19 10 V20"/>
+  <path d="M3 9 H7 V13 H3 Z M10 13 H14 V17 H10 Z M17 6 H21 V10 H17 Z"/>
+</svg>

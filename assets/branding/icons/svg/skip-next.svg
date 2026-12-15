@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>Forward wedge aligned to the same track boundary as the previous control.</title>
+  <path d="M20 5.5 V18.5"/>
+  <path d="M6.15 5.7 C5.35 5.23 4.4 5.8 4.4 6.72 V17.28 C4.4 18.2 5.35 18.77 6.15 18.3 L14.65 13.16 C15.52 12.64 15.52 11.36 14.65 10.84 Z"/>
+</svg>

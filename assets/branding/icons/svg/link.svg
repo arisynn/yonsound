@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>Interlocked diagonal links with space around their join.</title>
+  <path d="M10 7.1 L12.25 4.85 A4.87 4.87 0 0 1 19.15 11.75 L16.9 14"/>
+  <path d="M14 16.9 L11.75 19.15 A4.87 4.87 0 0 1 4.85 12.25 L7.1 10"/>
+  <path d="M8.75 15.25 L15.25 8.75"/>
+</svg>

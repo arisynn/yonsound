@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Yonsound</string>
+    <string name="widget_description">Pemutar vinyl minimalis YonSound</string>
+    <string name="widget_idle">Buka pemutar</string>
+    <string name="widget_previous">Lagu sebelumnya</string>
+    <string name="widget_play">Putar</string>
+    <string name="widget_pause">Jeda</string>
+    <string name="widget_next">Lagu berikutnya</string>
+</resources>

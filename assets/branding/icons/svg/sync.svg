@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>Opposing half-circle arrows for bidirectional synchronization.</title>
+  <path d="M4 10 A8.25 8.25 0 0 1 19.25 7.8 L20.25 9.5 M20.25 4.5 V9.5 H15.25"/>
+  <path d="M20 14 A8.25 8.25 0 0 1 4.75 16.2 L3.75 14.5 M3.75 19.5 V14.5 H8.75"/>
+</svg>

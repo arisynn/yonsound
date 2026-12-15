@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
+     fill="none" stroke="#9FB3BF" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+  <title>Two rounded sheets with the rear sheet partially occluded.</title>
+  <path d="M10.5 8 H18.5 Q20.25 8 20.25 9.75 V18.5 Q20.25 20.25 18.5 20.25 H10.5 Q8.75 20.25 8.75 18.5 V9.75 Q8.75 8 10.5 8 Z"/>
+  <path d="M15.25 4 H5.75 Q4 4 4 5.75 V15.25"/>
+</svg>
