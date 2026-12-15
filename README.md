@@ -57,7 +57,7 @@
 
 ## Yang ada di dalamnya
 
-- **Streaming + Musik Lokal:** Cari dan putar lagu langsung, atau gabungkan koleksi lokal (FLAC, MP3, M4A, OGG, WAV) dari folder pilihanmu sendiri tanpa nyampur rekaman suara/WA.
+- **Streaming YouTube Music + Musik Lokal:** Cari lagu, lihat chart, dan putar audio yang bersumber dari **YouTube Music**, atau gabungkan koleksi lokal (FLAC, MP3, M4A, OGG, WAV) dari folder pilihanmu sendiri tanpa nyampur rekaman suara/WA.
 - **Mode Offline & Folder Pustaka:** Kelompokkan playlist, album, atau artis ke dalam folder, lalu simpan offline ke penyimpanan internal aplikasi biar tetap jalan tanpa kuota.
 - **Pemutar Vinyl & Always-On Display:** Piringan vinyl yang muter lengkap dengan sorot lampu, jarum/tonearm yang ngikutin progres lagu, dan slider volume di papan. Kalau didiamkan 8 detik, layar masuk mode redup AOD yang tetap hidup animasinya—tinggal ketuk atau tekan Kembali buat munculin kontrol lagi.
 - **Lirik Tersinkron & Rekap:** Lirik jalan dari LRCLIB (plus romanisasi di HP & kartu bagikan lirik), lagu yang disukai, serta Rekap Musik lokal.
@@ -74,9 +74,11 @@
 
 Kalau mau ikut kontribusi atau build sendiri, cek [CONTRIBUTING.md](CONTRIBUTING.md). Aset logo & ikon ada di [docs/branding](docs/branding/README.md).
 
-## Privasi
+## Sumber Layanan & Privasi
 
-YonSound nggak pakai iklan, tracker, atau SDK analitik pihak ketiga. Playlist, lagu yang disukai, folder lokal, dan riwayat putar semuanya disimpan di perangkat kamu sendiri. Permintaan cari lagu, streaming, dan lirik cuma dikirim langsung dari HP ke layanan terkait (YouTube/YouTube Music dan LRCLIB) pas kamu lagi pakai fiturnya.
+YonSound adalah proyek independen (tidak berafiliasi dengan YouTube maupun Google). Pencarian lagu, chart, sampul album, dan stream audio daring diambil langsung dari **YouTube / YouTube Music**, sedangkan lirik tersinkron diambil dari **LRCLIB**.
+
+YonSound nggak pakai iklan, tracker, atau SDK analitik pihak ketiga. Playlist, lagu yang disukai, folder lokal, dan riwayat putar semuanya disimpan di perangkat kamu sendiri. Permintaan cari lagu, streaming, dan lirik cuma dikirim langsung dari HP ke YouTube Music dan LRCLIB pas kamu lagi pakai fiturnya.
 
 Untuk memantau apakah versi rilis berjalan normal tanpa melacak siapa pun, aplikasi Android cuma kirim maksimal **1 ping anonim per hari (UTC)** ke `https://yonsound.my.id/api/pulse` berisi `platform`, `version`, dan `dailyToken` acak yang ganti tiap hari (di-hash satu arah bersama tanggal UTC di server). Nggak ada IP, User-Agent, ID HP, akun, atau riwayat lagu yang dicatat. Kalau tetap nggak nyaman, tinggal matikan kapan saja di **Pengaturan → Statistik Anonim Harian**. Detail lengkap ada di [yonsound.my.id/privacy](https://yonsound.my.id/privacy).
 
