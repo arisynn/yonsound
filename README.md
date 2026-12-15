@@ -37,7 +37,9 @@ Lihat [panduan kontribusi](CONTRIBUTING.md) untuk menyiapkan build, melaporkan m
 
 ## Privasi dan Data Pengguna
 
-YonSound tidak mengumpulkan, melacak, atau mengirim data pribadi pengguna ke server pihak ketiga mana pun milik pengembang maupun layanan analitik/iklan. Pustaka lokal, lagu yang disukai, playlist lokal, dan riwayat pemutaran hanya disimpan secara lokal di perangkat pengguna. Permintaan pencarian, pemutaran stream, dan pengambilan lirik dikirim langsung dari perangkat ke layanan terkait (YouTube/YouTube Music dan LRCLIB) hanya saat fitur tersebut digunakan; lihat [kebijakan privasi Windows](desktop/PRIVACY.md) untuk rincian lengkap.
+YonSound tidak memuat iklan, SDK pelacak, maupun analitik pihak ketiga. Pustaka lokal, lagu yang disukai, playlist lokal, dan riwayat pemutaran hanya disimpan secara lokal di perangkat pengguna. Permintaan pencarian, pemutaran stream, dan pengambilan lirik dikirim langsung dari perangkat ke layanan terkait (YouTube/YouTube Music dan LRCLIB) hanya saat fitur tersebut digunakan.
+
+Untuk memantau kesehatan rilis tanpa melacak pengguna, aplikasi Android mengirim maksimal **1 ping anonim per hari (UTC)** ke `https://yonsound.my.id/api/pulse` yang hanya berisi `platform`, `version`, dan `dailyToken` acak yang dirotasi setiap hari di perangkat (di-hash satu arah dengan tanggal UTC di server). Tidak ada alamat IP, User-Agent, ID perangkat permanen, akun, maupun riwayat lagu yang dicatat atau disimpan. Fitur ini bersifat **opt-out** dan dapat dimatikan kapan saja melalui **Pengaturan → Statistik Anonim Harian**. Lihat [kebijakan privasi lengkap](https://yonsound.my.id/privacy) dan [kebijakan privasi Windows](desktop/PRIVACY.md) untuk rincian lebih lanjut.
 
 ## Lisensi
 
