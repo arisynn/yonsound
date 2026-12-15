@@ -1,6 +1,10 @@
-# YonSound untuk Windows
+# YonSound untuk Desktop (Windows & Linux)
 
-Unduh installer `Yonsound-v...-Windows-x64-Setup.exe` atau paket portabel `Yonsound-v...-Windows-x64-Portable.zip` dari [rilis GitHub terbaru](https://github.com/arisynn/yonsound/releases/latest). Jalankan installer (atau ekstrak paket ZIP lalu buka `YonSound.exe`) dan verifikasi integritas berkas menggunakan `sha256sums.txt`.
+> **Status saat ini:** Rilis publik desktop sementara ditangguhkan sambil menunggu perombakan antarmuka agar setara dengan versi Android.
+>
+> **Rencana berikutnya:** Migrasi UI desktop dari JavaFX dasar ke **Kotlin + Compose Multiplatform Desktop** (mendukung Windows, Linux `x64`/`ARM64`, dan macOS) dengan tetap mengambil logika inti dari `yonsound-engine` dan `yonsound-queue` serta mengadaptasi desain **Solid Pastel Blue Mist** + **Pemutar Vinyl** dari modul `app/`.
+
+Unduh installer `Yonsound-v...-Windows-x64-Setup.exe` atau paket portabel `Yonsound-v...-Windows-x64-Portable.zip` dari [rilis GitHub terbaru](https://github.com/arisynn/yonsound/releases/latest) saat rilis desktop kembali tersedia. Jalankan installer (atau ekstrak paket ZIP lalu buka `YonSound.exe`) dan verifikasi integritas berkas menggunakan `sha256sums.txt`.
 
 Gunakan Jelajah untuk mencari dan memutar lagu. Di panel kanan, Antrean menampilkan lagu berikutnya. Lirik memakai LRCLIB dan menyorot baris mengikuti pemutaran saat stempel waktu tersedia. Saat antrean hampir selesai, YonSound memilih lagu berikutnya dengan mencocokkan versi dan metadata unggahan. Lagu tanpa bukti versi yang cukup dilewati saat radio hanya mencari rekaman asli.
 
@@ -17,7 +21,7 @@ Setelah dikonfigurasi, **Playlist → Impor dengan Google** membuka akun Google 
 
 ## Build
 
-Siapkan JDK 21 dan Gradle 8.11.1 di Windows, lalu jalankan `gradle --project-dir desktop installDist` dari root repositori. Workflow rilis membundel runtime memakai `jpackage` (`desktop/build-app-image.ps1`) dan membuat installer EXE dengan Inno Setup (`desktop/setup.iss`) serta paket portabel ZIP.
+Siapkan JDK 21 dan Gradle 8.11.1, lalu jalankan `gradle --project-dir desktop installDist` dari root repositori. Target platform JavaFX otomatis mengikuti OS host atau bisa ditentukan lewat `-Pyonsound.targetPlatform=win|linux|linux-aarch64`. Workflow rilis Windows membundel runtime memakai `jpackage` (`desktop/build-app-image.ps1`) dan membuat installer EXE dengan Inno Setup (`desktop/setup.iss`) serta paket portabel ZIP.
 
 ## Microsoft Store
 
