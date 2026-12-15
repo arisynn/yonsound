@@ -4,7 +4,7 @@
     <img src="docs/branding/wordmark-light.svg" alt="YonSound" width="300">
   </picture>
   <p>Pemutar musik sumber terbuka untuk Android dan Windows.</p>
-  <p><a href="https://yonsound.my.id">Situs Resmi (yonsound.my.id)</a> · <a href="https://github.com/arisynn/yonsound/releases/latest">Unduh Android</a> · <a href="https://github.com/arisynn/yonsound/releases/latest">Unduh Windows</a> · <a href="CHANGELOG.md">Catatan rilis</a> · <a href="https://sociabuzz.com/karisyono/tribe">Dukung YonSound</a></p>
+  <p><a href="https://yonsound.my.id">Situs Resmi (yonsound.my.id)</a> · <a href="https://github.com/arisynn/yonsound/releases/latest">Unduh Android</a> · <a href="CHANGELOG.md">Catatan rilis</a> · <a href="https://sociabuzz.com/karisyono/tribe">Dukung YonSound</a></p>
 </div>
 
 <div align="center">
@@ -16,7 +16,7 @@
 | Platform | Paket | Cara pasang |
 | --- | --- | --- |
 | Android 8.0 ke atas | [APK terbaru](https://github.com/arisynn/yonsound/releases/latest) | Buka APK. Untuk memperbarui, pasang di atas YonSound yang sudah terpasang. |
-| Windows x64 | [Installer / Portable terbaru](https://github.com/arisynn/yonsound/releases/latest) | Jalankan installer EXE atau ekstrak paket Portable ZIP lalu buka `YonSound.exe`. Verifikasi checksum memakai `sha256sums.txt`. [Panduan Windows](desktop/README.md) |
+| Desktop (Windows &amp; Linux) | Segera hadir | Paket desktop sementara ditangguhkan untuk perombakan antarmuka agar setara dengan versi Android. [Catatan desktop](desktop/README.md) |
 
 ## Pratinjau aplikasi
 

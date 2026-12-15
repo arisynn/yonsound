@@ -48,6 +48,7 @@ import javafx.scene.layout.StackPane
 import javafx.scene.layout.VBox
 import javafx.scene.text.Font
 import javafx.scene.paint.Color
+import javafx.stage.Screen
 import javafx.stage.Stage
 import javafx.util.Duration
 import kotlinx.coroutines.CancellationException
@@ -72,10 +73,17 @@ object DesktopLauncher {
 }
 
 class DesktopApp : Application() {
+    private val isWindows = System.getProperty("os.name").orEmpty().contains("Windows", ignoreCase = true)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.JavaFx)
-    private val dataDir = File(
-        System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "YonSound"
-    )
+    private val dataDir = run {
+        val baseDir = if (isWindows) {
+            System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home")
+        } else {
+            System.getenv("XDG_DATA_HOME")?.takeIf { it.isNotBlank() }
+                ?: File(System.getProperty("user.home"), ".local/share").absolutePath
+        }
+        File(baseDir, "YonSound")
+    }
     private val identities = IdentityRotator()
     private val playerCipher = YonsoundPlayerCipher(cacheDir = File(dataDir, "player-cipher"))
     private val source = YonsoundCatalogGateway(
@@ -156,7 +164,10 @@ class DesktopApp : Application() {
         ).forEach { path ->
             javaClass.getResourceAsStream(path)?.use { Font.loadFont(it, 14.0) }
         }
-        val scene = Scene(root, 1160.0, 725.0)
+        val bounds = Screen.getPrimary().visualBounds
+        val initialWidth = minOf(1160.0, (bounds.width - 16.0).coerceAtLeast(860.0))
+        val initialHeight = minOf(725.0, (bounds.height - 40.0).coerceAtLeast(560.0))
+        val scene = Scene(root, initialWidth, initialHeight)
         scene.stylesheets += requireNotNull(javaClass.getResource("/yonsound.css")).toExternalForm()
         stage.title = "YonSound ${properties.getProperty("version")}"
         stage.icons += image("/app-icon.png")
@@ -391,9 +402,10 @@ class DesktopApp : Application() {
     }
 
     private fun showAbout() {
+        val platformLabel = if (isWindows) "Windows" else "Linux"
         val hero = VBox(8.0,
             wordmark(180.0),
-            Label("Versi ${properties.getProperty("version")} · Windows").apply { styleClass.add("muted") },
+            Label("Versi ${properties.getProperty("version")} · $platformLabel").apply { styleClass.add("muted") },
             Label("Crafted by Karisyono")
         ).apply { styleClass.add("about-card") }
         val support = VBox(10.0,
@@ -408,7 +420,7 @@ class DesktopApp : Application() {
         center.children.addAll(
             hero, support,
             HBox(8.0,
-                action("Instagram @kryn.yon") { hostServices.showDocument("https://www.instagram.com/kryn.yon/") },
+                action("Situs Resmi") { hostServices.showDocument("https://yonsound.my.id") },
                 action("Rilis GitHub") { hostServices.showDocument("https://github.com/arisynn/yonsound/releases/latest") }
             ),
             action("Kebijakan privasi") { hostServices.showDocument(PRIVACY_URL) },
@@ -419,10 +431,13 @@ class DesktopApp : Application() {
     private fun contact(reason: String) {
         val subject = "YonSound ${properties.getProperty("version")} — $reason"
         val encoded = URLEncoder.encode(subject, StandardCharsets.UTF_8).replace("+", "%20")
+        val mailtoUri = "mailto:$SUPPORT_EMAIL?subject=$encoded"
         try {
-            val desktop = Desktop.getDesktop()
-            if (desktop.isSupported(Desktop.Action.MAIL)) {
-                desktop.mail(URI.create("mailto:$SUPPORT_EMAIL?subject=$encoded"))
+            val desktop = if (Desktop.isDesktopSupported()) Desktop.getDesktop() else null
+            if (desktop != null && desktop.isSupported(Desktop.Action.MAIL)) {
+                desktop.mail(URI.create(mailtoUri))
+            } else if (!isWindows) {
+                hostServices.showDocument(mailtoUri)
             } else {
                 copySupportEmail()
             }

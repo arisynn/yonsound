@@ -49,8 +49,19 @@ application {
 
 dependencies {
     val javafxVersion = "21.0.11"
+    val explicitPlatform = providers.gradleProperty("yonsound.targetPlatform").orNull
+    val javafxPlatform = explicitPlatform ?: run {
+        val osName = System.getProperty("os.name").lowercase()
+        val osArch = System.getProperty("os.arch").lowercase()
+        when {
+            osName.contains("win") -> "win"
+            osName.contains("mac") -> if (osArch.contains("aarch64") || osArch.contains("arm64")) "mac-aarch64" else "mac"
+            osArch.contains("aarch64") || osArch.contains("arm64") -> "linux-aarch64"
+            else -> "linux"
+        }
+    }
     listOf("base", "graphics", "controls", "media").forEach { module ->
-        implementation("org.openjfx:javafx-$module:$javafxVersion:win") { isTransitive = false }
+        implementation("org.openjfx:javafx-$module:$javafxVersion:$javafxPlatform") { isTransitive = false }
     }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-javafx:1.9.0")

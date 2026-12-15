@@ -8,6 +8,10 @@ on:
       android_only:
         description: Build only the signed Android APK
         type: boolean
+        default: true
+      include_desktop:
+        description: Include Windows desktop build (temporarily paused during UI redesign)
+        type: boolean
         default: false
       publish:
         description: Publish the selected packages to GitHub Releases
@@ -85,7 +89,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.android_only) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_desktop && !inputs.android_only }}
     runs-on: windows-2022
     timeout-minutes: 25
     steps:
