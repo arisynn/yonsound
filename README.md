@@ -18,6 +18,43 @@
 | Android 8.0 ke atas | [APK terbaru](https://github.com/arisynn/yonsound/releases/latest) | Buka APK. Untuk memperbarui, pasang di atas YonSound yang sudah terpasang. |
 | Windows x64 | [Installer / Portable terbaru](https://github.com/arisynn/yonsound/releases/latest) | Jalankan installer EXE atau ekstrak paket Portable ZIP lalu buka `YonSound.exe`. Verifikasi checksum memakai `sha256sums.txt`. [Panduan Windows](desktop/README.md) |
 
+## Pratinjau aplikasi
+
+<div align="center">
+  <img src="docs/screenshots/preview-showcase.png" alt="Pratinjau YonSound Android v1.0.0 — Beranda, Pemutar Vinyl, dan Lirik Tersinkron" width="100%">
+</div>
+
+<table align="center">
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/preview-01-vinyl.png" alt="Pemutar Vinyl Tactile & Dinamis" width="240"><br>
+      <sub><b>Pemutar Vinyl &amp; AOD</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/preview-02-home.png" alt="Beranda Solid Pastel Blue Mist" width="240"><br>
+      <sub><b>Beranda Terkurasi</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/preview-03-lyrics.png" alt="Lirik Tersinkron & Terjemahan" width="240"><br>
+      <sub><b>Lirik Tersinkron</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/preview-04-library.png" alt="Pustaka Rapi & Rekap Musik" width="240"><br>
+      <sub><b>Pustaka &amp; Rekap</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/preview-05-search.png" alt="Jelajah Mood & Chart Dunia" width="240"><br>
+      <sub><b>Jelajah &amp; Chart</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/preview-06-privacy.png" alt="Musik Lokal & Privasi Tanpa Pelacak" width="240"><br>
+      <sub><b>Lokal &amp; Tanpa Pelacak</b></sub>
+    </td>
+  </tr>
+</table>
+
 ## Fitur
 
 - Cari dan putar lagu, kelola playlist, lagu yang disukai, Rekap Musik lokal, serta lihat dan bagikan lirik tersinkron saat tersedia.
