@@ -89,10 +89,15 @@ internal fun clock(seconds: Double): String {
     return "%d:%02d".format(whole / 60, whole % 60)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun Microlabel(text: String, color: Color = MaterialTheme.colorScheme.primary) {
-    Text(text, color = color, style = MaterialTheme.typography.labelSmall,
-        letterSpacing = 1.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun StudioHint(label: String, content: @Composable () -> Unit) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+        content = content
+    )
 }
 
 @Composable
@@ -128,6 +133,17 @@ internal fun StudioGlyph(name: String, color: Color, modifier: Modifier = Modifi
                 }
             }
             "pause" -> { line(.34f,.23f,.34f,.77f); line(.66f,.23f,.66f,.77f) }
+            "mini" -> {
+                line(.15f,.23f,.85f,.23f); line(.85f,.23f,.85f,.77f)
+                line(.85f,.77f,.15f,.77f); line(.15f,.77f,.15f,.23f)
+                line(.52f,.57f,.70f,.57f); line(.7f,.57f,.7f,.65f)
+            }
+            "refresh" -> {
+                drawArc(color, 30f, 275f, false, topLeft = Offset(w*.18f,h*.18f),
+                    size = androidx.compose.ui.geometry.Size(w*.64f,h*.64f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                line(.62f,.27f,.8f,.3f); line(.8f,.3f,.83f,.10f)
+            }
             "volume" -> { line(.17f,.41f,.36f,.41f); line(.36f,.41f,.61f,.24f); line(.61f,.24f,.61f,.76f); line(.61f,.76f,.36f,.59f); line(.36f,.59f,.17f,.59f); line(.17f,.59f,.17f,.41f); line(.79f,.36f,.85f,.5f); line(.85f,.5f,.79f,.64f) }
             else -> ring(.5f,.5f,.26f)
         }

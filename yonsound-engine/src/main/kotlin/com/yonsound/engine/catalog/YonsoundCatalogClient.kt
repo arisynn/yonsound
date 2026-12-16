@@ -1,5 +1,6 @@
 package com.yonsound.engine.catalog
 
+import com.yonsound.queue.awaitCatalogResponse
 import com.yonsound.engine.api.AlbumItem
 import com.yonsound.engine.api.ArtistItem
 import com.yonsound.engine.api.ArtistProfile
@@ -52,8 +53,11 @@ internal class YonsoundCatalogClient(
         }
 
     /** Cek sesi secara sinkron (dipanggil dari jalur resolve). Melempar [YonsoundHttpException] bila ditolak. */
-    internal fun probeAccount(session: YonsoundSession): YonsoundAccountProfile =
-        parseAccountProfile(postInnerTube("account/account_menu", JSONObject(), session))
+    internal fun probeAccount(session: YonsoundSession): YonsoundAccountProfile {
+        val endpoint = "account/account_menu"
+        val call = innerTubeCall(endpoint, JSONObject(), session, defaultHl(), defaultGl())
+        return call.execute().use { parseAccountProfile(parseResponse(it, endpoint, session)) }
+    }
 
     suspend fun fetchLibraryPlaylists(session: YonsoundSession): List<PlaylistItem> =
         withContext(Dispatchers.IO) {
@@ -216,7 +220,7 @@ internal class YonsoundCatalogClient(
                 )
             }.take(limit)
 
-        fun attemptBrowse(
+        suspend fun attemptBrowse(
             targetBrowseId: String,
             attemptSession: YonsoundSession?,
             attemptGl: String,
@@ -486,7 +490,7 @@ internal class YonsoundCatalogClient(
         parsed.hotSongs.distinctBy { it.id }.take(limit.coerceAtLeast(1))
     }
 
-    private fun postChartsBrowse(
+    private suspend fun postChartsBrowse(
         regionCode: String,
         session: YonsoundSession?,
         hl: String
@@ -508,13 +512,27 @@ internal class YonsoundCatalogClient(
         }
     }
 
-    private fun postInnerTube(
+    private suspend fun postInnerTube(
         endpoint: String,
         extraBody: JSONObject,
         session: YonsoundSession?,
         defaultHl: String = defaultHl(),
         defaultGl: String = defaultGl()
     ): JSONObject {
+        val call = innerTubeCall(endpoint, extraBody, session, defaultHl, defaultGl)
+        return when (endpoint) {
+            "search", "next" -> call.awaitCatalogResponse { parseResponse(it, endpoint, session) }
+            else -> call.execute().use { parseResponse(it, endpoint, session) }
+        }
+    }
+
+    private fun innerTubeCall(
+        endpoint: String,
+        extraBody: JSONObject,
+        session: YonsoundSession?,
+        defaultHl: String,
+        defaultGl: String
+    ): okhttp3.Call {
         val overrides = ClientProfileConfigs.current[YouTubeClient.WEB_REMIX]
         val clientCtx = JSONObject()
             .put("clientName", CLIENT_NAME)
@@ -542,16 +560,16 @@ internal class YonsoundCatalogClient(
                 .header("Authorization", YonsoundAuthSigner.computeSapisidHash(session.sapisid))
         }
 
-        client.newCall(requestBuilder.build()).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw YonsoundHttpException(endpoint, response.code)
-            }
-            if (session != null) {
-                runCatching { onResponseCookies(session, response.headers("Set-Cookie")) }
-            }
-            return JSONObject(raw)
+        return client.newCall(requestBuilder.build())
+    }
+
+    private fun parseResponse(response: okhttp3.Response, endpoint: String, session: YonsoundSession?): JSONObject {
+        val raw = response.body?.string().orEmpty()
+        if (!response.isSuccessful) throw YonsoundHttpException(endpoint, response.code)
+        if (session != null) {
+            runCatching { onResponseCookies(session, response.headers("Set-Cookie")) }
         }
+        return JSONObject(raw)
     }
 
     companion object {

@@ -112,9 +112,8 @@ internal class YonsoundEngineImpl(
     private val _flags = MutableStateFlow(
         YonsoundSourceBridge.identities.currentConfig().let { identity ->
             EngineFlags(
-                preferredQuality = selectedAudioQuality ?: if (
-                    connectivity?.activeNetwork != null && connectivity.isActiveNetworkMetered
-                ) AudioQuality.MEDIUM else AudioQuality.HIGH,
+                preferredQuality = networkAudioQuality(),
+                automaticAudioQuality = selectedAudioQuality == null,
                 normalizeAudio = savedNormalizeAudio,
                 identityMode = identity.mode,
                 proxyPoolSize = identity.proxies.size
@@ -174,12 +173,18 @@ internal class YonsoundEngineImpl(
     override val playbackState = playback.state
     override val authState = account.state
 
+    private fun networkAudioQuality(): AudioQuality =
+        effectiveAudioQuality(selectedAudioQuality, connectivity?.activeNetwork != null && connectivity.isActiveNetworkMetered)
+
     private val audioQualityNetworkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             synchronized(audioQualityLock) {
                 if (isReleased || selectedAudioQuality != null) return
                 val unmetered = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                playback.setAudioQuality(if (unmetered) AudioQuality.HIGH else AudioQuality.MEDIUM)
+                val quality = effectiveAudioQuality(selectedAudioQuality, metered = !unmetered)
+                if (quality != _flags.value.preferredQuality) {
+                    playback.setAudioQuality(quality, automatic = true)
+                }
             }
         }
     }
@@ -460,6 +465,15 @@ internal class YonsoundEngineImpl(
         }
     }
 
+    override fun setAutomaticAudioQuality() {
+        synchronized(audioQualityLock) {
+            if (isReleased) return
+            selectedAudioQuality = null
+            playbackPreferences.edit().remove(AUDIO_QUALITY_KEY).apply()
+            playback.setAudioQuality(networkAudioQuality(), automatic = true)
+        }
+    }
+
     override fun setSkipSilence(enabled: Boolean) = playback.setSkipSilence(enabled)
     override fun setNormalizeAudio(enabled: Boolean) {
         if (isReleased) return
@@ -671,3 +685,6 @@ internal class YonsoundEngineImpl(
         const val NORMALIZE_AUDIO_KEY = "normalize_audio"
     }
 }
+
+internal fun effectiveAudioQuality(manual: AudioQuality?, metered: Boolean): AudioQuality =
+    manual ?: if (metered) AudioQuality.MEDIUM else AudioQuality.HIGH

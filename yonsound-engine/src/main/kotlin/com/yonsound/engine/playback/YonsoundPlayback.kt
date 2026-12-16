@@ -97,7 +97,6 @@ internal class YonsoundPlayback(
     private var positionPollJob: Job? = null
     private var trackedTrack: TrackItem? = null
     private var trackedDurationMs: Long = 0L
-    private var trackedMaxPositionMs: Long = 0L
     private var rewindSoundtrackToken: String? = null
     private var failedPositionMs: Long? = null
     private var lastAudioMetaTrackId: String? = null
@@ -399,6 +398,7 @@ internal class YonsoundPlayback(
             player = player,
             playbackState = _playbackState.value,
             currentFlags = _flags.value,
+            autoplayIds = autoplay.autoplayIds,
             rewindSoundtrackToken = rewindSoundtrackToken,
             force = force
         )
@@ -458,18 +458,16 @@ internal class YonsoundPlayback(
     fun seekTo(positionMs: Long) = playerCommand { seekTo(positionMs.coerceAtLeast(0L)) }
 
     fun skipNext() = playerCommand {
-        autoplay.explicitSkipRequested = true
+        autoplay.explicitSkipRequested = hasNextMediaItem()
         seekToNextMediaItem()
     }
 
     fun skipPrevious() = playerCommand { seekToPreviousMediaItem() }
 
     fun addToQueue(track: TrackItem) = playerCommand {
-        val nextAutoplay = ((currentMediaItemIndex + 1).coerceAtLeast(0) until mediaItemCount).firstOrNull {
-            getMediaItemAt(it).mediaId in autoplay.autoplayIds
-        }
-        if (nextAutoplay != null) removeMediaItems(nextAutoplay, mediaItemCount)
-        autoplay.reset()
+        autoplay.cancelRefill()
+        autoplay.trimUpcomingAutoplayItems(this)
+        autoplay.autoplayIds.remove(track.id)
         addMediaItem(resolveHybridTrack(track).toMediaItem())
         snapshotTimeline = null
         syncPlaybackSnapshot(this)
@@ -478,6 +476,7 @@ internal class YonsoundPlayback(
     }
 
     fun playNextInQueue(track: TrackItem) = playerCommand {
+        autoplay.cancelRefill()
         val resolved = resolveHybridTrack(track)
         val currentIdx = currentMediaItemIndex
         val insertAt = if (currentIdx >= 0) (currentIdx + 1).coerceAtMost(mediaItemCount) else mediaItemCount
@@ -503,6 +502,8 @@ internal class YonsoundPlayback(
         if (fromIndex !in 0 until mediaItemCount || toIndex !in 0 until mediaItemCount || fromIndex == toIndex) {
             return@playerCommand
         }
+        autoplay.cancelRefill()
+        autoplay.autoplayIds.remove(getMediaItemAt(fromIndex).mediaId)
         moveMediaItem(fromIndex, toIndex)
         snapshotTimeline = null
         syncPlaybackSnapshot(this)
@@ -589,11 +590,11 @@ internal class YonsoundPlayback(
         persistSessionAsync(this, force = true)
     }
 
-    fun setAudioQuality(quality: AudioQuality, reloadCurrentTrack: Boolean = false) {
+    fun setAudioQuality(quality: AudioQuality, reloadCurrentTrack: Boolean = false, automatic: Boolean = false) {
         if (isReleased()) return
         YonsoundSourceBridge.setQuality(quality)
         lastNearEndPrefetchKey = null
-        _flags.update { it.copy(preferredQuality = quality) }
+        _flags.update { it.copy(preferredQuality = quality, automaticAudioQuality = automatic) }
         val activeController = controller?.takeIf { it.isConnected }
         if (!reloadCurrentTrack) {
             if (activeController != null) {
@@ -751,7 +752,8 @@ internal class YonsoundPlayback(
             if (transitioned && player.playerError == null) failedPositionMs = null
             val previousTrack = trackedTrack
             val previousDurationMs = trackedDurationMs
-            val previousListenedMs = trackedMaxPositionMs
+            // Scrubbing or restoring a late position is not a completed listen.
+            val previousListenedMs = if (transitioned) sessionTracker.listenedMs(previousTrack?.id) else 0L
             val wasExplicitSkip = autoplay.explicitSkipRequested
             updateFromPlayer(player)
             var forceSkipRefresh = false
@@ -768,7 +770,6 @@ internal class YonsoundPlayback(
                 )
                 trackedTrack = snapshot.currentTrack
                 trackedDurationMs = snapshot.durationMs
-                trackedMaxPositionMs = player.currentPosition.coerceAtLeast(0L)
 
                 effects.handleSleepAtEndOfTrackOnTransition(player)
                 snapshot.currentTrack?.let {
@@ -872,15 +873,12 @@ internal class YonsoundPlayback(
             if (trackedTrack?.id != currentTrack.id) {
                 trackedTrack = currentTrack
                 trackedDurationMs = resolvedDurationMs
-                trackedMaxPositionMs = posMs
             } else {
                 if (resolvedDurationMs > 0L) trackedDurationMs = resolvedDurationMs
-                if (posMs > trackedMaxPositionMs) trackedMaxPositionMs = posMs
             }
         } else {
             trackedTrack = null
             trackedDurationMs = 0L
-            trackedMaxPositionMs = 0L
         }
         sessionTracker.onPlaybackProgress(
             track = currentTrack,

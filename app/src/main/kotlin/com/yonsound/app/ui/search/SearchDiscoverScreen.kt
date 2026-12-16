@@ -4,7 +4,6 @@ import com.yonsound.app.state.CatalogState
 import com.yonsound.app.state.SearchTab
 import com.yonsound.app.ui.components.AlbumCardItem
 import com.yonsound.app.ui.components.CatalogMessage
-import com.yonsound.app.ui.components.CatalogSectionTitle
 import com.yonsound.app.ui.components.GroupedTrackRow
 import com.yonsound.app.ui.components.LocalPlaylistAddMode
 import com.yonsound.app.ui.components.PagerDotIndicator
@@ -14,7 +13,6 @@ import com.yonsound.app.ui.player.SmartMixCard
 import com.yonsound.app.ui.player.TrackInfoSheet
 import com.yonsound.app.ui.player.YonsoundLayoutSpec
 import com.yonsound.app.ui.theme.AnimatedDualStateIcon
-import com.yonsound.app.ui.theme.DualStateIcon
 import com.yonsound.app.ui.theme.ExploreLoadingSkeleton
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.PastelClickableSurface
@@ -28,7 +26,6 @@ import com.yonsound.app.ui.theme.pressBounceScale
 import com.yonsound.app.ui.theme.rememberGlassPalette
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -58,7 +55,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -72,10 +68,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,9 +83,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -107,25 +99,9 @@ import com.yonsound.engine.api.ChartCatalogEntry
 import com.yonsound.engine.api.ChartCategory
 import com.yonsound.engine.api.ChartPlaylist
 import com.yonsound.engine.api.DiscoverFeed
-import com.yonsound.engine.api.MoodGenreChip
 import com.yonsound.engine.api.SearchTopResult
 import com.yonsound.engine.api.SmartMix
-import com.yonsound.engine.api.TopResultType
 import com.yonsound.engine.api.TrackItem
-
-internal fun SearchTab.icon(): ImageVector? = when (this) {
-    SearchTab.ALL -> null
-    SearchTab.SONGS -> YonsoundIcons.MusicNote
-    SearchTab.ALBUMS -> YonsoundIcons.Album
-    SearchTab.ARTISTS -> YonsoundIcons.Person
-}
-
-internal fun SearchTab.dualIcon(): DualStateIcon? = when (this) {
-    SearchTab.ALL -> null
-    SearchTab.SONGS -> YonsoundIcons.Dual.MusicNote
-    SearchTab.ALBUMS -> YonsoundIcons.Dual.Album
-    SearchTab.ARTISTS -> YonsoundIcons.Dual.Person
-}
 
 internal fun SearchTab.localizedLabel(strings: YonsoundStrings): String = when (this) {
     SearchTab.ALL -> strings.t("Semua", "All")
@@ -154,17 +130,20 @@ internal enum class SearchSortOption {
  * - Uniform ~12% portrait header ("Cari") + full CircleShape capsule Search Bar
  * - Empty state: Hot / Trending discovery showcase (Artis Populer, Lagu Populer 4-per-page HorizontalPager,
  *   Rilisan Baru & Mix Populer, Album Populer)
- * - Typing state: Iconed Category Chip Pills (Semua · Lagu · Album · Artis) + Grouped Solid Pastel Cards!
+ * - Typing state: sticky filters and virtualized rows in SearchResultList.
  */
 @Composable
 internal fun SearchDiscoverScreen(
     query: String,
+    artistShortcuts: List<String>,
+    searchPicks: List<TrackItem>,
     searchTab: SearchTab,
     results: CatalogState,
     discoverFeed: DiscoverFeed,
     discoverLoading: Boolean,
     layout: YonsoundLayoutSpec,
     listState: LazyListState,
+    discoverState: LazyListState,
     activeTrackId: String?,
     likedIds: Set<String>,
     onQueryChange: (String) -> Unit,
@@ -203,6 +182,13 @@ internal fun SearchDiscoverScreen(
     var searchFocused by remember { mutableStateOf(false) }
     var suggestionsDismissed by remember { mutableStateOf(false) }
     var searchSort by rememberSaveable { mutableStateOf(SearchSortOption.RELEVANCE) }
+    var previousSort by rememberSaveable { mutableStateOf(searchSort) }
+    LaunchedEffect(searchSort) {
+        if (previousSort != searchSort) {
+            previousSort = searchSort
+            if (query.isNotBlank()) listState.scrollToItem(0)
+        }
+    }
     var localInfoTrack by remember { mutableStateOf<TrackItem?>(null) }
     val handleTrackInfo: (TrackItem) -> Unit = { track ->
         if (onTrackInfo != null) onTrackInfo(track) else localInfoTrack = track
@@ -222,15 +208,22 @@ internal fun SearchDiscoverScreen(
             selectedChartId = categoryCharts.first().id
         }
     }
-    LaunchedEffect(selectedChartId) {
-        if (selectedChartId.isNotBlank()) {
+    LaunchedEffect(selectedChartId, isSearchingMode) {
+        if (!isSearchingMode && selectedChartId.isNotBlank()) {
             onSelectChart(selectedChartId)
         }
     }
 
-    val sortedResultTracks = remember(results.tracks, searchSort) {
+    val sortedResultTracks = remember(results.tracks, searchSort, trimmedQuery, likedIds) {
         when (searchSort) {
-            SearchSortOption.RELEVANCE -> results.tracks
+            SearchSortOption.RELEVANCE -> results.tracks.sortedBy { track ->
+                // Preserve provider order outside exact-title matches; use a like only to break ties.
+                when {
+                    !track.title.equals(trimmedQuery, ignoreCase = true) -> 2
+                    track.id in likedIds -> 0
+                    else -> 1
+                }
+            }
             SearchSortOption.TITLE -> results.tracks.sortedBy { it.title.lowercase() }
             SearchSortOption.ARTIST -> results.tracks.sortedWith(
                 compareBy<TrackItem> { it.artist.lowercase() }.thenBy { it.title.lowercase() }
@@ -323,7 +316,7 @@ internal fun SearchDiscoverScreen(
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             border = BorderStroke(0.85.dp, palette.borderColor),
                             pressedScale = 0.89f,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             if (discoverLoading) {
                                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -427,7 +420,7 @@ internal fun SearchDiscoverScreen(
                     },
                     interactionSource = clearInteraction,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(48.dp)
                         .pressBounceScale(clearInteraction, pressedScale = 0.88f)
                 ) {
                     PressableDualStateIcon(
@@ -476,25 +469,60 @@ internal fun SearchDiscoverScreen(
                 // =============================================================
                 // EMPTY MODE: HOT / TRENDING DISCOVERY SHOWCASE
                 // =============================================================
-                val hasDiscoverContent = chartCatalog.isNotEmpty() ||
+                val hasDiscoverContent = searchPicks.isNotEmpty() ||
+                    chartCatalog.isNotEmpty() ||
                     discoverFeed.globalCharts.isNotEmpty() ||
                     discoverFeed.hotArtists.isNotEmpty() ||
                     discoverFeed.hotSongs.isNotEmpty() ||
                     discoverFeed.hotAlbums.isNotEmpty() ||
+                    discoverFeed.hotMixes.isNotEmpty() ||
                     discoverFeed.newReleases.isNotEmpty() ||
                     discoverFeed.moodsAndGenres.isNotEmpty()
 
                 LazyColumn(
-                    state = listState,
+                    state = discoverState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    if (artistShortcuts.isNotEmpty()) {
+                        item(key = "discover_personal") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = strings.t("Artis pilihanmu", "Your artists"),
+                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(artistShortcuts, key = { it }) { name ->
+                                        androidx.compose.material3.FilledTonalButton(
+                                            onClick = {
+                                                suggestionsDismissed = true
+                                                focusManager.clearFocus()
+                                                keyboard?.hide()
+                                                onSelectSuggestion(name)
+                                            },
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Icon(YonsoundIcons.Search, null, Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (!hasDiscoverContent && discoverLoading) {
                         item(key = "discover_loading_skel") {
                             ExploreLoadingSkeleton(compactLayout = layout.isCompactHeight)
                         }
                     } else {
+                        if (!hasDiscoverContent) {
+                            item(key = "discover_empty") {
+                                CatalogMessage(strings.t("Belum ada pilihan. Cari lagu atau coba lagi.",
+                                    "No picks yet. Search for a song or try again."), onRefreshDiscover)
+                            }
+                        }
                         // Compact Mood & Genre quick discovery chips
                         if (discoverFeed.moodsAndGenres.isNotEmpty()) {
                             item(key = "discover_moods_genres") {
@@ -508,6 +536,74 @@ internal fun SearchDiscoverScreen(
                                         onSelectSuggestion(chip.query?.takeIf { it.isNotBlank() } ?: chip.title)
                                     }
                                 )
+                            }
+                        }
+
+                        // This is a view on the catalog, not a change to any official chart.
+                        if (searchPicks.isNotEmpty() || discoverFeed.hotSongs.isNotEmpty()) {
+                            item(key = "hot_songs_pager_section") {
+                                var preferPopular by rememberSaveable { mutableStateOf(false) }
+                                val canChoose = searchPicks.isNotEmpty() && discoverFeed.hotSongs.isNotEmpty()
+                                val personal = searchPicks.isNotEmpty() && (!preferPopular || !canChoose)
+                                val queue = if (personal) searchPicks else discoverFeed.hotSongs
+                                val pages = remember(queue) { queue.take(16).chunked(4) }
+                                val label = strings.t("Untukmu", "For you")
+                                val popular = strings.t("Populer", "Popular")
+                                val pagerState = rememberPagerState(pageCount = { pages.size })
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (canChoose) {
+                                        com.yonsound.app.ui.components.SegmentedOptionBar(
+                                            options = listOf(false to label, true to popular),
+                                            selected = preferPopular,
+                                            onSelect = { preferPopular = it },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    } else {
+                                        Text(if (personal) label else popular,
+                                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    }
+                                    LaunchedEffect(personal) { pagerState.scrollToPage(0) }
+                                    HorizontalPager(
+                                        state = pagerState,
+                                        pageSpacing = 12.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { pageIdx ->
+                                        val pageSongs = pages.getOrNull(pageIdx).orEmpty()
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .liquidGlass(shape = RoundedCornerShape(20.dp), borderWidth = 0.9.dp)
+                                        ) {
+                                            pageSongs.forEachIndexed { localIdx, track ->
+                                                GroupedTrackRow(
+                                                    useSearchCover = true,
+                                                    track = track,
+                                                    isPlaying = track.id == activeTrackId,
+                                                    isLiked = track.id in likedIds,
+                                                    onClick = { onPlayTrack(track, queue) },
+                                                    onToggleLike = { onToggleLike(track) },
+                                                    onAddToQueue = { onAddToQueue(track) },
+                                                    onPlayNext = { onPlayNext(track) },
+                                                    onAddToPlaylist = { onAddToPlaylist(track) },
+                                                    onTrackInfo = { handleTrackInfo(track) }
+                                                )
+                                                if (localIdx < pageSongs.lastIndex) {
+                                                    HorizontalDivider(
+                                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (pages.size > 1) {
+                                        PagerDotIndicator(
+                                            pageCount = pages.size,
+                                            currentPage = pagerState.currentPage,
+                                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -528,12 +624,11 @@ internal fun SearchDiscoverScreen(
                                         val firstInCat = chartCatalog.firstOrNull { it.category == cat }
                                         if (firstInCat != null) {
                                             selectedChartId = firstInCat.id
-                                            onSelectChart(firstInCat.id)
                                         }
                                     },
                                     onSelectChart = { chartId ->
-                                        selectedChartId = chartId
-                                        onSelectChart(chartId)
+                                        if (chartId == selectedChartId) onSelectChart(chartId)
+                                        else selectedChartId = chartId
                                     },
                                     onOpenChartDetail = onOpenChartDetail,
                                     onPlayChartTrack = onPlayChartTrack,
@@ -593,7 +688,7 @@ internal fun SearchDiscoverScreen(
                                                     )
                                                     if (!artist.thumbnailUrl.isNullOrBlank()) {
                                                         AsyncImage(
-                                                            model = artist.thumbnailUrl,
+                                                            model = searchCover(artist.thumbnailUrl, 58.dp),
                                                             contentDescription = artist.name,
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier.fillMaxSize()
@@ -610,85 +705,6 @@ internal fun SearchDiscoverScreen(
                                                 )
                                             }
                                         }
-                                    }
-                                }
-                            }
-                        }
-
-                        // 2. Lagu Populer (HorizontalPager 4 songs/page + Dot Indicator)
-                        if (discoverFeed.hotSongs.isNotEmpty()) {
-                            item(key = "hot_songs_pager_section") {
-                                val pages = remember(discoverFeed.hotSongs) {
-                                    discoverFeed.hotSongs.take(16).chunked(4)
-                                }
-                                val pagerState = rememberPagerState(pageCount = { pages.size })
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = strings.t("Lagu populer", "Popular songs"),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            AnimatedDualStateIcon(
-                                                icon = YonsoundIcons.Dual.ChartTrending,
-                                                active = true,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = strings.trending,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    HorizontalPager(
-                                        state = pagerState,
-                                        pageSpacing = 12.dp,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { pageIdx ->
-                                        val pageSongs = pages[pageIdx]
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .liquidGlass(shape = RoundedCornerShape(20.dp), borderWidth = 0.9.dp)
-                                        ) {
-                                            pageSongs.forEachIndexed { localIdx, track ->
-                                                GroupedTrackRow(
-                                                    track = track,
-                                                    isPlaying = track.id == activeTrackId,
-                                                    isLiked = track.id in likedIds,
-                                                    onClick = { onPlayTrack(track, discoverFeed.hotSongs) },
-                                                    onToggleLike = { onToggleLike(track) },
-                                                    onAddToQueue = { onAddToQueue(track) },
-                                                    onPlayNext = { onPlayNext(track) },
-                                                    onAddToPlaylist = { onAddToPlaylist(track) },
-                                                    onTrackInfo = { handleTrackInfo(track) }
-                                                )
-                                                if (localIdx < pageSongs.lastIndex) {
-                                                    HorizontalDivider(
-                                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                                        modifier = Modifier.padding(horizontal = 12.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (pages.size > 1) {
-                                        PagerDotIndicator(
-                                            pageCount = pages.size,
-                                            currentPage = pagerState.currentPage,
-                                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
-                                        )
                                     }
                                 }
                             }
@@ -716,6 +732,7 @@ internal fun SearchDiscoverScreen(
                                             }
                                             items(discoverFeed.newReleases, key = { "new_rel_${it.id}" }) { alb ->
                                                 AlbumCardItem(
+                                                    useSearchCover = true,
                                                     album = alb,
                                                     onClick = { onOpenAlbum(alb) },
                                                     modifier = Modifier.width(cardWidth)
@@ -741,6 +758,7 @@ internal fun SearchDiscoverScreen(
                                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                             items(discoverFeed.hotAlbums, key = { "hot_alb_${it.id}" }) { album ->
                                                 AlbumCardItem(
+                                                    useSearchCover = true,
                                                     album = album,
                                                     onClick = { onOpenAlbum(album) },
                                                     modifier = Modifier.width(albWidth)
@@ -754,427 +772,36 @@ internal fun SearchDiscoverScreen(
                     }
                 }
             } else {
-                // =============================================================
-                // TYPING MODE: ICONED CATEGORY CHIPS + GROUPED CARD RESULTS
-                // =============================================================
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Iconed Category Chip Pills + Compact Sort Control
-                    item(key = "search_iconed_chips") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            LazyRow(
-                                modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(SearchTab.entries, key = { "stab_${it.name}" }) { tab ->
-                                    val selected = searchTab == tab
-                                    val bg by animateColorAsState(
-                                        targetValue = if (selected) MaterialTheme.colorScheme.primary else palette.fillBase,
-                                        animationSpec = tween(190),
-                                        label = "stab_bg_${tab.name}"
-                                    )
-                                    val fg by animateColorAsState(
-                                        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        animationSpec = tween(190),
-                                        label = "stab_fg_${tab.name}"
-                                    )
-                                    val border by animateColorAsState(
-                                        targetValue = if (selected) Color.Transparent else palette.borderColor,
-                                        animationSpec = tween(190),
-                                        label = "stab_bd_${tab.name}"
-                                    )
-                                    val tabInteraction = remember { MutableInteractionSource() }
-                                    PastelClickableSurface(
-                                        onClick = { onSelectSearchTab(tab) },
-                                        interactionSource = tabInteraction,
-                                        shape = CircleShape,
-                                        color = bg,
-                                        contentColor = fg,
-                                        border = BorderStroke(0.85.dp, border),
-                                        pressedScale = 0.93f,
-                                        hapticOnTap = !selected
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            val dual = tab.dualIcon()
-                                            if (dual != null) {
-                                                PressableDualStateIcon(
-                                                    icon = dual,
-                                                    active = selected,
-                                                    interactionSource = tabInteraction,
-                                                    contentDescription = null,
-                                                    tint = fg,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                            } else {
-                                                tab.icon()?.let { icon ->
-                                                    Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
-                                                }
-                                            }
-                                            Text(
-                                                text = tab.localizedLabel(strings),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            SearchSortChip(
-                                selected = searchSort,
-                                onSelect = { searchSort = it }
-                            )
-                        }
-                    }
-
-                    val hasAnyResult = sortedResultTracks.isNotEmpty() ||
-                        sortedResultArtists.isNotEmpty() ||
-                        sortedResultAlbums.isNotEmpty() ||
-                        topResult != null ||
-                        localFuzzyTracks.isNotEmpty()
-                    if (results.loading && !hasAnyResult) {
-                        item(key = "search_loading_skeleton") {
-                            ExploreLoadingSkeleton(compactLayout = layout.isCompactHeight)
-                        }
-                    } else if (results.loading) {
-                        item(key = "search_loading_bar") {
-                            LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape))
-                        }
-                    }
-
-                    when (searchTab) {
-                        SearchTab.ALL -> {
-                            // 0. Top Result hero card
-                            if (topResult != null) {
-                                item(key = "sr_all_top_result") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        CatalogSectionTitle(strings.topResult)
-                                        SearchTopResultCard(
-                                            topResult = topResult,
-                                            palette = palette,
-                                            onPlayTrack = { track ->
-                                                suggestionsDismissed = true
-                                                focusManager.clearFocus()
-                                                keyboard?.hide()
-                                                val queue = listOf(track) + sortedResultTracks.filterNot { it.id == track.id }
-                                                onPlayTrack(track, queue)
-                                            },
-                                            onOpenArtist = { artist ->
-                                                suggestionsDismissed = true
-                                                focusManager.clearFocus()
-                                                keyboard?.hide()
-                                                onOpenArtist(artist)
-                                            },
-                                            onOpenAlbum = { album ->
-                                                suggestionsDismissed = true
-                                                focusManager.clearFocus()
-                                                keyboard?.hide()
-                                                onOpenAlbum(album)
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                            // 0b. Local library fuzzy matches
-                            if (localFuzzyTracks.isNotEmpty()) {
-                                item(key = "sr_all_local_fuzzy") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            CatalogSectionTitle(strings.t("Dari pustaka", "From library"))
-                                            Text(
-                                                text = strings.local,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .liquidGlass(shape = RoundedCornerShape(22.dp), borderWidth = 0.9.dp)
-                                        ) {
-                                            val previewLocal = localFuzzyTracks.take(5)
-                                            previewLocal.forEachIndexed { idx, track ->
-                                                GroupedTrackRow(
-                                                    track = track,
-                                                    isPlaying = track.id == activeTrackId,
-                                                    isLiked = track.id in likedIds,
-                                                    onClick = {
-                                                        suggestionsDismissed = true
-                                                        focusManager.clearFocus()
-                                                        keyboard?.hide()
-                                                        onPlayTrack(track, localFuzzyTracks)
-                                                    },
-                                                    onToggleLike = { onToggleLike(track) },
-                                                    onAddToQueue = { onAddToQueue(track) },
-                                                    onPlayNext = { onPlayNext(track) },
-                                                    onAddToPlaylist = { onAddToPlaylist(track) },
-                                                    onTrackInfo = { handleTrackInfo(track) }
-                                                )
-                                                if (idx < previewLocal.lastIndex) {
-                                                    HorizontalDivider(
-                                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                                        modifier = Modifier.padding(horizontal = 12.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (sortedResultArtists.isNotEmpty()) {
-                                item(key = "sr_all_artists") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            CatalogSectionTitle(strings.artists)
-                                            if (sortedResultArtists.size > 3) {
-                                                TextButton(onClick = { onSelectSearchTab(SearchTab.ARTISTS) }) {
-                                                    Text(strings.t("Lihat semua", "See all"))
-                                                }
-                                            }
-                                        }
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .liquidGlass(shape = RoundedCornerShape(22.dp), borderWidth = 0.9.dp)
-                                        ) {
-                                            val previewArtists = sortedResultArtists.take(3)
-                                            previewArtists.forEachIndexed { idx, artist ->
-                                                GroupedArtistRow(
-                                                    artist = artist,
-                                                    onClick = {
-                                                        focusManager.clearFocus()
-                                                        onOpenArtist(artist)
-                                                    }
-                                                )
-                                                if (idx < previewArtists.lastIndex) {
-                                                    HorizontalDivider(
-                                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                                        modifier = Modifier.padding(horizontal = 14.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (sortedResultTracks.isNotEmpty()) {
-                                item(key = "sr_all_tracks") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            CatalogSectionTitle(strings.songs)
-                                            if (sortedResultTracks.size > 10) {
-                                                TextButton(onClick = { onSelectSearchTab(SearchTab.SONGS) }) {
-                                                    Text(strings.t("Lihat semua", "See all"))
-                                                }
-                                            }
-                                        }
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .liquidGlass(shape = RoundedCornerShape(22.dp), borderWidth = 0.9.dp)
-                                        ) {
-                                            val previewTracks = sortedResultTracks.take(10)
-                                            previewTracks.forEachIndexed { idx, track ->
-                                                GroupedTrackRow(
-                                                    track = track,
-                                                    isPlaying = track.id == activeTrackId,
-                                                    isLiked = track.id in likedIds,
-                                                    onClick = { onPlayTrack(track, sortedResultTracks) },
-                                                    onToggleLike = { onToggleLike(track) },
-                                                    onAddToQueue = { onAddToQueue(track) },
-                                                    onPlayNext = { onPlayNext(track) },
-                                                    onAddToPlaylist = { onAddToPlaylist(track) },
-                                                    onTrackInfo = { handleTrackInfo(track) }
-                                                )
-                                                if (idx < previewTracks.lastIndex) {
-                                                    HorizontalDivider(
-                                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                                        modifier = Modifier.padding(horizontal = 12.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (sortedResultAlbums.isNotEmpty()) {
-                                item(key = "sr_all_albums") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            CatalogSectionTitle(strings.albums)
-                                            if (sortedResultAlbums.size > 4) {
-                                                TextButton(onClick = { onSelectSearchTab(SearchTab.ALBUMS) }) {
-                                                    Text(strings.t("Lihat semua", "See all"))
-                                                }
-                                            }
-                                        }
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            items(sortedResultAlbums.take(10), key = { "sr_all_alb_${it.id}" }) { album ->
-                                                AlbumCardItem(
-                                                    album = album,
-                                                    onClick = {
-                                                        focusManager.clearFocus()
-                                                        onOpenAlbum(album)
-                                                    },
-                                                    modifier = Modifier.width(134.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (!results.loading && !hasAnyResult) {
-                                item(key = "sr_all_empty") {
-                                    if (results.error != null) {
-                                        CatalogMessage(strings.t("Pencarian gagal.", "Search failed."), onRetrySearch)
-                                    } else {
-                                        CatalogMessage(strings.noResults)
-                                    }
-                                }
-                            }
-                        }
-
-                        SearchTab.SONGS -> {
-                            if (sortedResultTracks.isNotEmpty()) {
-                                item(key = "sr_songs_grouped") {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .liquidGlass(shape = RoundedCornerShape(22.dp), borderWidth = 0.9.dp)
-                                    ) {
-                                        sortedResultTracks.forEachIndexed { idx, track ->
-                                            GroupedTrackRow(
-                                                track = track,
-                                                isPlaying = track.id == activeTrackId,
-                                                isLiked = track.id in likedIds,
-                                                onClick = { onPlayTrack(track, sortedResultTracks) },
-                                                onToggleLike = { onToggleLike(track) },
-                                                onAddToQueue = { onAddToQueue(track) },
-                                                onPlayNext = { onPlayNext(track) },
-                                                onAddToPlaylist = { onAddToPlaylist(track) },
-                                                onTrackInfo = { handleTrackInfo(track) }
-                                            )
-                                            if (idx < sortedResultTracks.lastIndex) {
-                                                HorizontalDivider(
-                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if (!results.loading) {
-                                item(key = "sr_songs_empty") {
-                                    CatalogMessage(
-                                        if (results.error != null) strings.t("Gagal mencari lagu.", "Failed to search songs.") else strings.noResults,
-                                        if (results.error != null) onRetrySearch else null
-                                    )
-                                }
-                            }
-                        }
-
-                        SearchTab.ALBUMS -> {
-                            if (sortedResultAlbums.isNotEmpty()) {
-                                val cols = layout.gridColumns
-                                val albumRows = sortedResultAlbums.chunked(cols)
-                                itemsIndexed(albumRows, key = { rowIdx, row -> "sr_alb_row_${rowIdx}_${row.first().id}" }) { _, row ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().animateItem(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        row.forEach { album ->
-                                            AlbumCardItem(
-                                                album = album,
-                                                onClick = {
-                                                    focusManager.clearFocus()
-                                                    onOpenAlbum(album)
-                                                },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                        repeat(cols - row.size) {
-                                            Spacer(Modifier.weight(1f))
-                                        }
-                                    }
-                                }
-                            } else if (!results.loading) {
-                                item(key = "sr_albums_empty") {
-                                    CatalogMessage(
-                                        if (results.albumSearchFailed) strings.t("Gagal mencari album.", "Failed to search albums.") else strings.noResults,
-                                        if (results.albumSearchFailed) onRetrySearch else null
-                                    )
-                                }
-                            }
-                        }
-
-                        SearchTab.ARTISTS -> {
-                            if (sortedResultArtists.isNotEmpty()) {
-                                item(key = "sr_artists_grouped") {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .liquidGlass(shape = RoundedCornerShape(22.dp), borderWidth = 0.9.dp)
-                                    ) {
-                                        sortedResultArtists.forEachIndexed { idx, artist ->
-                                            GroupedArtistRow(
-                                                artist = artist,
-                                                onClick = {
-                                                    focusManager.clearFocus()
-                                                    onOpenArtist(artist)
-                                                }
-                                            )
-                                            if (idx < sortedResultArtists.lastIndex) {
-                                                HorizontalDivider(
-                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                                    modifier = Modifier.padding(horizontal = 14.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if (!results.loading) {
-                                item(key = "sr_artists_empty") {
-                                    CatalogMessage(
-                                        if (results.artistSearchFailed) strings.t("Gagal mencari artis.", "Failed to search artists.") else strings.noResults,
-                                        if (results.artistSearchFailed) onRetrySearch else null
-                                    )
-                                }
-                            }
-                        }
-                    }
+                fun finishTyping() {
+                    suggestionsDismissed = true
+                    focusManager.clearFocus()
+                    keyboard?.hide()
                 }
+                SearchResultList(
+                    state = listState,
+                    layout = layout,
+                    tab = searchTab,
+                    sort = searchSort,
+                    results = results,
+                    top = topResult,
+                    local = localFuzzyTracks,
+                    tracks = sortedResultTracks,
+                    artists = sortedResultArtists,
+                    albums = sortedResultAlbums,
+                    activeTrackId = activeTrackId,
+                    likedIds = likedIds,
+                    onSelect = { finishTyping(); onSelectSearchTab(it) },
+                    onSort = { searchSort = it },
+                    onRetry = onRetrySearch,
+                    onPlay = { track, queue -> finishTyping(); onPlayTrack(track, queue) },
+                    onOpenArtist = { finishTyping(); onOpenArtist(it) },
+                    onOpenAlbum = { finishTyping(); onOpenAlbum(it) },
+                    onToggleLike = onToggleLike,
+                    onAddToQueue = onAddToQueue,
+                    onPlayNext = onPlayNext,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onTrackInfo = handleTrackInfo
+                )
             }
         }
     }
@@ -1215,26 +842,18 @@ internal fun SearchSortChip(
             hapticOnTap = true
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                modifier = Modifier.size(48.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.Center
             ) {
                 PressableDualStateIcon(
                     icon = YonsoundIcons.Dual.Sort,
                     active = isActive || expanded,
                     interactionSource = sortInteraction,
-                    contentDescription = strings.sort,
+                    contentDescription = strings.sort + " · " + selected.localizedLabel(strings),
                     tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(14.dp)
                 )
-                if (isActive) {
-                    Text(
-                        text = selected.localizedLabel(strings),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                }
             }
         }
         DropdownMenu(

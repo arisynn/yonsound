@@ -12,6 +12,7 @@ import com.yonsound.app.ui.theme.ThemeMode
 import com.yonsound.engine.api.AlbumItem
 import com.yonsound.engine.api.ArtistItem
 import com.yonsound.engine.api.AudioQuality
+import com.yonsound.engine.api.DiscoverFeed
 import com.yonsound.engine.api.EngineEvent
 import com.yonsound.engine.api.EqPreset
 import com.yonsound.engine.api.FolderEntryRef
@@ -26,6 +27,11 @@ import com.yonsound.engine.api.SmartMix
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.api.YonsoundEngine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
@@ -95,7 +101,11 @@ internal class PlayerViewModel(
     private val searchController = SearchController(
         engine = engine,
         scope = viewModelScope,
-        onRefreshDiscoverAfterSubmit = { exploreController.refreshDiscoverFeed(force = false) }
+        onRefreshDiscoverAfterSubmit = {
+            if (exploreController.discoverFeed.value == DiscoverFeed() && !exploreController.discoverLoading.value) {
+                exploreController.refreshDiscoverFeed(force = false)
+            }
+        }
     )
 
     private val playbackController = PlaybackControlDelegate(
@@ -144,6 +154,9 @@ internal class PlayerViewModel(
     val homeLoading = exploreController.homeLoading
     val discoverFeed = exploreController.discoverFeed
     val discoverLoading = exploreController.discoverLoading
+    val discovery = combine(library, listeningHistory, homeRecs, discoverFeed, ::buildDiscovery)
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AdaptiveDiscovery())
     val chartCatalog = exploreController.chartCatalog
     val loadedCharts = exploreController.loadedCharts
     val loadingChartId = exploreController.loadingChartId
@@ -283,6 +296,7 @@ internal class PlayerViewModel(
     fun clearQueue() = playbackController.clearQueue()
     fun toggleShuffle() = playbackController.toggleShuffle()
     fun cycleRepeatMode() = playbackController.cycleRepeatMode()
+    fun setAutomaticAudioQuality() = engine.setAutomaticAudioQuality()
     fun setAudioQuality(quality: AudioQuality) = playbackController.setAudioQuality(quality)
     fun setSkipSilence(enabled: Boolean) = playbackController.setSkipSilence(enabled)
     fun setNormalizeAudio(enabled: Boolean) = playbackController.setNormalizeAudio(enabled)

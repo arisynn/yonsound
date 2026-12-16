@@ -118,8 +118,8 @@ class ListenBrainzProvider(
                 .header("Accept", "application/json")
                 .get()
                 .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
+            client.newCall(req).awaitCatalogResponse { resp ->
+                if (!resp.isSuccessful) return@awaitCatalogResponse null
                 parseArtistMbid(resp.body?.string().orEmpty())
             }
         }
@@ -143,8 +143,8 @@ class ListenBrainzProvider(
                 .header("Accept", "application/json")
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
+            client.newCall(req).awaitCatalogResponse { resp ->
+                if (!resp.isSuccessful) return@awaitCatalogResponse emptyList()
                 parseSimilarArtists(resp.body?.string().orEmpty())
             }
         }

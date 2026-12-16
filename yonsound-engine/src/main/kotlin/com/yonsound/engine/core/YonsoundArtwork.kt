@@ -42,3 +42,33 @@ internal fun String?.withHighResolutionArtwork(): String? {
 
     return artwork
 }
+
+/** Resizable catalog CDNs only. Do not rewrite private, signed, unknown, or local paths. */
+internal fun String.searchRendition(targetPx: Int): String {
+    val url = toHttpUrlOrNull() ?: return this
+    if (!url.isHttps || url.query != null || url.username.isNotEmpty() || url.password.isNotEmpty()) return this
+    if (url.host in musicArtworkHosts) {
+        val path = url.encodedPath
+        val size = musicArtworkSize.find(path) ?: return this
+        val w = size.groupValues[1].toIntOrNull() ?: return this
+        val h = size.groupValues[2].toIntOrNull() ?: return this
+        val bucket = when {
+            targetPx <= 144 -> 144
+            targetPx <= 192 -> 192
+            targetPx <= 256 -> 256
+            targetPx <= 384 -> 384
+            else -> 512
+        }
+        val edge = minOf(w, h)
+        if (edge <= bucket || maxOf(w, h) > 16_384) return this
+        val smaller = path.replaceRange(size.range, "=w${w * bucket / edge}-h${h * bucket / edge}")
+        return url.newBuilder().encodedPath(smaller).build().toString()
+    }
+    if (url.host == "i.ytimg.com" || url.host == "img.youtube.com") {
+        val parts = url.pathSegments
+        if (parts.size == 3 && parts[0] == "vi" && parts[2] == "hqdefault.jpg" && targetPx <= 180) {
+            return url.newBuilder().setPathSegment(2, "mqdefault.jpg").build().toString()
+        }
+    }
+    return this
+}

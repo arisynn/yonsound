@@ -39,102 +39,48 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 @Composable
-internal fun VinylStage(player: PlayerSnapshot, settings: StudioSettings, toggle: () -> Unit, search: () -> Unit, openAudio: () -> Unit) {
-    if (player.track == null) {
-        Column(Modifier.fillMaxSize().padding(vertical = 24.dp)) {
-            Microlabel("YONSOUND · VINYL STUDIO")
-            Spacer(Modifier.height(8.dp))
-            HeroStage(null, settings.motion, false, Modifier.fillMaxWidth().heightIn(min = 385.dp).weight(1f), search, openAudio)
-            Spacer(Modifier.height(18.dp))
+internal fun VinylStage(player: PlayerSnapshot, settings: StudioSettings, search: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxSize().padding(top = 14.dp, bottom = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().weight(1f).clip(cardShape).background(colors.surface),
+            contentAlignment = Alignment.Center
+        ) {
+            val dark = settings.appearance == "Gelap"
+            val glow = if (dark) Color(0xFF47687C) else Color(0xFFB9D1E1)
+            Canvas(Modifier.fillMaxSize()) {
+                val light = Offset(size.width * .5f, size.height * .43f)
+                val spread = size.minDimension * .62f
+                drawCircle(
+                    Brush.radialGradient(listOf(glow.copy(alpha = if (dark) .42f else .53f), glow.copy(alpha = .04f), Color.Transparent),
+                        center = light, radius = spread),
+                    radius = spread, center = light
+                )
+            }
+            if (player.track == null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StudioGlyph("disc", colors.onSurfaceVariant, size = 53)
+                    Text("Belum ada lagu", style = MaterialTheme.typography.titleMedium)
+                    FilledTonalButton(onClick = search) { Text("Cari") }
+                }
+            } else {
+                val diameter = minOf(maxHeight * .80f, maxWidth * .69f, 420.dp)
+                TurntableDisc(player.track, settings.motion, player.playing, diameter)
+            }
         }
-        return
-    }
-    Column(Modifier.fillMaxSize().padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Microlabel("VINYL STUDIO   /   SEKARANG DIPUTAR")
-            Spacer(Modifier.weight(1f))
-            SmallTag(if (player.track.isLocal) "AUDIO LOKAL" else "STREAMING")
-        }
-        HeroStage(player.track, settings.motion, player.playing, Modifier.fillMaxWidth().weight(1f), search, openAudio)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(player.track.title, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(listOfNotNull(player.track.artist, player.track.album).joinToString("  ·  "),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+        player.track?.let { track ->
+            Column(
+                Modifier.fillMaxWidth().padding(top = 13.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(track.title, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            FilledTonalButton(onClick = toggle) {
-                StudioGlyph(if (player.playing) "pause" else "play", MaterialTheme.colorScheme.onSecondaryContainer, size = 15)
-                Spacer(Modifier.width(7.dp))
-                Text(if (player.playing) "Jeda" else "Putar")
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroStage(track: TrackItem?, motion: Boolean, playing: Boolean, modifier: Modifier, search: () -> Unit, openAudio: () -> Unit) {
-    BoxWithConstraints(modifier.clip(cardShape), contentAlignment = Alignment.Center) {
-        val stageWidth = maxWidth
-        val stageHeight = maxHeight
-        val hasSpace = stageWidth >= 530.dp
-        val shortStage = stageHeight < 240.dp
-        val disc = minOf(stageHeight * .78f, stageWidth * (if (hasSpace) .51f else .76f), 372.dp)
-        Canvas(Modifier.fillMaxSize()) {
-            drawRect(Brush.linearGradient(listOf(Color(0xFF0D202F), Color(0xFF203E53), Color(0xFF506C7A)),
-                start = Offset(0f, size.height), end = Offset(size.width, 0f)))
-            drawCircle(Brush.radialGradient(listOf(Color(0xFF87BAC9).copy(.28f), Color.Transparent),
-                center = Offset(size.width * .67f, size.height * .53f), radius = size.width * .50f),
-                radius = size.width * .51f, center = Offset(size.width * .67f, size.height * .53f))
-            val grid = Color(0xFFBDD9E4).copy(.08f)
-            for (i in 1..19) {
-                val x = size.width / 19 * i
-                drawLine(grid, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-            }
-            for (i in 1..11) {
-                val y = size.height / 11 * i
-                drawLine(grid, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-            }
-            val center = Offset(size.width * .72f, size.height * .5f)
-            for (i in 0..5) drawCircle(Color(0xFFA8CDD9).copy(.12f), size.height * (.22f + i * .065f), center,
-                style = Stroke(width = 1f))
-            val tick = 12f
-            listOf(Offset(18f, 18f), Offset(size.width - 18f, 18f), Offset(18f, size.height - 18f),
-                Offset(size.width - 18f, size.height - 18f)).forEach { a ->
-                drawLine(Color.White.copy(.33f), a - Offset(tick, 0f), a + Offset(tick, 0f))
-                drawLine(Color.White.copy(.33f), a - Offset(0f, tick), a + Offset(0f, tick))
-            }
-        }
-        if (hasSpace) {
-            Column(Modifier.align(Alignment.CenterStart).padding(start = 24.dp, end = 8.dp).width(stageWidth * .35f),
-                verticalArrangement = Arrangement.spacedBy(if (shortStage) 8.dp else 13.dp)) {
-                Microlabel("01     /     RUANG DENGAR", Color(0xFFAAD2E6))
-                Text(if (track != null) "Di atas\npiringan." else "Musik punya\nruangnya sendiri.", color = Color(0xFFF3F9FC),
-                    fontWeight = FontWeight.Bold, fontSize = if (shortStage) 34.sp else if (stageWidth > 690.dp) 54.sp else 40.sp,
-                    letterSpacing = (-1.7).sp, lineHeight = if (shortStage) 36.sp else if (stageWidth > 690.dp) 55.sp else 42.sp)
-                Spacer(Modifier.width(43.dp).height(2.dp).background(peach))
-                Text(if (track != null) "Bunyi, putaran, dan lirik.\nSemuanya ada di sini."
-                    else "Cari musik yang kamu suka,\natau buka koleksi audio sendiri.", color = pale,
-                    style = MaterialTheme.typography.bodyMedium, lineHeight = 21.sp)
-                if (track != null) SmallTag(if (playing) "●   SEDANG BERPUTAR" else "MUSIK DIJEDA", dark = true)
-                else {
-                    Button(onClick = search) { Text("Cari musik") }
-                    TextButton(onClick = openAudio) { Text("Buka audio lokal", color = pale) }
-                }
-            }
-            Box(Modifier.align(Alignment.CenterEnd).padding(end = stageWidth * .055f).size(disc * 1.09f),
-                contentAlignment = Alignment.CenterStart) { TurntableDisc(track, motion, playing, disc) }
-        } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                TurntableDisc(track, motion, playing, disc.coerceAtMost(stageHeight * .64f))
-                if (track == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = search) { Text("Cari musik") }
-                    TextButton(onClick = openAudio) { Text("Buka audio", color = pale) }
-                } else SmallTag(if (playing) "●   SEDANG BERPUTAR" else "MUSIK DIJEDA", dark = true)
-            }
-        }
-        if (stageHeight > 310.dp) Box(Modifier.align(Alignment.BottomEnd).padding(24.dp)) {
-            Microlabel("BLUE MIST     •     VOL. 01", Color(0xFFB2D1DF))
         }
     }
 }
@@ -200,46 +146,71 @@ private fun TurntableDisc(track: TrackItem?, motion: Boolean, playing: Boolean, 
 @Composable
 internal fun StudioHome(player: PlayerSnapshot, recent: List<TrackItem>, recommendations: List<TrackItem>,
                         loaded: Boolean, error: String?, refresh: () -> Unit, vinyl: () -> Unit, search: () -> Unit,
-                        local: () -> Unit, play: (List<TrackItem>, Int) -> Unit, queue: (TrackItem) -> Unit, compact: Boolean) {
+                        local: () -> Unit, play: (List<TrackItem>, Int) -> Unit, queue: (TrackItem) -> Unit,
+                        toggle: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 20.dp)) {
-        item {
-            Microlabel("01   /   BERANDA")
-            Spacer(Modifier.height(5.dp))
-            Text("Ruang dengarmu.", style = MaterialTheme.typography.displaySmall)
-            Spacer(Modifier.height(14.dp))
-            val current = player.track ?: recent.firstOrNull()
-            val heroHeight = if (compact && current != null) 212.dp else if (current == null) 304.dp else 265.dp
-            HeroStage(current, false, player.playing,
-                Modifier.fillMaxWidth().height(heroHeight), search, local)
-            if (player.track != null || recent.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                FilledTonalButton(onClick = {
-                    if (player.track == null) play(recent, 0)
-                    vinyl()
-                }) {
-                    StudioGlyph("disc", colors.onSecondaryContainer, size = 16)
-                    Spacer(Modifier.width(7.dp))
-                    Text(if (player.track != null) "Buka pemutar Vinyl" else "Lanjutkan mendengar")
+    val seed = player.track ?: recent.firstOrNull()
+    val otherRecent = recent.filterNot { it.id == seed?.id }
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(vertical = 21.dp)) {
+        if (seed != null) item {
+            Text("Lanjutkan", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 10.dp))
+            Surface(color = colors.surface, shape = cardShape, border = BorderStroke(1.dp, colors.outlineVariant)) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    StudioCover(seed.thumbnailUrl, Modifier.size(91.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(seed.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(3.dp))
+                        Text(seed.artist, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    val action = if (player.playing) "Jeda" else "Putar"
+                    StudioHint(action) {
+                        FilledIconButton(
+                            onClick = { if (player.track != null) toggle() else play(recent, 0) },
+                            modifier = Modifier.semantics { contentDescription = action }
+                        ) { StudioGlyph(if (player.playing) "pause" else "play", colors.onPrimary, size = 21) }
+                    }
+                    StudioHint("Buka Vinyl") {
+                        IconButton(
+                            onClick = { if (player.track == null) play(recent, 0); vinyl() },
+                            modifier = Modifier.semantics { contentDescription = "Buka Vinyl" }
+                        ) { StudioGlyph("disc", colors.primary, size = 20) }
+                    }
                 }
             }
-            Spacer(Modifier.height(17.dp))
-        }
-        if (recent.isNotEmpty()) {
-            item { Text("Terakhir didengar", style = MaterialTheme.typography.headlineSmall) }
-            items(recent.take(5).size) { i -> StudioSong(recent[i], i, { play(recent, i) }, { queue(recent[i]) }) }
-        }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Untuk kamu", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = refresh) { Text("Segarkan") }
+        } else item {
+            Text("Beranda", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 10.dp))
+            Surface(color = colors.surface, shape = cardShape, border = BorderStroke(1.dp, colors.outlineVariant)) {
+                Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Belum ada lagu yang diputar", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        FilledTonalButton(onClick = search) { Text("Cari") }
+                        TextButton(onClick = local) { Text("Buka audio") }
+                    }
+                }
             }
-            if (!loaded) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else if (error != null) Text(error, color = colors.onSurfaceVariant)
-            else if (recommendations.isEmpty()) Text("Belum ada rekomendasi. Mulai dari pencarian atau koleksi lokal.", color = colors.onSurfaceVariant)
         }
-        items(recommendations.size) { i ->
-            StudioSong(recommendations[i], i, { play(recommendations, i) }, { queue(recommendations[i]) })
+        if (otherRecent.isNotEmpty()) {
+            item { Text("Terakhir diputar", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 9.dp)) }
+            items(otherRecent.take(5).size) { i -> StudioSong(otherRecent[i], i, { play(otherRecent, i) }, { queue(otherRecent[i]) }) }
+        }
+        if (!loaded || error != null || recommendations.isNotEmpty()) {
+            item {
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Untuk kamu", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    StudioHint("Segarkan") {
+                        IconButton(onClick = refresh, modifier = Modifier.semantics { contentDescription = "Segarkan" }) {
+                            StudioGlyph("refresh", colors.primary, size = 17)
+                        }
+                    }
+                }
+                if (!loaded) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else if (error != null) Text(error, color = colors.onSurfaceVariant)
+            }
+            items(recommendations.size) { i ->
+                StudioSong(recommendations[i], i, { play(recommendations, i) }, { queue(recommendations[i]) })
+            }
         }
     }
 }
@@ -251,27 +222,25 @@ internal fun StudioSearch(query: String, result: StudioResults, ran: Boolean, bu
     var filter by remember(query) { mutableStateOf("Semua") }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 22.dp)) {
         item {
-            Microlabel("02   /   CARI")
-            Text(if (ran && query.isNotBlank()) "Hasil pencarian" else "Temukan musikmu.", style = MaterialTheme.typography.headlineLarge)
-            if (ran && query.isNotBlank()) Text("“$query”", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (ran && query.isNotBlank()) "Hasil" else "Cari", style = MaterialTheme.typography.headlineSmall)
+            if (ran) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Semua", "Lagu", "Artis", "Album").forEach { t ->
                     FilterChip(filter == t, onClick = { filter = t }, label = { Text(t) })
                 }
             }
         }
         when {
-            busy -> item { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Mencari di katalog…") }
+            busy -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             error != null -> item { PaneEmpty(error, "Periksa koneksi atau coba kata kunci lain."); OutlinedButton(onClick = retry) { Text("Coba lagi") } }
-            !ran -> item { PaneEmpty("Apa yang ingin kamu dengar?", "Ketik lagu, artis, atau album di kotak pencarian. Tekan Enter.") }
+            !ran -> item { Text("Cari lagu, artis, atau album.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             else -> {
                 val tracks = if (filter == "Semua") result.tracks.take(8) else result.tracks
                 if (filter in listOf("Semua", "Lagu") && tracks.isNotEmpty()) {
-                    item { Text("Lagu", style = MaterialTheme.typography.titleLarge) }
+                    if (filter == "Semua") item { Text("Lagu", style = MaterialTheme.typography.titleMedium) }
                     items(tracks.size) { i -> StudioSong(tracks[i], i, { play(result.tracks, i) }, { queue(tracks[i]) }, { like(tracks[i]) }) }
                 }
                 if (filter in listOf("Semua", "Artis") && result.artists.isNotEmpty()) {
-                    item { Text("Artis", style = MaterialTheme.typography.titleLarge) }
+                    if (filter == "Semua") item { Text("Artis", style = MaterialTheme.typography.titleMedium) }
                     items(result.artists.chunked(3)) { group ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             group.forEach { a -> CatalogCard(a.name, "Artis", a.thumbnailUrl, Modifier.weight(1f)) { artist(a) } }
@@ -280,7 +249,7 @@ internal fun StudioSearch(query: String, result: StudioResults, ran: Boolean, bu
                     }
                 }
                 if (filter in listOf("Semua", "Album") && result.albums.isNotEmpty()) {
-                    item { Text("Album", style = MaterialTheme.typography.titleLarge) }
+                    if (filter == "Semua") item { Text("Album", style = MaterialTheme.typography.titleMedium) }
                     items(result.albums.chunked(3)) { group ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             group.forEach { a -> CatalogCard(a.title, a.artist, a.thumbnailUrl, Modifier.weight(1f)) { album(a) } }
@@ -290,7 +259,7 @@ internal fun StudioSearch(query: String, result: StudioResults, ran: Boolean, bu
                 }
                 if ((filter == "Lagu" && result.tracks.isEmpty()) || (filter == "Artis" && result.artists.isEmpty()) ||
                     (filter == "Album" && result.albums.isEmpty()) || (filter == "Semua" && result == StudioResults()))
-                    item { PaneEmpty("Belum ada hasil.", "Ganti kata kunci atau coba kategori lain.") }
+                    item { PaneEmpty("Tidak ada hasil") }
             }
         }
     }
@@ -333,12 +302,12 @@ internal fun StudioSong(track: TrackItem, index: Int, play: () -> Unit, queue: (
 }
 
 @Composable
-internal fun PaneEmpty(title: String, subtitle: String) {
+internal fun PaneEmpty(title: String, subtitle: String = "") {
     val colors = MaterialTheme.colorScheme
     Surface(shape = cardShape, color = colors.surface, border = BorderStroke(1.dp, colors.outlineVariant), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(19.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         }
     }
 }
@@ -362,14 +331,13 @@ internal fun StudioCharts(offline: Boolean, search: (TrackItem) -> Unit) {
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Microlabel("05   /   TANGGA LAGU")
-            Text("Sedang ramai.", style = MaterialTheme.typography.headlineLarge)
+            Text("Tangga lagu", style = MaterialTheme.typography.headlineSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Apple Music", "Deezer").forEach { t -> FilterChip(chart == t, onClick = { chart = t }, label = { Text(t) }) }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (failed) OutlinedButton(onClick = { retry++ }) { Text("Coba lagi") }
-            if (!loading && results.isEmpty()) PaneEmpty("Tidak ada data tangga lagu.", "Sumber: $chart. Perlu koneksi untuk memuat.")
+            if (!loading && results.isEmpty()) PaneEmpty("Tangga lagu belum tersedia", if (offline) "Tidak ada koneksi." else "")
             else if (!loading) Text(if (chart == "Apple Music") "Indonesia · Top 25" else "Global · Top 25")
         }
         // External chart IDs are metadata, not playback IDs. Resolve through the normal search surface.
@@ -391,13 +359,13 @@ internal fun StudioRewind(history: List<ListeningEvent>) {
     val summary = remember(history, period) { RewindAggregator.summarize(history, period) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         item {
-            Microlabel("06   /   REWIND")
-            Text("Jejak dengarmu.", style = MaterialTheme.typography.headlineLarge)
+            Text("Rewind", style = MaterialTheme.typography.headlineSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 RewindPeriod.entries.forEach { p -> FilterChip(period == p, onClick = { period = p }, label = { Text(p.label) }) }
             }
-            Text("${summary.totalPlays} putaran berkesan  ·  ${summary.totalListenedMs / 60_000} menit", style = MaterialTheme.typography.titleLarge)
-            if (summary.isEmpty) PaneEmpty("Belum ada statistik.", "Lagu yang cukup lama kamu dengarkan akan muncul di sini.")
+            if (summary.isEmpty) PaneEmpty("Belum ada riwayat")
+            else Text("${summary.totalPlays} putaran  ·  ${summary.totalListenedMs / 60_000} menit",
+                style = MaterialTheme.typography.titleLarge)
         }
         items(summary.topArtists) { stat ->
             PaneEmpty(stat.artist, "${stat.playCount} putaran · ${stat.totalListenedMs / 60_000} menit")
@@ -413,13 +381,12 @@ internal fun StudioProperties(settings: StudioSettings, engine: StudioEngine, sh
     var key by remember { mutableStateOf(initial.key) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 21.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Microlabel("PREFERENSI   /   YONSOUND STUDIO")
-            Text("Pengaturan.", style = MaterialTheme.typography.headlineLarge)
+            Text("Pengaturan", style = MaterialTheme.typography.headlineSmall)
         }
         item {
             Surface(shape = cardShape, color = colors.surface, modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.dp, colors.outlineVariant)) {
                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("Tampilan & gerak", style = MaterialTheme.typography.titleLarge)
+                    Text("Tampilan", style = MaterialTheme.typography.titleLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("Terang", "Gelap").forEach { t -> FilterChip(settings.appearance == t,
                             onClick = { engine.update(settings.copy(appearance = t)) }, label = { Text(t) }) }
@@ -431,7 +398,7 @@ internal fun StudioProperties(settings: StudioSettings, engine: StudioEngine, sh
         item {
             Surface(shape = cardShape, color = colors.surface, modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.dp, colors.outlineVariant)) {
                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("Pemutaran & radio", style = MaterialTheme.typography.titleLarge)
+                    Text("Pemutaran", style = MaterialTheme.typography.titleLarge)
                     SettingSwitch("Lanjutkan dengan radio", settings.autoplay) { engine.update(settings.copy(autoplay = it)) }
                     SettingSwitch("Ulangi lagu aktif", settings.repeat) { engine.update(settings.copy(repeat = it)) }
                     Text("Mood radio", style = MaterialTheme.typography.titleSmall)
@@ -439,7 +406,7 @@ internal fun StudioProperties(settings: StudioSettings, engine: StudioEngine, sh
                         RadioMood.entries.forEach { mood -> FilterChip(settings.mood == mood,
                             onClick = { engine.update(settings.copy(mood = mood)) }, label = { Text(mood.label, maxLines = 1) }) }
                     }
-                    Text("Kualitas stream · berlaku saat ganti lagu", style = MaterialTheme.typography.titleSmall)
+                    Text("Kualitas audio (lagu berikutnya)", style = MaterialTheme.typography.titleSmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         AudioQuality.entries.forEach { q -> FilterChip(settings.quality == q,
                             onClick = { engine.update(settings.copy(quality = q)) }, label = { Text(q.name) }) }
@@ -461,7 +428,7 @@ internal fun StudioProperties(settings: StudioSettings, engine: StudioEngine, sh
             Surface(shape = cardShape, color = colors.surface, modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.dp, colors.outlineVariant)) {
                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text("Impor Google", style = MaterialTheme.typography.titleLarge)
-                    Text("Pakai Project URL Supabase dan kunci publishable. Jangan masukkan kunci privat.", style = MaterialTheme.typography.bodySmall)
+                    Text("Gunakan kunci publishable, bukan kunci privat.", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Project URL") })
                     OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Publishable key") })
                     OutlinedButton(enabled = !engine.qaMode, onClick = {

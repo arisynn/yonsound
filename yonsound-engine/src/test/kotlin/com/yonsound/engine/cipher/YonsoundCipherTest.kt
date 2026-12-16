@@ -1,6 +1,8 @@
 package com.yonsound.engine.cipher
 
 import org.junit.Assert.assertEquals
+import com.yonsound.engine.core.PlayerScriptException
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -134,6 +136,62 @@ class YonsoundCipherTest {
             "https://rr1.googlevideo.com/videoplayback?n=4321",
             cipher.throttlingSafeUrl("dQw4w9WgXcQ", "https://rr1.googlevideo.com/videoplayback?n=1234")
         )
+    }
+
+    @Test
+    fun `version change rejects incompatible fallback and observes cooldown before recovering`() {
+        var now = 0L
+        var version = "a1b2c3d4"
+        var body = samplePlayerJs
+        var downloads = 0
+        val fixture = YonsoundScriptTextFetcher { url, _ ->
+            if (url.contains("iframe_api")) "/s/player/$version/" else {
+                downloads++
+                body
+            }
+        }
+        val cache = YonsoundPlayerCipher(fetcher = fixture, clockMs = { now })
+        cache.prefetch()
+        cache.prefetch()
+        assertEquals(1, downloads)
+
+        now += 31 * 60_000L
+        version = "b1a2c3d4"
+        body = "invalid fixture"
+        assertThrows(PlayerScriptException::class.java) { cache.prefetch() }
+        assertThrows(PlayerScriptException::class.java) { cache.prefetch() }
+        assertEquals(2, downloads)
+        now += 31_000L
+        body = alternativePatternPlayerJs
+        cache.prefetch()
+        cache.prefetch()
+        assertEquals(3, downloads)
+    }
+
+    @Test
+    fun `known incompatible version cannot borrow old data on timeout or subsequent offline retry`() {
+        var now = 0L
+        var calls = 0
+        val cache = YonsoundPlayerCipher(
+            fetcher = YonsoundScriptTextFetcher { url, _ ->
+                calls++
+                when {
+                    now > 2_000_000L -> throw IOException("offline")
+                    url.contains("iframe_api") -> if (now == 0L) "/s/player/11223344/" else "/s/player/55667788/"
+                    now == 0L -> samplePlayerJs
+                    else -> throw java.net.SocketTimeoutException("fixture timeout")
+                }
+            },
+            clockMs = { now }
+        )
+        cache.prefetch()
+        now = 1_900_000L
+        assertThrows(IOException::class.java) { cache.prefetch() }
+        val failedCalls = calls
+        assertThrows(IOException::class.java) { cache.prefetch() }
+        assertEquals(failedCalls, calls)
+        now = 2_100_000L
+        assertThrows(IOException::class.java) { cache.prefetch() }
     }
 
     @Test

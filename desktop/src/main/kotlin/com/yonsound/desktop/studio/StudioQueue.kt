@@ -28,7 +28,8 @@ internal fun StudioQueue(
     modifier: Modifier = Modifier,
     loading: Boolean = false,
     error: String? = null,
-    onRetry: (() -> Unit)? = null
+    onRetry: (() -> Unit)? = null,
+    showTitle: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     val state = rememberLazyListState()
@@ -55,7 +56,7 @@ internal fun StudioQueue(
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("Antrean", Modifier.semantics { heading() }, color = colors.onSurface,
+                    if (showTitle) Text("Antrean", Modifier.semantics { heading() }, color = colors.onSurface,
                         fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     if (ready && queue.isNotEmpty()) Text(summary, color = colors.onSurfaceVariant,
                         fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

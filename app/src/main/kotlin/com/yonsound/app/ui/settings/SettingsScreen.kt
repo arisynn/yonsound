@@ -43,6 +43,10 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -262,7 +266,7 @@ internal fun SettingsGroupLabel(title: String) {
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 6.dp, top = 4.dp, bottom = 2.dp)
+        modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 2.dp).semantics { heading() }
     )
 }
 
@@ -288,6 +292,7 @@ internal fun SettingsScreen(
     onExportBackup: (Uri) -> Unit = {},
     onRestoreBackup: (Uri) -> Unit = {},
     onQualityChange: (AudioQuality) -> Unit,
+    onAutomaticQuality: () -> Unit,
     onNormalizeAudioChange: (Boolean) -> Unit = {},
     onPlaybackSpeedChange: (Float) -> Unit = {},
     onCrossfadeChange: (Int) -> Unit = {},
@@ -353,7 +358,7 @@ internal fun SettingsScreen(
                 border = BorderStroke(0.9.dp, palette.borderColor),
                 pressedScale = 0.89f,
                 hapticOnTap = true,
-                modifier = Modifier.size(38.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 PressableDualStateIcon(
                     icon = YonsoundIcons.Dual.ArrowBack,
@@ -373,41 +378,192 @@ internal fun SettingsScreen(
                 .padding(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SettingsGroupLabel(strings.t("Tentang & Privasi", "About & Privacy"))
-            AboutCard(
-                onOpenSupportScreen = {
-                    if (onOpenSupportScreen != null) {
-                        onOpenSupportScreen()
+            SettingsGroupLabel(strings.audioSection)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { playbackCardTopPx = it.positionInParent().y.toInt() }
+                    .liquidGlass(shape = RoundedCornerShape(18.dp), borderWidth = 0.95.dp)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                            .toggleable(value = flags.automaticAudioQuality, role = Role.Switch) { automatic ->
+                                if (automatic) onAutomaticQuality() else onQualityChange(flags.preferredQuality)
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                            Text(strings.t("Kualitas otomatis", "Automatic quality"),
+                                style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                strings.t("Sedang saat koneksi berkuota, tinggi saat tanpa batas.",
+                                    "Medium on metered networks, high on unmetered networks."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = flags.automaticAudioQuality, onCheckedChange = null)
+                    }
+                    if (flags.automaticAudioQuality) {
+                        val quality = when (flags.preferredQuality) {
+                            AudioQuality.LOW -> strings.qualityLow
+                            AudioQuality.MEDIUM -> strings.qualityMedium
+                            AudioQuality.HIGH -> strings.qualityHigh
+                            AudioQuality.BEST -> strings.qualityBest
+                        }
+                        Text(strings.streamingQuality + " · " + quality,
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     } else {
-                        showLocalSupportScreen = true
+                        AudioQualityRow(strings.streamingQuality, flags.preferredQuality, onQualityChange)
                     }
                 }
-            )
-            AnonymousPulseSettingsCard(context = context)
-
-            SettingsGroupLabel(strings.localMusic)
-            LocalMusicSettingsCard(
-                localAudioState = localAudioState,
-                onToggleEnabled = onToggleLocalMusic,
-                onAddFolder = onAddLocalFolder,
-                onRemoveFolder = onRemoveLocalFolder,
-                onRescan = onRescanLocalFolders
-            )
-            LibraryBackupSettingsCard(
-                onExportBackup = onExportBackup,
-                onRestoreBackup = onRestoreBackup,
-                busy = backupBusy
-            )
-
-            SettingsGroupLabel(strings.t("Unduhan & Penyimpanan", "Downloads & Storage"))
-            DownloadsAndStorageSettingsCard(
-                offlineDownloadState = offlineDownloadState,
-                cacheSizeBytes = cacheSizeBytes,
-                onSetDownloadQuality = onSetDownloadQuality,
-                onSetDownloadWifiOnly = onSetDownloadWifiOnly,
-                onClearCache = onClearCache,
-                onRequestDeleteAllDownloads = { showDeleteAllDownloadsDialog = true }
-            )
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AnimatedDualStateIcon(
+                        icon = YonsoundIcons.Dual.VolumeNormalize,
+                        active = flags.normalizeAudio,
+                        contentDescription = null,
+                        tint = if (flags.normalizeAudio) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(strings.volumeNormalization, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Switch(checked = flags.normalizeAudio, onCheckedChange = onNormalizeAudioChange)
+                }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    EqualizerControls(
+                        flags = flags,
+                        onSelectEqPreset = onSelectEqPreset,
+                        onChangeEqBand = onChangeEqBand,
+                        onExpanded = {
+                            settingsScope.launch {
+                                delay(140L)
+                                settingsScrollState.animateScrollTo(
+                                    (playbackCardTopPx + 100).coerceIn(0, settingsScrollState.maxValue),
+                                    tween(300, easing = YonsoundMotion.EmphasizedDecelerate)
+                                )
+                            }
+                        }
+                    )
+                }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(strings.playbackSpeed, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    SegmentedOptionBar(
+                        options = speeds,
+                        selected = speeds.minBy { kotlin.math.abs(it.first - flags.playbackSpeed) }.first,
+                        onSelect = onPlaybackSpeedChange
+                    )
+                }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(strings.crossfade, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    SegmentedOptionBar(
+                        options = crossfades,
+                        selected = flags.crossfadeSeconds,
+                        onSelect = onCrossfadeChange
+                    )
+                }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(strings.skipSilence, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Switch(checked = flags.skipSilence, onCheckedChange = onSkipSilenceChange)
+                }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+                val sleepRowInteraction = remember { MutableInteractionSource() }
+                val sleepActive = flags.sleepAtEndOfTrack || flags.sleepTimerEndsAtEpochMs != null
+                PastelClickableSurface(
+                    onClick = onOpenSleepTimer,
+                    interactionSource = sleepRowInteraction,
+                    shape = RoundedCornerShape(0.dp),
+                    color = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    pressedScale = 0.99f,
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        PressableDualStateIcon(
+                            icon = YonsoundIcons.Dual.SleepTimer,
+                            active = sleepActive,
+                            interactionSource = sleepRowInteraction,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            strings.sleepTimer,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        val activeLabel = when {
+                            flags.sleepAtEndOfTrack -> strings.endOfTrack
+                            flags.sleepTimerEndsAtEpochMs != null -> {
+                                val minsLeft = ((flags.sleepTimerEndsAtEpochMs!! - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1L)
+                                "${minsLeft}m"
+                            }
+                            else -> strings.off
+                        }
+                        Text(
+                            text = activeLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (activeLabel == strings.off) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            YonsoundIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+            }
 
             SettingsGroupLabel(strings.appearance)
             Column(
@@ -556,161 +712,29 @@ internal fun SettingsScreen(
                 }
             }
 
-            SettingsGroupLabel(strings.audioSection)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onGloballyPositioned { playbackCardTopPx = it.positionInParent().y.toInt() }
-                    .liquidGlass(shape = RoundedCornerShape(18.dp), borderWidth = 0.95.dp)
-            ) {
-                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    AudioQualityRow(strings.streamingQuality, flags.preferredQuality, onQualityChange)
-                }
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(horizontal = 14.dp)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    AnimatedDualStateIcon(
-                        icon = YonsoundIcons.Dual.VolumeNormalize,
-                        active = flags.normalizeAudio,
-                        contentDescription = null,
-                        tint = if (flags.normalizeAudio) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(strings.volumeNormalization, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Switch(checked = flags.normalizeAudio, onCheckedChange = onNormalizeAudioChange)
-                }
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(horizontal = 14.dp)
-                )
-                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                    EqualizerControls(
-                        flags = flags,
-                        onSelectEqPreset = onSelectEqPreset,
-                        onChangeEqBand = onChangeEqBand,
-                        onExpanded = {
-                            settingsScope.launch {
-                                delay(140L)
-                                settingsScrollState.animateScrollTo(
-                                    (playbackCardTopPx + 100).coerceIn(0, settingsScrollState.maxValue),
-                                    tween(300, easing = YonsoundMotion.EmphasizedDecelerate)
-                                )
-                            }
-                        }
-                    )
-                }
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(horizontal = 14.dp)
-                )
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(strings.playbackSpeed, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                    SegmentedOptionBar(
-                        options = speeds,
-                        selected = speeds.minBy { kotlin.math.abs(it.first - flags.playbackSpeed) }.first,
-                        onSelect = onPlaybackSpeedChange
-                    )
-                }
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(horizontal = 14.dp)
-                )
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(strings.crossfade, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                    SegmentedOptionBar(
-                        options = crossfades,
-                        selected = flags.crossfadeSeconds,
-                        onSelect = onCrossfadeChange
-                    )
-                }
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(horizontal = 14.dp)
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(strings.skipSilence, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                    Switch(checked = flags.skipSilence, onCheckedChange = onSkipSilenceChange)
-                }
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.padding(horizontal = 14.dp)
-                )
-                val sleepRowInteraction = remember { MutableInteractionSource() }
-                val sleepActive = flags.sleepAtEndOfTrack || flags.sleepTimerEndsAtEpochMs != null
-                PastelClickableSurface(
-                    onClick = onOpenSleepTimer,
-                    interactionSource = sleepRowInteraction,
-                    shape = RoundedCornerShape(0.dp),
-                    color = Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    pressedScale = 0.99f,
-                    contentAlignment = Alignment.CenterStart,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        PressableDualStateIcon(
-                            icon = YonsoundIcons.Dual.SleepTimer,
-                            active = sleepActive,
-                            interactionSource = sleepRowInteraction,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            strings.sleepTimer,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        val activeLabel = when {
-                            flags.sleepAtEndOfTrack -> strings.endOfTrack
-                            flags.sleepTimerEndsAtEpochMs != null -> {
-                                val minsLeft = ((flags.sleepTimerEndsAtEpochMs!! - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1L)
-                                "${minsLeft}m"
-                            }
-                            else -> strings.off
-                        }
-                        Text(
-                            text = activeLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (activeLabel == strings.off) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Icon(
-                            YonsoundIcons.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                }
-            }
+            SettingsGroupLabel(strings.localMusic)
+            LocalMusicSettingsCard(
+                localAudioState = localAudioState,
+                onToggleEnabled = onToggleLocalMusic,
+                onAddFolder = onAddLocalFolder,
+                onRemoveFolder = onRemoveLocalFolder,
+                onRescan = onRescanLocalFolders
+            )
+            LibraryBackupSettingsCard(
+                onExportBackup = onExportBackup,
+                onRestoreBackup = onRestoreBackup,
+                busy = backupBusy
+            )
+
+            SettingsGroupLabel(strings.t("Unduhan & Penyimpanan", "Downloads & Storage"))
+            DownloadsAndStorageSettingsCard(
+                offlineDownloadState = offlineDownloadState,
+                cacheSizeBytes = cacheSizeBytes,
+                onSetDownloadQuality = onSetDownloadQuality,
+                onSetDownloadWifiOnly = onSetDownloadWifiOnly,
+                onClearCache = onClearCache,
+                onRequestDeleteAllDownloads = { showDeleteAllDownloadsDialog = true }
+            )
 
             SettingsGroupLabel(strings.account)
             Column(
@@ -867,6 +891,19 @@ internal fun SettingsScreen(
                     embeddedInGroup = true
                 )
             }
+
+            SettingsGroupLabel(strings.t("Tentang & Privasi", "About & Privacy"))
+            AboutCard(
+                onOpenSupportScreen = {
+                    if (onOpenSupportScreen != null) {
+                        onOpenSupportScreen()
+                    } else {
+                        showLocalSupportScreen = true
+                    }
+                }
+            )
+            AnonymousPulseSettingsCard(context = context)
+
             Spacer(Modifier.height(14.dp))
         }
     }

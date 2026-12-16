@@ -1,5 +1,6 @@
 package com.yonsound.engine.catalog
 
+import com.yonsound.queue.awaitCatalogResponse
 import com.yonsound.engine.core.YonsoundHttpException
 import com.yonsound.engine.network.ClientProfileConfigs
 import com.yonsound.engine.network.YonsoundClientVersions
@@ -102,7 +103,7 @@ internal class YonsoundNextFeed(
                 .header("Authorization", YonsoundAuthSigner.computeSapisidHash(session.sapisid))
         }
 
-        client.newCall(requestBuilder.build()).execute().use { response ->
+        client.newCall(requestBuilder.build()).awaitCatalogResponse { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw YonsoundHttpException("next", response.code)

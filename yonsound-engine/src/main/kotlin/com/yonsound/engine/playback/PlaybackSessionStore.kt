@@ -24,7 +24,9 @@ data class PlaybackSessionSnapshot(
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val shuffleEnabled: Boolean = false,
     val autoplayEnabled: Boolean = true,
-    val savedAtEpochMs: Long = 0L
+    val savedAtEpochMs: Long = 0L,
+    /** Optional version-1 extension. Legacy queues have no proven automatic ownership. */
+    val autoplayIds: Set<String> = emptySet()
 )
 
 /**
@@ -75,7 +77,11 @@ internal class PlaybackSessionStore(
                 put("autoplayEnabled", snapshot.autoplayEnabled)
                 put("savedAtEpochMs", snapshot.savedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis())
                 put("queue", JSONArray().apply {
-                    cappedQueue.forEach { put(it.toJson()) }
+                    cappedQueue.forEach { track ->
+                        val item = track.toJson()
+                        if (track.id in snapshot.autoplayIds) item.put("autoplay", true)
+                        put(item)
+                    }
                 })
             }
             val tmp = File(file.parentFile, "${file.name}.tmp")
@@ -96,7 +102,13 @@ internal class PlaybackSessionStore(
         return runCatching {
             val root = JSONObject(file.readText())
             val queueArr = root.optJSONArray("queue") ?: return@runCatching null
-            val queue = (0 until queueArr.length()).mapNotNull { queueArr.optJSONObject(it)?.toTrackItem() }
+            val autoplayIds = mutableSetOf<String>()
+            val queue = (0 until queueArr.length()).mapNotNull { index ->
+                val item = queueArr.optJSONObject(index) ?: return@mapNotNull null
+                val track = item.toTrackItem() ?: return@mapNotNull null
+                if (item.optBoolean("autoplay")) autoplayIds += track.id
+                track
+            }
             if (queue.isEmpty()) return@runCatching null
             val rawIndex = root.optInt("currentIndex", 0)
             val safeIndex = rawIndex.coerceIn(0, queue.lastIndex)
@@ -116,7 +128,8 @@ internal class PlaybackSessionStore(
                 repeatMode = repeat,
                 shuffleEnabled = root.optBoolean("shuffleEnabled", false),
                 autoplayEnabled = root.optBoolean("autoplayEnabled", true),
-                savedAtEpochMs = root.optLong("savedAtEpochMs", 0L)
+                savedAtEpochMs = root.optLong("savedAtEpochMs", 0L),
+                autoplayIds = autoplayIds
             )
         }.onFailure {
             YonsoundDiagnostics.failure(DiagnosticOperation.LOCAL_LIBRARY, it)

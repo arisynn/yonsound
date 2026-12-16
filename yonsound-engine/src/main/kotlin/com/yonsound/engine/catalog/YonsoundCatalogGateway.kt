@@ -12,7 +12,9 @@ import com.yonsound.engine.api.SmartMix
 import com.yonsound.engine.api.StreamSourceHealth
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.cipher.YonsoundPlayerCipher
+import com.yonsound.engine.core.PlayerScriptException
 import com.yonsound.engine.core.StreamRateLimitedException
+import com.yonsound.engine.core.YonsoundHttpException
 import com.yonsound.engine.core.StreamSignInRequiredException
 import com.yonsound.engine.core.StreamUnavailableException
 import com.yonsound.engine.core.YonsoundDiagnostics
@@ -67,18 +69,26 @@ internal class YonsoundCatalogGateway(
 
     override fun ensureInitialized() = Unit
 
+    private inline fun <T> searchAttempt(block: () -> T): Result<T> =
+        runCatching(block).onFailure {
+            if (it is CancellationException || it is StreamRateLimitedException ||
+                it is StreamSignInRequiredException ||
+                (it is YonsoundHttpException && it.code in setOf(401, 403, 429))
+            ) throw it
+        }
+
     override suspend fun searchTracks(query: String, limit: Int): List<TrackItem> =
         withContext(Dispatchers.IO) {
             val trimmed = query.trim()
             if (trimmed.isEmpty() || limit <= 0) return@withContext emptyList()
 
             val collected = LinkedHashMap<String, TrackItem>()
-            runCatching { smartFeed.searchTracks(trimmed, YonsoundSmartFeed.SEARCH_SONGS, limit) }
+            searchAttempt { smartFeed.searchTracks(trimmed, YonsoundSmartFeed.SEARCH_SONGS, limit) }
                 .getOrDefault(emptyList())
                 .forEach { collected.putIfAbsent(it.id, it) }
 
             if (collected.size < minOf(limit, 14)) {
-                runCatching {
+                searchAttempt {
                     smartFeed.searchTracks(trimmed, YonsoundSmartFeed.SEARCH_VIDEOS, limit - collected.size)
                 }
                     .getOrDefault(emptyList())
@@ -103,7 +113,7 @@ internal class YonsoundCatalogGateway(
             val trimmed = query.trim()
             if (trimmed.isEmpty() || limit <= 0) return@withContext emptyList()
             val session = runCatching { sessionProvider() }.getOrNull()
-            val primaryAlbums = runCatching {
+            val primaryAlbums = searchAttempt {
                 catalogClient.searchAlbums(trimmed, limit = limit, session = session)
             }.onFailure {
                 YonsoundDiagnostics.failure(DiagnosticOperation.CATALOG, it, "WEB_REMIX")
@@ -454,6 +464,8 @@ internal fun catalogMessage(error: Throwable, fallback: String): String {
                 "Layanan meminta verifikasi. Coba ganti jaringan (Wi-Fi/Data) atau buka Pengaturan → Streaming."
             is StreamRateLimitedException ->
                 "Jaringan sedang dibatasi sementara. Coba ganti Wi-Fi/Data atau cek Pengaturan → Streaming."
+            is PlayerScriptException ->
+                "Versi pemutar belum cocok. Coba lagi nanti atau periksa pembaruan YonSound."
             is StreamUnavailableException ->
                 "Lagu ini tidak tersedia dari sumber streaming saat ini."
             is java.net.UnknownHostException, is java.net.SocketTimeoutException,

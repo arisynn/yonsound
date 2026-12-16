@@ -221,6 +221,9 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.exp
 import com.yonsound.app.R
+import com.yonsound.app.state.AdaptiveDiscovery
+import com.yonsound.app.state.Lane
+import com.yonsound.app.state.ListeningLane
 import com.yonsound.app.state.artistCreditMatches
 import com.yonsound.app.state.normalizeArtistKey
 import com.yonsound.app.ui.components.AlbumCardItem
@@ -527,6 +530,8 @@ internal fun ExploreArtistStatusStrip(
 
 @Composable
 internal fun HomeScreen(
+    discovery: AdaptiveDiscovery,
+    onOpenSearch: () -> Unit,
     listState: LazyListState,
     layout: YonsoundLayoutSpec,
     library: LibraryState,
@@ -552,7 +557,14 @@ internal fun HomeScreen(
     val addMode = LocalPlaylistAddMode.current
     var collapsed by rememberSaveable { mutableFloatStateOf(0f) }
     val palette = rememberGlassPalette()
-    val recentTracks = library.recentTracks.take(6)
+    val quick = discovery.quickPlay
+    val releases = remember(homeRecs.favoriteArtistReleases) { homeRecs.favoriteArtistReleases.distinctBy { it.id } }
+    val albums = remember(homeRecs.albums, releases) {
+        val reserved = releases.mapTo(hashSetOf()) { it.id }
+        homeRecs.albums.filter { reserved.add(it.id) }
+    }
+    fun queueFor(lane: ListeningLane) =
+        if (lane.kind == Lane.REPLAY) library.recentTracks else lane.tracks
     val pinnedPlaylists = remember(library.playlists) { library.playlists.filter { it.isPinned } }
 
     CollapsibleMenuContainer(
@@ -600,7 +612,7 @@ internal fun HomeScreen(
                             border = BorderStroke(0.95.dp, palette.borderColor),
                             pressedScale = 0.89f,
                             hapticOnTap = true,
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             PressableDualStateIcon(
                                 icon = YonsoundIcons.Dual.Settings,
@@ -620,6 +632,45 @@ internal fun HomeScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (discovery.lanes.isNotEmpty()) {
+                item(key = "home_spotlight") {
+                    ListeningSpotlight(
+                        lanes = discovery.lanes,
+                        onPlay = { lane -> onPlayTrack(lane.tracks.first(), queueFor(lane)) }
+                    ) { lane, track ->
+                        GroupedTrackRow(
+                            track = track,
+                            isPlaying = track.id == activeTrackId,
+                            isLiked = track.id in likedIds,
+                            onClick = { onPlayTrack(track, queueFor(lane)) },
+                            onToggleLike = { onToggleLike(track) },
+                            onAddToQueue = { onAddToQueue(track) },
+                            onPlayNext = { onPlayNext(track) },
+                            onAddToPlaylist = { onAddToPlaylist(track) },
+                            onTrackInfo = { onTrackInfo(track) }
+                        )
+                    }
+                }
+            } else if (!homeLoading && homeRecs.mixes.isEmpty() && homeRecs.forYouTracks.isEmpty() &&
+                library.recentTracks.isEmpty() && library.likedTracks.isEmpty()) {
+                item(key = "home_begin") {
+                    Column(
+                        Modifier.fillMaxWidth().liquidGlass(RoundedCornerShape(22.dp)).padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(strings.t("Lagu apa yang kamu suka?", "What do you love to hear?"),
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(strings.t("Putar atau sukai lagu untuk mulai.",
+                            "Play or like a song to get started."))
+                        FilledTonalButton(onClick = onOpenSearch) {
+                            Icon(YonsoundIcons.Search, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.search)
+                        }
+                    }
+                }
+            }
+
             // 1. Pinned Playlists Quick Access (only shown when user pinned >= 1 playlist)
             if (pinnedPlaylists.isNotEmpty()) {
                 item(key = "home_pinned_header") {
@@ -720,7 +771,7 @@ internal fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = strings.mixForYou,
+                        text = if (homeRecs.mixes.isEmpty() && !homeLoading) strings.t("Muat ulang pilihan", "Refresh picks") else strings.mixForYou,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
@@ -735,7 +786,7 @@ internal fun HomeScreen(
                         contentColor = MaterialTheme.colorScheme.onSurface,
                         border = BorderStroke(0.85.dp, palette.borderColor),
                         pressedScale = 0.89f,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         if (homeLoading) {
                             CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp)
@@ -783,7 +834,7 @@ internal fun HomeScreen(
             }
 
             // 3. Putar Cepat / Quick Play — compact 2-row horizontal shelf
-            if (homeRecs.forYouTracks.isNotEmpty()) {
+            if (quick.isNotEmpty()) {
                 item(key = "foryou_header") {
                     Text(
                         text = strings.quickPlay,
@@ -792,8 +843,8 @@ internal fun HomeScreen(
                     )
                 }
                 item(key = "foryou_quick_shelf") {
-                    val columns = remember(homeRecs.forYouTracks) {
-                        homeRecs.forYouTracks.take(16).chunked(2)
+                    val columns = remember(quick) {
+                        quick.chunked(2)
                     }
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val colWidth = if (layout.isExpandedWidth) {
@@ -816,7 +867,7 @@ internal fun HomeScreen(
                                             track = track,
                                             isPlaying = track.id == activeTrackId,
                                             isLiked = track.id in likedIds,
-                                            onClick = { onPlayTrack(track, homeRecs.forYouTracks) },
+                                            onClick = { onPlayTrack(track, quick) },
                                             onToggleLike = { onToggleLike(track) },
                                             onAddToQueue = { onAddToQueue(track) },
                                             onPlayNext = { onPlayNext(track) },
@@ -838,7 +889,7 @@ internal fun HomeScreen(
             }
 
             // 4. Rilis Baru Artis Favorit / New Releases from Favorite Artists
-            if (homeRecs.favoriteArtistReleases.isNotEmpty()) {
+            if (releases.isNotEmpty()) {
                 item(key = "home_new_releases_header") {
                     Text(
                         text = strings.newReleases,
@@ -854,7 +905,7 @@ internal fun HomeScreen(
                             else -> (maxWidth * 0.39f).coerceIn(124.dp, 154.dp)
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(homeRecs.favoriteArtistReleases, key = { "home_rel_${it.id}" }) { album ->
+                            items(releases, key = { "home_rel_${it.id}" }) { album ->
                                 AlbumCardItem(
                                     album = album,
                                     onClick = { onOpenAlbum(album) },
@@ -866,46 +917,8 @@ internal fun HomeScreen(
                 }
             }
 
-            // 5. Riwayat / Recent
-            if (recentTracks.isNotEmpty()) {
-                item(key = "recent_header") {
-                    Text(
-                        text = strings.recent,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                item(key = "recent_grouped_card") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlass(shape = RoundedCornerShape(20.dp), borderWidth = 0.9.dp)
-                    ) {
-                        recentTracks.forEachIndexed { idx, track ->
-                            GroupedTrackRow(
-                                track = track,
-                                isPlaying = track.id == activeTrackId,
-                                isLiked = track.id in likedIds,
-                                onClick = { onPlayTrack(track, library.recentTracks) },
-                                onToggleLike = { onToggleLike(track) },
-                                onAddToQueue = { onAddToQueue(track) },
-                                onPlayNext = { onPlayNext(track) },
-                                onAddToPlaylist = { onAddToPlaylist(track) },
-                                onTrackInfo = { onTrackInfo(track) }
-                            )
-                            if (idx < recentTracks.lastIndex) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             // 6. Album Pilihan / Featured Albums
-            if (homeRecs.albums.isNotEmpty()) {
+            if (albums.isNotEmpty()) {
                 item(key = "home_albums_header") {
                     Text(
                         text = strings.featuredAlbums,
@@ -921,7 +934,7 @@ internal fun HomeScreen(
                             else -> (maxWidth * 0.39f).coerceIn(124.dp, 154.dp)
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(homeRecs.albums, key = { "home_alb_${it.id}" }) { album ->
+                            items(albums, key = { "home_alb_${it.id}" }) { album ->
                                 AlbumCardItem(
                                     album = album,
                                     onClick = { onOpenAlbum(album) },

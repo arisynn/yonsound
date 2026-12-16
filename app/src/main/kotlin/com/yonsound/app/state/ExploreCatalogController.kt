@@ -42,6 +42,8 @@ internal class ExploreCatalogController(
     val loadedCharts = _loadedCharts.asStateFlow()
     private val _loadingChartId = MutableStateFlow<String?>(null)
     val loadingChartId = _loadingChartId.asStateFlow()
+    private var discoverJob: Job? = null
+    private var homeJob: Job? = null
     private var chartLoadJob: Job? = null
 
     private var moodJob: Job? = null
@@ -70,12 +72,14 @@ internal class ExploreCatalogController(
         artistCatalogCache[artistKey]?.tracks.orEmpty()
 
     fun refreshDiscoverFeed(force: Boolean = true) {
-        scope.launch {
+        if (discoverJob?.isActive == true) return
+        discoverJob = scope.launch {
             _discoverLoading.value = true
             try {
                 engine.getDiscoverFeed(forceRefresh = force).onSuccess { feed ->
                     if (feed.hotSongs.isNotEmpty() || feed.hotArtists.isNotEmpty() ||
-                        feed.hotAlbums.isNotEmpty() || feed.globalCharts.isNotEmpty()
+                        feed.hotAlbums.isNotEmpty() || feed.globalCharts.isNotEmpty() ||
+                        feed.moodsAndGenres.isNotEmpty() || feed.hotMixes.isNotEmpty() || feed.newReleases.isNotEmpty()
                     ) {
                         _discoverFeed.value = feed
                         if (feed.globalCharts.isNotEmpty()) {
@@ -173,11 +177,12 @@ internal class ExploreCatalogController(
     }
 
     fun refreshHomeRecommendations(force: Boolean = true) {
-        scope.launch {
+        if (homeJob?.isActive == true) return
+        homeJob = scope.launch {
             _homeLoading.value = true
             try {
                 engine.getHomeRecommendations(forceRefresh = force).onSuccess { recs ->
-                    if (recs.mixes.isNotEmpty() || recs.forYouTracks.isNotEmpty() || recs.favoriteArtistReleases.isNotEmpty()) {
+                    if (recs.mixes.isNotEmpty() || recs.forYouTracks.isNotEmpty() || recs.favoriteArtistReleases.isNotEmpty() || recs.albums.isNotEmpty()) {
                         _homeRecs.value = recs
                     }
                 }

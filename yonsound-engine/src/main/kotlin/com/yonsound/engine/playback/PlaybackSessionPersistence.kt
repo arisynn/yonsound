@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Restores the last active queue & position when [YonsoundPlayback] connects to an idle player,
@@ -26,6 +27,20 @@ internal class PlaybackSessionPersistence(
 ) {
     private var sessionRestored = false
     private var lastSessionSavedAtMs = 0L
+    private val revision = AtomicLong()
+
+    // Consecutive gestures may schedule several writes before IO runs. A delayed
+    // older snapshot must not resurrect dismissed items or overwrite a new playhead.
+    private fun persistLatest(store: PlaybackSessionStore, snapshot: PlaybackSessionSnapshot?) {
+        val ticket = revision.incrementAndGet()
+        scope.launch(Dispatchers.IO) {
+            synchronized(store) {
+                if (ticket == revision.get()) {
+                    if (snapshot == null) store.clear() else store.save(snapshot)
+                }
+            }
+        }
+    }
 
     suspend fun restoreIfIdle(
         player: MediaController,
@@ -42,25 +57,27 @@ internal class PlaybackSessionPersistence(
         if (player.mediaItemCount > 0 || player.playbackState != Player.STATE_IDLE) return
         val store = sessionStore ?: return
         val saved = withContext(Dispatchers.IO) { store.load() } ?: return
-        val validTracks = saved.queue.map(resolveTrack).filter {
-            YonsoundSourceBridge.isTrackId(it.id)
+        // A new request may have arrived during disk I/O. Never overwrite live playback.
+        if (player.mediaItemCount > 0 || player.playbackState != Player.STATE_IDLE) return
+        val valid = saved.queue.mapIndexedNotNull { index, track ->
+            resolveTrack(track).takeIf { YonsoundSourceBridge.isTrackId(it.id) }?.let { index to it }
         }
-        if (validTracks.isEmpty()) return
+        if (valid.isEmpty()) return
+        val validTracks = valid.map { it.second }
         val mediaItems = validTracks.map(toMediaItem)
-        val safeIdx = saved.currentIndex.coerceIn(0, mediaItems.lastIndex)
-        val safePos = saved.positionMs.coerceAtLeast(0L)
+        val safeIdx = valid.indexOfFirst { it.first >= saved.currentIndex }.takeIf { it >= 0 } ?: valid.lastIndex
+        val safePos = if (valid[safeIdx].first == saved.currentIndex) saved.positionMs.coerceAtLeast(0L) else 0L
 
         val hasCollectionContext = saved.isPlaylistQueue ||
             saved.isArtistQueue ||
             saved.playbackContextType == PlaybackContextType.ALBUM
-        val restoredAutoplayIds: Set<String>
-        val restoredPlaylistContext: List<TrackItem>
-        if (saved.isRadioContinuation) {
-            restoredAutoplayIds = validTracks.subList(safeIdx, validTracks.size).map { it.id }.toSet()
-            restoredPlaylistContext = if (hasCollectionContext) validTracks.take(safeIdx) else emptyList()
+        val restoredAutoplayIds = valid.mapNotNullTo(HashSet()) { (index, track) ->
+            track.id.takeIf { saved.queue[index].id in saved.autoplayIds }
+        }
+        val restoredPlaylistContext = if (hasCollectionContext) {
+            validTracks.filterNot { it.id in restoredAutoplayIds }
         } else {
-            restoredAutoplayIds = emptySet()
-            restoredPlaylistContext = if (hasCollectionContext) validTracks else emptyList()
+            emptyList()
         }
         onRestoredContext(
             restoredAutoplayIds,
@@ -91,6 +108,7 @@ internal class PlaybackSessionPersistence(
         player: Player?,
         playbackState: PlaybackState,
         currentFlags: EngineFlags,
+        autoplayIds: Set<String>,
         rewindSoundtrackToken: String?,
         force: Boolean = false
     ) {
@@ -107,7 +125,7 @@ internal class PlaybackSessionPersistence(
         if (playbackState.queue.isEmpty()) {
             if (force) {
                 lastSessionSavedAtMs = now
-                scope.launch(Dispatchers.IO) { store.clear() }
+                persistLatest(store, null)
             }
             return
         }
@@ -123,12 +141,11 @@ internal class PlaybackSessionPersistence(
             repeatMode = currentFlags.repeatMode,
             shuffleEnabled = currentFlags.isShuffleEnabled,
             autoplayEnabled = currentFlags.autoplayEnabled,
-            savedAtEpochMs = now
+            savedAtEpochMs = now,
+            autoplayIds = autoplayIds.toSet()
         )
         lastSessionSavedAtMs = now
-        scope.launch(Dispatchers.IO) {
-            store.save(sessionSnapshot)
-        }
+        persistLatest(store, sessionSnapshot)
     }
 
     private companion object {

@@ -31,7 +31,7 @@ internal fun interface YonsoundScriptTextFetcher {
  *  1. memori: id player dianggap segar [PLAYER_ID_TTL_MS]; hasil `n` terakhir di-memo;
  *  2. disk ([cacheDir]): potongan JS per id player, jadi start dingin tidak mengunduh base.js lagi;
  *  3. last-known-good (Fase 2): snapshot terakhir yang lolos self-check (memori, disk, atau bawaan
- *     [lastKnownGood]) dipakai sebagai cadangan bila unduhan dan cache disk player baru sama-sama gagal;
+ *     [lastKnownGood]) tidak boleh dipakai lintas versi setelah versi baru diketahui;
  *  4. backoff kegagalan [FAILURE_BACKOFF_MS] agar tidak membanjiri request saat gangguan.
  */
 internal class YonsoundPlayerCipher(
@@ -119,6 +119,9 @@ internal class YonsoundPlayerCipher(
     @Volatile private var current: Confirmed? = null
     @Volatile private var lastHealthyPlayer: LoadedPlayer? = null
     private var failure: Failure? = null
+    // Retain the observed version across transient failures. A failed refresh must not
+    // silently pair a newly observed player with metadata from the previous release.
+    private var observedId: String? = null
 
     private val nMemo = object : LinkedHashMap<String, String>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > N_MEMO_SIZE
@@ -155,13 +158,24 @@ internal class YonsoundPlayerCipher(
         fresh()?.let { return it }
         synchronized(lock) {
             fresh()?.let { return it }
-            val fallback = current?.player ?: resolveLastKnownGood()
+            fun compatibleFallback(): LoadedPlayer? {
+                fun matches(player: LoadedPlayer) = (observedId == null || player.id == observedId) &&
+                    player.signatureTimestamp != null && player.signature.isHealthy && player.throttling.isHealthy
+                return current?.player?.takeIf(::matches) ?: resolveLastKnownGood()?.takeIf(::matches)
+            }
             failure?.let { f ->
-                if (clockMs() - f.atMs < FAILURE_BACKOFF_MS) return fallback ?: throw f.replay()
+                if (clockMs() - f.atMs in 0 until FAILURE_BACKOFF_MS) {
+                    return compatibleFallback() ?: throw f.replay()
+                }
             }
             try {
                 val id = discoverPlayerId(videoId)
+                observedId = id
+                if (current?.player?.id != id) current = null
                 val loaded = known[id] ?: readDisk(id) ?: download(id)
+                if (loaded.signatureTimestamp == null || !loaded.signature.isHealthy || !loaded.throttling.isHealthy) {
+                    throw PlayerScriptException("Incompatible player version")
+                }
                 known[id] = loaded
                 while (known.size > MAX_KNOWN_PLAYERS) known.remove(known.keys.first())
                 current = Confirmed(loaded, clockMs())
@@ -169,16 +183,16 @@ internal class YonsoundPlayerCipher(
                 return loaded
             } catch (e: IOException) {
                 failure = Failure(e, clockMs())
-                return fallback ?: throw e
+                return compatibleFallback() ?: throw e
             } catch (e: PlayerScriptException) {
                 failure = Failure(e, clockMs())
-                return fallback ?: throw e
+                return compatibleFallback() ?: throw e
             }
         }
     }
 
     private fun fresh(): LoadedPlayer? =
-        current?.takeIf { clockMs() - it.atMs < PLAYER_ID_TTL_MS }?.player
+        current?.takeIf { clockMs() - it.atMs in 0 until PLAYER_ID_TTL_MS }?.player
 
     private fun resolveLastKnownGood(): LoadedPlayer? {
         lastHealthyPlayer?.let { return it }

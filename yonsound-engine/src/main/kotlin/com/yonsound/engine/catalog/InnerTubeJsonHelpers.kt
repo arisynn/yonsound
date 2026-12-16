@@ -1,5 +1,6 @@
 package com.yonsound.engine.catalog
 
+import com.yonsound.engine.api.ThumbnailVariants
 import com.yonsound.engine.core.withHighResolutionArtwork
 import org.json.JSONArray
 import org.json.JSONObject
@@ -118,18 +119,21 @@ internal object InnerTubeJsonHelpers {
     fun extractBestThumbnail(thumbObj: JSONObject?): String? {
         val arr = thumbObj?.optJSONArray("thumbnails") ?: return null
         var bestUrl: String? = null
+        val variants = ArrayList<Pair<Int, String>>()
         var bestArea = -1L
         for (i in 0 until arr.length()) {
             val t = arr.optJSONObject(i) ?: continue
             val url = t.optString("url").takeIf { it.startsWith("http") } ?: continue
             val width = t.optInt("width", 0)
-            val area = width.toLong() * t.optInt("height", 1).toLong()
+            val height = t.optInt("height", 1)
+            if (width > 0 && height > 1) variants += minOf(width, height) to url
+            val area = width.toLong() * height.toLong()
             if (area >= bestArea) {
                 bestArea = area
                 bestUrl = url
             }
         }
-        return bestUrl.withHighResolutionArtwork()
+        return bestUrl.withHighResolutionArtwork()?.also { ThumbnailVariants.remember(it, variants) }
     }
 
     fun walkJsonObjects(node: Any?, visitor: (JSONObject) -> Unit) {

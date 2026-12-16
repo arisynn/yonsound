@@ -74,7 +74,11 @@ data class UserTasteProfile(
     val skippedTrackIds: Set<String> = emptySet(),
     val skippedArtistPenalties: Map<String, Int> = emptyMap(),
     val dismissedTrackIds: Set<String> = emptySet(),
-    val currentHourOfDay: Int = 12
+    val currentHourOfDay: Int = 12,
+    val likedTrackArtists: Set<String> = emptySet(),
+    val recentTrackIds: Set<String> = emptySet(),
+    /** Already-known music, used locally only if all online sources are exhausted. */
+    val libraryFallback: List<QueueTrack> = emptyList()
 )
 
 /**
@@ -125,6 +129,8 @@ interface QueueRecommendationEngine {
     fun recordDismiss(track: QueueTrack)
     fun recordCompletion(track: QueueTrack, listenedMs: Long, durationMs: Long)
     fun resetSession()
+    /** A normal listen must end a streak, without fabricating a skip or a completion. */
+    fun breakSkipStreak() = Unit
 
     /**
      * Returns true once after consecutive fast skips cross the live skip adaptation threshold,

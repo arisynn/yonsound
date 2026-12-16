@@ -18,6 +18,7 @@ modules:
           LibraryAndFoldersController.kt: "Playlists, folders, pinned/reordered items, YT sync, M3U8/TXT/JSON import-export, Rewind"
           SettingsAndPreferencesController.kt: "Theme, font scale, language, AOD, local folder scanner, proxy & streaming health"
           PlayerUiModels.kt: "SearchTab, SearchUiState, CatalogState, ArtistCatalogState, AlbumCatalogState"
+          AdaptiveDiscovery.kt: "Adaptive discovery ranking & personalized Home/Discover feed integration"
       ui/home:
         description: "Main shell, adaptive NavigationRail/BottomDock, route switcher, global dialogs"
         files:
@@ -27,6 +28,7 @@ modules:
           AppRouteContentHost.kt: "AnimatedContent route host for tabs + detail screens"
           AppOverlaysAndDialogs.kt: "NowPlaying overlay, queue/audio/playlist/folder sheets, text/sleep/login dialogs, Splash"
           HomeScreen.kt: "Home feed (Mix For You, Recent, Quick Picks, Albums, Pinned)"
+          ListeningSpotlight.kt: "Home listening spotlight card & animated aura accent"
           PlaylistDetailScreen.kt: "Playlist, Mix, Chart, and Liked tracklist detail view"
       ui/player:
         description: "Full-screen Blue Mist vinyl player, turntable animation, queue drawer, lyrics & lyric cards"
@@ -58,6 +60,7 @@ modules:
         description: "Search bar, suggestions, global charts & discover sections"
         files:
           SearchDiscoverScreen.kt: "Search input, filter tabs, sort options, top result"
+          SearchResults.kt: "Search results list & quick-action gesture rows"
           GlobalChartsSection.kt: "Country/Global charts carousel"
           SearchCards.kt: "Search result tiles"
       ui/detail:
@@ -152,6 +155,8 @@ modules:
         - "PlaybackSessionPersistence.kt: Playback session save/restore coordinator"
       catalog_and_radio:
         - "YonsoundCatalogClient.kt: InnerTube search, artist/album/playlist HTTP calls + Companion test delegators"
+        - "DiscoveryRanking.kt: Pure-JVM bridge delegating discovery ranking to yonsound-queue"
+        - "SearchArtwork.kt: Search-sized thumbnail URL rendition selector (non-destructive)"
         - "InnerTubeBrowseParsers.kt: Pure-JVM JSON parsers for InnerTube browse/search responses"
         - "InnerTubeJsonHelpers.kt: Pure-JVM recursive JSON traversal & continuation helpers"
         - "YonsoundSmartFeed.kt: Personalized Home mixes & Discover feed curator"
@@ -187,6 +192,9 @@ modules:
   yonsound-queue:
     role: "Pure-JVM queue recommendation & multi-provider reranking engine (runtime behavior unchanged)"
     package_root: "com.yonsound.queue"
+    additional_files:
+      - "CancellableCatalogCall.kt: Cancellable OkHttp enqueue helper for catalog calls"
+      - "LocalAffinity.kt: Saturated session/history affinity scoring & discovery reranking"
 
 invariants:
   android_manifest_fqcns:

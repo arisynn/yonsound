@@ -1,9 +1,14 @@
 package com.yonsound.queue
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Music Assistant–inspired pluggable multi-provider recommendation engine.
@@ -29,6 +34,8 @@ class DefaultQueueRecommendationEngine(
 ) : QueueRecommendationEngine {
 
     private val lock = Any()
+    private var activeRequest: Job? = null
+    private var discardCursor = false
     private val sessionSkippedTrackIds = HashSet<String>()
     private val sessionDismissedTrackIds = HashSet<String>()
     private val sessionArtistSkipPenalties = HashMap<String, Int>()
@@ -61,6 +68,8 @@ class DefaultQueueRecommendationEngine(
                     skipRefreshPending = true
                     // Break out of the current continuation cluster so the next fetch shifts cleanly
                     storedContinuationToken = null
+                    storedAutomixPlaylistId = null
+                    discardCursor = true
                     // Reinforce penalty against the skipped cluster
                     for (clusterArtist in recentSkippedArtistKeys) {
                         sessionArtistSkipPenalties[clusterArtist] =
@@ -71,6 +80,13 @@ class DefaultQueueRecommendationEngine(
                 consecutiveFastSkips = 0
                 recentSkippedArtistKeys.clear()
             }
+        }
+    }
+
+    override fun breakSkipStreak() {
+        synchronized(lock) {
+            consecutiveFastSkips = 0
+            recentSkippedArtistKeys.clear()
         }
     }
 
@@ -113,6 +129,7 @@ class DefaultQueueRecommendationEngine(
         skipRefreshPending = false
         if (pending) {
             consecutiveFastSkips = 0
+            recentSkippedArtistKeys.clear()
         }
         pending
     }
@@ -120,7 +137,7 @@ class DefaultQueueRecommendationEngine(
     override fun isSkipRefreshPending(): Boolean = synchronized(lock) { skipRefreshPending }
 
     override fun resetSession() {
-        synchronized(lock) {
+        val previous = synchronized(lock) {
             sessionSkippedTrackIds.clear()
             sessionDismissedTrackIds.clear()
             sessionArtistSkipPenalties.clear()
@@ -134,18 +151,36 @@ class DefaultQueueRecommendationEngine(
             storedMoodChips = emptyList()
             lastMoodSignature = null
             lastRequestedSeedId = null
+            discardCursor = false
+            activeRequest.also { activeRequest = null }
+        }
+        previous?.cancel()
+    }
+
+    // Give each request a child Job. Superseding a refill must not cancel its caller's scope.
+    override suspend fun nextBatch(context: QueueContext): QueueBatch = coroutineScope {
+        if (context.desiredCount <= 0) return@coroutineScope QueueBatch()
+        val request = coroutineContext.job
+        val previous = synchronized(lock) { activeRequest.also { activeRequest = request } }
+        previous?.cancel()
+        try {
+            loadBatch(context, request)
+        } finally {
+            synchronized(lock) {
+                if (activeRequest === request) activeRequest = null
+            }
         }
     }
 
-    override suspend fun nextBatch(context: QueueContext): QueueBatch {
+    private suspend fun loadBatch(context: QueueContext, request: Job): QueueBatch {
         val moodSig = "${context.activeMoodMode.name}:${context.activeMoodChip?.id.orEmpty()}:${context.activeMoodChip?.playlistId.orEmpty()}:${context.activeMoodChip?.params.orEmpty()}"
 
         val effectiveContext = synchronized(lock) {
+            if (activeRequest !== request) throw CancellationException("Superseded queue")
             val moodChanged = lastMoodSignature != null && lastMoodSignature != moodSig
             val manualNewSeed = lastRequestedSeedId != null &&
                 context.seedTrack.id != lastRequestedSeedId &&
-                context.seedTrack.id != rollingSeed?.id &&
-                context.sessionHistory.none { it.id == context.seedTrack.id }
+                context.seedTrack.id != rollingSeed?.id
 
             if (moodChanged || manualNewSeed) {
                 storedContinuationToken = null
@@ -173,8 +208,10 @@ class DefaultQueueRecommendationEngine(
                 listeningSignals = context.tasteProfile.listeningSignals + sessionSignals
             )
 
-            val useContinuation = context.continuationToken ?: storedContinuationToken
-            val useAutomix = context.automixPlaylistId ?: storedAutomixPlaylistId
+            val startFresh = moodChanged || manualNewSeed || discardCursor
+            discardCursor = false
+            val useContinuation = if (startFresh) null else context.continuationToken ?: storedContinuationToken
+            val useAutomix = if (startFresh) null else context.automixPlaylistId ?: storedAutomixPlaylistId
 
             context.copy(
                 seedTrack = effectiveSeed,
@@ -187,8 +224,6 @@ class DefaultQueueRecommendationEngine(
         val sortedProviders = providers
             .sortedByDescending { it.priority }
             .filter { it.supports(effectiveContext) }
-
-        if (sortedProviders.isEmpty()) return QueueBatch()
 
         // Query supporting providers concurrently with graceful error isolation.
         // When continuing from a playlist context without an active continuation token,
@@ -210,14 +245,7 @@ class DefaultQueueRecommendationEngine(
         val (batches, secondaryBatches) = coroutineScope {
             val primaryDeferred = sortedProviders.map { provider ->
                 async {
-                    val batch = try {
-                        provider.fetch(effectiveContext)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        QueueBatch()
-                    }
-                    provider to batch
+                    provider to fetchBounded(provider, effectiveContext)
                 }
             }
             val topProvider = sortedProviders.firstOrNull()
@@ -230,13 +258,7 @@ class DefaultQueueRecommendationEngine(
                             continuationToken = null,
                             automixPlaylistId = null
                         )
-                        try {
-                            if (topProvider.supports(extraCtx)) topProvider.fetch(extraCtx) else QueueBatch()
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            QueueBatch()
-                        }
+                        if (topProvider.supports(extraCtx)) fetchBounded(topProvider, extraCtx) else QueueBatch()
                     }
                 }
             } else {
@@ -288,12 +310,23 @@ class DefaultQueueRecommendationEngine(
             addAll(context.currentQueue)
             addAll(context.playlistContextTracks)
         }
-        val filtered = safetyFilter.filterCandidates(
+        currentCoroutineContext().ensureActive()
+        val taste = effectiveContext.tasteProfile
+        val blocked = taste.dismissedTrackIds + taste.skippedTrackIds
+        fun filter(pool: List<QueueTrack>) = safetyFilter.filterCandidates(
             seed = effectiveContext.seedTrack,
-            candidates = combinedTracks,
+            candidates = pool,
             excludedTracks = excludedTracks,
-            excludedIds = effectiveContext.tasteProfile.dismissedTrackIds
+            excludedIds = blocked
         )
+        val fromProviders = filter(combinedTracks)
+        val filtered = fromProviders.ifEmpty {
+            // One bounded, offline ranking pass, not another network retry. Never substitute
+            // unrelated music for a user-selected mood/chip, nor replay a just-skipped track.
+            if (effectiveContext.activeMoodChip == null && effectiveContext.activeMoodMode in
+                setOf(QueueMoodMode.MATCH, QueueMoodMode.TASTE_MIX)
+            ) filter(taste.libraryFallback) else emptyList()
+        }
 
         // Local Navidrome/Feishin taste reranking + artist spacing
         val reranked = reranker.rerank(
@@ -302,24 +335,41 @@ class DefaultQueueRecommendationEngine(
             nowMs = clockMs()
         ).take(effectiveContext.desiredCount.coerceAtLeast(1))
 
-        val finalMoodChips = synchronized(lock) {
-            storedContinuationToken = nextContinuation
-            if (nextAutomixId != null) {
+        request.ensureActive()
+        return synchronized(lock) {
+            if (activeRequest !== request || discardCursor) throw CancellationException("Stale queue")
+            // Empty/repeated pages cannot advance this cursor. Do not retry the same page.
+            storedContinuationToken = nextContinuation?.takeUnless {
+                it == effectiveContext.continuationToken || fromProviders.isEmpty()
+            }
+            if (fromProviders.isEmpty()) {
+                storedAutomixPlaylistId = null
+            } else if (nextAutomixId != null) {
                 storedAutomixPlaylistId = nextAutomixId
             }
             if (nextMoodChips.isNotEmpty()) {
                 storedMoodChips = nextMoodChips
             }
-            storedMoodChips
+            QueueBatch(
+                tracks = reranked,
+                continuationToken = storedContinuationToken,
+                automixPlaylistId = storedAutomixPlaylistId,
+                availableMoodChips = storedMoodChips
+            )
         }
-
-        return QueueBatch(
-            tracks = reranked,
-            continuationToken = nextContinuation,
-            automixPlaylistId = nextAutomixId ?: synchronized(lock) { storedAutomixPlaylistId },
-            availableMoodChips = finalMoodChips
-        )
     }
+
+    private suspend fun fetchBounded(provider: QueueProvider, context: QueueContext): QueueBatch =
+        try {
+            withTimeoutOrNull(8_000L) {
+                // Only the local ranker needs fallback tracks (possibly including private URIs).
+                provider.fetch(context.copy(tasteProfile = context.tasteProfile.copy(libraryFallback = emptyList())))
+            } ?: QueueBatch()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            QueueBatch()
+        }
 
     private fun selectSecondaryPlaylistSeeds(
         primarySeed: QueueTrack,
@@ -337,11 +387,7 @@ class DefaultQueueRecommendationEngine(
         if (candidates.isEmpty()) return emptyList()
 
         // Prefer non-local tracks when available so remote providers can resolve directly
-        val prioritized = candidates.sortedBy { if (it.id.startsWith("local_")) 1 else 0 }
-        // Spread picks across the playlist (tail + middle/front) for balanced multi-seed coverage
-        val ordered = buildList {
-            addAll(prioritized.asReversed())
-        }
+        val ordered = candidates.asReversed().filterNot { it.id.startsWith("local_") }
 
         val picked = mutableListOf<QueueTrack>()
         for (track in ordered) {

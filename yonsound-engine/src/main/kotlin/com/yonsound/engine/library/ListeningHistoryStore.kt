@@ -164,6 +164,14 @@ internal class ListeningSessionTracker(
         }
     }
 
+    /** Snapshot actual play time, never a media position changed by a seek. */
+    @Synchronized
+    fun listenedMs(trackId: String?): Long {
+        if (trackId == null || trackId != activeTrack?.id) return 0L
+        val remainder = lastTickMs?.let { (clockMs() - it).coerceIn(0L, MAX_TICK_DELTA_MS) } ?: 0L
+        return accumulatedMs + remainder
+    }
+
     @Synchronized
     fun onTrackRestarted(track: TrackItem, durationMs: Long, isPlaying: Boolean) {
         val now = clockMs()

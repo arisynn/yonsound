@@ -211,7 +211,10 @@ internal class PlaybackControlDelegate(
 
     fun setAudioQuality(quality: AudioQuality) {
         val current = engine.playbackState.value.currentTrack
-        val isOnlineCurrent = current != null && !current.isLocal && !engine.flags.value.activePlaybackIsLocal
+        val flags = engine.flags.value
+        // Leaving automatic mode locks the effective quality without restarting the stream.
+        val isOnlineCurrent = current != null && !current.isLocal && !flags.activePlaybackIsLocal &&
+            quality != flags.preferredQuality
         engine.setAudioQuality(quality, reloadCurrentTrack = isOnlineCurrent)
         tryEmitMessage(
             if (isOnlineCurrent) {

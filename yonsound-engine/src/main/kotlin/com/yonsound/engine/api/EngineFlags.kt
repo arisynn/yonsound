@@ -53,7 +53,9 @@ data class EngineFlags(
     val isRadioContinuation: Boolean = false,
     val isPlaylistQueue: Boolean = false,
     val activePlaybackBitrateKbps: Int? = null,
-    val activePlaybackSampleRateHz: Int? = null
+    val activePlaybackSampleRateHz: Int? = null,
+    /** True if preferredQuality follows the network rather than a saved manual override. */
+    val automaticAudioQuality: Boolean = true
 ) {
     val isRadioActive: Boolean get() = autoplayEnabled
 }

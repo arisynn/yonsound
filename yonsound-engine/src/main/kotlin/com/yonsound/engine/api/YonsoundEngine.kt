@@ -95,6 +95,8 @@ interface YonsoundEngine {
     fun setRepeatMode(mode: RepeatMode)
     fun setAudioQuality(quality: AudioQuality)
     fun setAudioQuality(quality: AudioQuality, reloadCurrentTrack: Boolean) = setAudioQuality(quality)
+    /** Remove the saved audio override; never restarts the current track. */
+    fun setAutomaticAudioQuality() = Unit
     fun setSkipSilence(enabled: Boolean)
     fun setNormalizeAudio(enabled: Boolean) = Unit
     fun setSleepTimer(durationMinutes: Int?)

@@ -79,6 +79,7 @@ class NavidromeTasteReranker(
     ): List<ScoredTrack> {
         if (candidates.isEmpty()) return emptyList()
         val taste = context.tasteProfile
+        val affinity = LocalAffinity(taste)
         val normalizedLikedArtists = taste.likedArtists.mapTo(HashSet()) { QueueSafetyFilter.artistKey(it) }
         val normalizedSkippedArtists = HashMap<String, Int>()
         for ((artist, count) in taste.skippedArtistPenalties) {
@@ -195,6 +196,9 @@ class NavidromeTasteReranker(
 
             // 4. Liked tracks & Liked artists boost
             val isDiscovery = context.activeMoodMode == QueueMoodMode.DISCOVERY
+            val localAdjustment = affinity.adjustment(track, aKey, isDiscovery)
+            score += localAdjustment
+            if (localAdjustment != 0.0) reasons += "local_affinity"
             if (track.id in taste.likedTrackIds) {
                 score += if (isDiscovery) -4.0 else 13.0
                 reasons += "liked_track"
@@ -296,54 +300,20 @@ class NavidromeTasteReranker(
         context: QueueContext,
         minGap: Int = config.minArtistSpacing
     ): List<QueueTrack> {
-        if (scored.isEmpty()) return emptyList()
-        val effectiveGap = minGap.coerceAtLeast(0)
-        val remaining = scored.toMutableList()
-        val result = ArrayList<QueueTrack>(scored.size)
-
-        // Seed recent artist history from the tail of the current queue (or currentTrack)
-        val recentArtists = ArrayDeque<String>()
-        val tail = if (context.currentQueue.isNotEmpty()) {
-            context.currentQueue.takeLast(effectiveGap)
-        } else {
-            listOf(context.currentTrack)
+        val explorationInterval = when (context.activeMoodMode) {
+            QueueMoodMode.DISCOVERY -> 2
+            QueueMoodMode.TASTE_MIX -> 4
+            QueueMoodMode.MATCH -> 3
+            // Native mood filters take priority over extra exploratory slots.
+            QueueMoodMode.CHILL, QueueMoodMode.UPBEAT -> Int.MAX_VALUE
         }
-        for (t in tail) {
-            val key = QueueSafetyFilter.artistKey(t)
-            if (key.isNotBlank()) recentArtists.addLast(key)
-        }
-        while (recentArtists.size > effectiveGap) recentArtists.removeFirst()
-
-        while (remaining.isNotEmpty()) {
-            var pickedIndex = -1
-
-            // Try strict minGap first, then progressively relax only if pool lacks other artists
-            for (gap in effectiveGap downTo 0) {
-                val blocked = if (gap == 0) {
-                    emptySet()
-                } else {
-                    recentArtists.takeLast(gap).toSet()
-                }
-                val idx = remaining.indexOfFirst { cand ->
-                    val aKey = QueueSafetyFilter.artistKey(cand)
-                    aKey.isBlank() || aKey !in blocked
-                }
-                if (idx >= 0) {
-                    pickedIndex = idx
-                    break
-                }
-            }
-
-            if (pickedIndex < 0) pickedIndex = 0
-            val chosen = remaining.removeAt(pickedIndex)
-            result += chosen
-            val key = QueueSafetyFilter.artistKey(chosen)
-            if (key.isNotBlank() && effectiveGap > 0) {
-                recentArtists.addLast(key)
-                while (recentArtists.size > effectiveGap) recentArtists.removeFirst()
-            }
-        }
-
-        return result
+        return paceByAffinity(
+            ordered = scored,
+            taste = LocalAffinity(context.tasteProfile),
+            tail = context.currentQueue.ifEmpty { listOf(context.currentTrack) },
+            gap = minGap.coerceAtLeast(0),
+            explorationInterval = if (context.activeMoodChip != null) Int.MAX_VALUE else explorationInterval,
+            limit = scored.size
+        )
     }
 }

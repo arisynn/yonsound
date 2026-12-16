@@ -1,5 +1,6 @@
 package com.yonsound.engine.catalog
 
+import com.yonsound.queue.awaitCatalogResponse
 import com.yonsound.engine.core.StreamRateLimitedException
 import com.yonsound.engine.core.StreamUnavailableException
 import com.yonsound.engine.core.YonsoundHttpException
@@ -75,7 +76,7 @@ internal class YonsoundSmartFeed(
     }
 
     /** null berarti dibatasi (429), jangan mencoba lagi. */
-    private fun requestSuggestions(
+    private suspend fun requestSuggestions(
         query: String,
         session: YonsoundSession?,
         gl: String,
@@ -206,7 +207,7 @@ internal class YonsoundSmartFeed(
         DEFAULT_MOOD_GENRE_CHIPS.take(limit)
     }
 
-    private fun fetchMixCardTracks(mixId: String, session: YonsoundSession?): List<TrackItem> {
+    private suspend fun fetchMixCardTracks(mixId: String, session: YonsoundSession?): List<TrackItem> {
         val rawId = mixId.removePrefix("ytm_mix_")
         if (rawId.isBlank()) return emptyList()
         return try {
@@ -324,7 +325,7 @@ internal class YonsoundSmartFeed(
     }
 
     /** Request katalog anonim. HTTP 429 dilaporkan sebagai verifikasi (VERIFICATION_REQUIRED). */
-    private fun postCatalog(endpoint: String, body: JSONObject): JSONObject =
+    private suspend fun postCatalog(endpoint: String, body: JSONObject): JSONObject =
         try {
             postInnerTube(endpoint, body, session = null)
         } catch (error: YonsoundHttpException) {
@@ -332,7 +333,7 @@ internal class YonsoundSmartFeed(
             throw error
         }
 
-    private fun postInnerTube(
+    private suspend fun postInnerTube(
         endpoint: String,
         extraBody: JSONObject,
         session: YonsoundSession?,
@@ -372,7 +373,7 @@ internal class YonsoundSmartFeed(
                 .header("Authorization", YonsoundAuthSigner.computeSapisidHash(session.sapisid))
         }
 
-        client.newCall(requestBuilder.build()).execute().use { response ->
+        return client.newCall(requestBuilder.build()).awaitCatalogResponse { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw YonsoundHttpException(endpoint, response.code)
@@ -380,7 +381,7 @@ internal class YonsoundSmartFeed(
             if (session != null) {
                 runCatching { onResponseCookies(session, response.headers("Set-Cookie")) }
             }
-            return JSONObject(raw)
+            JSONObject(raw)
         }
     }
 

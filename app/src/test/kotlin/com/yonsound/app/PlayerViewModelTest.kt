@@ -1,6 +1,8 @@
 package com.yonsound.app
 
 import com.yonsound.app.state.PlayerViewModel
+import com.yonsound.app.state.SearchController
+import com.yonsound.app.state.SearchTab
 import com.yonsound.app.state.artistCreditMatches
 import com.yonsound.app.ui.home.buildExploreArtists
 import com.yonsound.app.ui.home.extractPrimaryArtistName
@@ -75,7 +77,8 @@ class PlayerViewModelTest {
             advanceTimeBy(400)
             viewModel.changeQuery("baru")
             assertTrue(viewModel.results.value.loading)
-            assertEquals(listOf("awal"), viewModel.results.value.tracks.map { it.title })
+            // A prior result under the new query could be tapped and played by mistake.
+            assertTrue(viewModel.results.value.tracks.isEmpty())
             advanceTimeBy(400)
             runCurrent()
             assertEquals(listOf("awal", "lama", "baru"), engine.requested)
@@ -86,6 +89,77 @@ class PlayerViewModelTest {
             store.clear()
             Dispatchers.resetMain()
         }
+    }
+
+    @Test
+    fun filteredSearchStartsOnlyOneProviderAndReusesCompletedSections() = runTest {
+        val engine = FakeEngine()
+        val controller = SearchController(engine, this) {}
+        controller.changeQuery("A")
+        controller.changeQuery("AB")
+        controller.selectSearchTab(SearchTab.SONGS)
+        advanceTimeBy(600)
+        assertEquals(listOf("AB"), engine.requested)
+        assertEquals(0, engine.artistCalls + engine.albumCalls)
+        controller.selectSearchTab(SearchTab.ALL)
+        runCurrent()
+        assertEquals(1, engine.artistCalls)
+        assertEquals(1, engine.albumCalls)
+        controller.selectSearchTab(SearchTab.ARTISTS)
+        controller.selectSearchTab(SearchTab.ALL)
+        runCurrent()
+        assertEquals(1, engine.requested.size)
+        assertEquals(1, engine.artistCalls)
+        assertEquals(1, engine.albumCalls)
+        assertTrue(!controller.results.value.loading)
+    }
+
+    @Test
+    fun clearingCancelsPendingSearchAndSuggestionsEvenIfOldProviderReturnsLate() = runTest {
+        val engine = FakeEngine()
+        val controller = SearchController(engine, this) {}
+        controller.changeQuery("lama")
+        advanceTimeBy(390)
+        controller.submitSearch("   ")
+        advanceTimeBy(1_000)
+        assertTrue(controller.results.value.tracks.isEmpty())
+        assertTrue(controller.searchSuggestions.value.isEmpty())
+        assertTrue(!controller.results.value.loading)
+        assertEquals(SearchTab.ALL, controller.searchTab.value)
+        assertEquals(0, engine.albumCalls)
+        assertEquals(0, engine.artistCalls)
+    }
+
+    @Test
+    fun failedArtistRetryDoesNotRestartSuccessfulSongAndAlbumCalls() = runTest {
+        val engine = FakeEngine().apply { artistSearchResult = Result.failure(IllegalStateException("offline")) }
+        val controller = SearchController(engine, this) {}
+        controller.submitSearch("rain")
+        runCurrent()
+        assertTrue(controller.results.value.artistSearchFailed)
+        assertEquals("rain", controller.results.value.tracks.single().id)
+        engine.artistSearchResult = Result.success(listOf(ArtistItem("one", "Rain"), ArtistItem("one", "Rain")))
+        controller.retrySearch()
+        runCurrent()
+        assertEquals(2, engine.artistCalls)
+        assertEquals(1, engine.albumCalls)
+        assertEquals(1, engine.requested.size)
+        assertEquals("one", controller.results.value.artists.single().id)
+        assertTrue(!controller.results.value.loading)
+    }
+
+    @Test
+    fun switchingFilterStopsAnInFlightSectionWithoutWaitingForIt() = runTest {
+        val engine = FakeEngine()
+        val controller = SearchController(engine, this) {}
+        controller.submitSearch("slow")
+        runCurrent()
+        assertTrue(controller.results.value.loading)
+        controller.selectSearchTab(SearchTab.SONGS)
+        runCurrent()
+        assertTrue(engine.artistCancelled)
+        assertTrue(!controller.results.value.loading)
+        assertEquals("slow", controller.results.value.tracks.single().id)
     }
 
     @Test
@@ -237,7 +311,27 @@ class PlayerViewModelTest {
         override val listeningHistory = MutableStateFlow<List<ListeningEvent>>(emptyList())
         override val events = MutableSharedFlow<EngineEvent>()
 
-        override suspend fun searchArtists(query: String, limit: Int): Result<List<ArtistItem>> = artistSearchResult
+        var artistCalls = 0
+        var albumCalls = 0
+        var artistCancelled = false
+
+        override suspend fun searchArtists(query: String, limit: Int): Result<List<ArtistItem>> {
+            artistCalls++
+            if (query == "slow") {
+                try { delay(1_000) } finally { artistCancelled = true }
+            }
+            return artistSearchResult
+        }
+
+        override suspend fun searchAlbums(query: String, limit: Int): Result<List<AlbumItem>> {
+            albumCalls++
+            return Result.success(emptyList())
+        }
+
+        override suspend fun getSearchSuggestions(query: String): Result<List<String>> {
+            if (query == "lama") withContext(NonCancellable) { delay(600) }
+            return Result.success(listOf(query + " song"))
+        }
 
         override suspend fun getArtistTracks(artist: ArtistItem, limit: Int): Result<List<TrackItem>> = artistTracksResult
 

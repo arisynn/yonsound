@@ -97,12 +97,14 @@ internal object YonsoundQueueAdapter {
         library: LibraryState,
         history: List<ListeningEvent>,
         nowMs: Long = System.currentTimeMillis(),
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        anchors: Set<String>? = null
     ): UserTasteProfile {
         val likedTrackIds = library.likedTracks.mapTo(HashSet()) { it.id }
         val likedArtists = library.likedArtists.mapTo(HashSet()) { it.name }
 
-        // Build playlist co-occurrence graph (cap per playlist for fast O(N) construction)
+        // Radio only needs neighbours of seed, current and playlist/session anchors.
+        // Avoid building a full 80 x 80 graph per playlist on every refill.
         val coOccurrence = HashMap<String, MutableSet<String>>()
         for (playlist in library.playlists) {
             val ids = playlist.tracks.asSequence()
@@ -112,16 +114,15 @@ internal object YonsoundQueueAdapter {
                 .take(80)
                 .toList()
             if (ids.size < 2) continue
-            for (i in ids.indices) {
-                val target = ids[i]
+            for (target in ids) {
+                if (anchors != null && target !in anchors) continue
                 val neighbors = coOccurrence.getOrPut(target) { HashSet() }
-                for (j in ids.indices) {
-                    if (i != j) neighbors.add(ids[j])
-                }
+                ids.filterTo(neighbors) { it != target }
             }
         }
 
-        val signals = history.map { ev ->
+        // History is chronological. Cap work per refresh, not the stored history.
+        val signals = history.takeLast(512).map { ev ->
             ListeningSignal(
                 trackId = ev.trackId,
                 artist = ev.artist,
@@ -139,7 +140,12 @@ internal object YonsoundQueueAdapter {
             playCounts = library.playCounts,
             playlistCoOccurrencePairs = coOccurrence,
             listeningSignals = signals,
-            currentHourOfDay = currentHour
+            currentHourOfDay = currentHour,
+            likedTrackArtists = library.likedTracks.mapTo(HashSet()) { it.artist },
+            recentTrackIds = library.recentTracks.take(8).mapTo(HashSet()) { it.id },
+            libraryFallback = (library.likedTracks.take(48) + library.recentTracks.take(64))
+                .distinctBy { it.id }
+                .map { it.toQueueTrack("library_fallback") }
         )
     }
 
