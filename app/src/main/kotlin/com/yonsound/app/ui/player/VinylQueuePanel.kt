@@ -63,6 +63,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +74,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +101,7 @@ import com.yonsound.engine.api.QueueMoodChip
 import com.yonsound.engine.api.RadioMood
 import com.yonsound.engine.api.TrackItem
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 @Composable
 internal fun VinylQueuePanel(
@@ -285,8 +290,12 @@ internal fun VinylQueuePanel(
             )
         }
 
+        var draggingKey by remember { mutableStateOf<String?>(null) }
         var draggingQueueIdx by remember { mutableStateOf<Int?>(null) }
         var dragOffsetY by remember { mutableFloatStateOf(0f) }
+        var activeDragRootY by remember { mutableStateOf<Float?>(null) }
+        var listTopRootY by remember { mutableFloatStateOf(0f) }
+        var listBottomRootY by remember { mutableFloatStateOf(0f) }
         var pendingUndoRemoval by remember { mutableStateOf<Pair<TrackItem, Int>?>(null) }
         LaunchedEffect(pendingUndoRemoval) {
             if (pendingUndoRemoval != null) {
@@ -294,56 +303,130 @@ internal fun VinylQueuePanel(
                 pendingUndoRemoval = null
             }
         }
-        val rowStepPx = with(LocalDensity.current) { 74.dp.toPx() }
+        val density = LocalDensity.current
+        val defaultRowStepPx = with(density) { 68.dp.toPx() }
+        val autoScrollZonePx = with(density) { 56.dp.toPx() }
+        val autoScrollMaxPxPerSec = with(density) { 420.dp.toPx() }
         val latestQueue by rememberUpdatedState(playback.queue)
+        val latestCurrentIndex by rememberUpdatedState(playback.currentIndex)
+        val queueRowKeys = remember(playback.queue) {
+            val counts = HashMap<String, Int>(playback.queue.size)
+            playback.queue.map { track ->
+                val occ = counts[track.id] ?: 0
+                counts[track.id] = occ + 1
+                "q_${track.id}#$occ"
+            }
+        }
+
+        fun currentRowStridePx(): Float {
+            val info = queueListState.layoutInfo
+            val visible = info.visibleItemsInfo
+            if (visible.isEmpty()) return defaultRowStepPx
+            val avgSize = visible.sumOf { it.size }.toFloat() / visible.size
+            return (avgSize + info.mainAxisItemSpacing).coerceAtLeast(40f)
+        }
+
+        fun handleVerticalReorderDrag(dragDeltaY: Float) {
+            if (draggingQueueIdx == null || latestQueue.size <= 1) return
+            val stepPx = currentRowStridePx()
+            dragOffsetY += dragDeltaY
+            val swapThreshold = stepPx * 0.52f
+            while (dragOffsetY >= swapThreshold) {
+                val cur = draggingQueueIdx ?: return
+                if (cur >= latestQueue.lastIndex) break
+                val next = cur + 1
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onMoveQueueIndex(cur, next)
+                draggingQueueIdx = next
+                dragOffsetY -= stepPx
+            }
+            while (dragOffsetY <= -swapThreshold) {
+                val cur = draggingQueueIdx ?: return
+                if (cur <= 0) break
+                val prev = cur - 1
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onMoveQueueIndex(cur, prev)
+                draggingQueueIdx = prev
+                dragOffsetY += stepPx
+            }
+            val curAfter = draggingQueueIdx ?: 0
+            val minOff = if (curAfter <= 0) -stepPx * 0.25f else -stepPx * 2f
+            val maxOff = if (curAfter >= latestQueue.lastIndex) stepPx * 0.25f else stepPx * 2f
+            dragOffsetY = dragOffsetY.coerceIn(minOff, maxOff)
+        }
+
+        LaunchedEffect(draggingKey) {
+            if (draggingKey == null) return@LaunchedEffect
+            var lastFrameNanos = 0L
+            while (isActive && draggingKey != null) {
+                withFrameNanos { frameNanos ->
+                    val dtSec = if (lastFrameNanos == 0L) 0f
+                    else ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    lastFrameNanos = frameNanos
+                    val pointerY = activeDragRootY ?: return@withFrameNanos
+                    if (dtSec <= 0f || listBottomRootY <= listTopRootY) return@withFrameNanos
+                    val topDist = pointerY - listTopRootY
+                    val botDist = listBottomRootY - pointerY
+                    val speedPx = when {
+                        botDist in 0f..autoScrollZonePx && queueListState.canScrollForward ->
+                            (1f - botDist / autoScrollZonePx) * autoScrollMaxPxPerSec
+                        topDist in 0f..autoScrollZonePx && queueListState.canScrollBackward ->
+                            -((1f - topDist / autoScrollZonePx) * autoScrollMaxPxPerSec)
+                        else -> 0f
+                    }
+                    if (speedPx != 0f) {
+                        val consumed = queueListState.dispatchRawDelta(speedPx * dtSec)
+                        if (consumed != 0f) {
+                            handleVerticalReorderDrag(consumed)
+                        }
+                    }
+                }
+            }
+        }
 
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 state = queueListState,
                 modifier = Modifier
                     .fillMaxSize()
+                    .onGloballyPositioned { coords ->
+                        val bounds = coords.boundsInRoot()
+                        listTopRootY = bounds.top
+                        listBottomRootY = bounds.bottom
+                    }
                     .nestedScroll(queueHeaderNestedScroll),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 itemsIndexed(
                     items = playback.queue,
-                    key = { idx, item -> "q_${item.id}_${idx}" }
+                    key = { idx, _ -> queueRowKeys[idx] }
                 ) { idx, item ->
+                    val rowKey = queueRowKeys[idx]
+                    val latestIdx by rememberUpdatedState(idx)
+                    val latestItem by rememberUpdatedState(item)
                     val isCurrent = idx == playback.currentIndex
-                    val isDragging = draggingQueueIdx == idx
+                    val isDragging = draggingKey == rowKey
                     var menuExpanded by remember { mutableStateOf(false) }
+                    var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                    var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
                     val rowShape = RoundedCornerShape(16.dp)
                     val titleColor by animateColorAsState(
                         targetValue = if (isCurrent) colors.accent else colors.textPrimary,
                         animationSpec = tween(220),
-                        label = "q_title_col_$idx"
+                        label = "q_title_col_$rowKey"
                     )
                     val dragScale by animateFloatAsState(
                         targetValue = if (isDragging) 1.025f else 1f,
                         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
-                        label = "q_drag_scale_$idx"
+                        label = "q_drag_scale_$rowKey"
                     )
-
-                    fun handleVerticalReorderDrag(dragDeltaY: Float) {
-                        val activeIdx = draggingQueueIdx ?: return
-                        dragOffsetY += dragDeltaY
-                        val steps = (dragOffsetY / rowStepPx).toInt()
-                        if (steps != 0) {
-                            val targetIdx = (activeIdx + steps).coerceIn(0, latestQueue.lastIndex)
-                            if (targetIdx != activeIdx) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onMoveQueueIndex(activeIdx, targetIdx)
-                                draggingQueueIdx = targetIdx
-                                dragOffsetY -= steps * rowStepPx
-                            }
-                        }
-                    }
 
                     val rowContent: @Composable () -> Unit = {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .onGloballyPositioned { rowCoords = it }
                                 .zIndex(if (isDragging) 2f else 0f)
                                 .graphicsLayer {
                                     translationY = if (isDragging) dragOffsetY else 0f
@@ -355,29 +438,43 @@ internal fun VinylQueuePanel(
                                         Modifier.shadow(12.dp, rowShape)
                                     } else Modifier
                                 )
-                                .pointerInput(item.id, idx) {
+                                .pointerInput(rowKey) {
                                     detectDragGesturesAfterLongPress(
-                                        onDragStart = {
+                                        onDragStart = { startOffset ->
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            draggingQueueIdx = idx
+                                            draggingKey = rowKey
+                                            draggingQueueIdx = latestIdx
                                             dragOffsetY = 0f
+                                            activeDragRootY = rowCoords?.takeIf { it.isAttached }
+                                                ?.localToRoot(startOffset)?.y
                                         },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
-                                            handleVerticalReorderDrag(dragAmount.y)
+                                            val rootY = rowCoords?.takeIf { it.isAttached }
+                                                ?.localToRoot(change.position)?.y
+                                            val dy = if (rootY != null && activeDragRootY != null) {
+                                                (rootY - activeDragRootY!!).also { activeDragRootY = rootY }
+                                            } else {
+                                                dragAmount.y
+                                            }
+                                            handleVerticalReorderDrag(dy)
                                         },
                                         onDragEnd = {
+                                            draggingKey = null
                                             draggingQueueIdx = null
                                             dragOffsetY = 0f
+                                            activeDragRootY = null
                                         },
                                         onDragCancel = {
+                                            draggingKey = null
                                             draggingQueueIdx = null
                                             dragOffsetY = 0f
+                                            activeDragRootY = null
                                         }
                                     )
                                 }
                                 .pressBounceClickable(pressedScale = 0.98f) {
-                                    onPlayQueueIndex(idx)
+                                    onPlayQueueIndex(latestIdx)
                                 }
                                 .liquidGlass(
                                     shape = rowShape,
@@ -393,24 +490,39 @@ internal fun VinylQueuePanel(
                             Box(
                                 modifier = Modifier
                                     .size(28.dp)
-                                    .pointerInput(item.id, idx) {
+                                    .onGloballyPositioned { handleCoords = it }
+                                    .pointerInput(rowKey) {
                                         detectVerticalDragGestures(
-                                            onDragStart = {
+                                            onDragStart = { startOffset ->
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                draggingQueueIdx = idx
+                                                draggingKey = rowKey
+                                                draggingQueueIdx = latestIdx
                                                 dragOffsetY = 0f
+                                                activeDragRootY = handleCoords?.takeIf { it.isAttached }
+                                                    ?.localToRoot(startOffset)?.y
                                             },
                                             onVerticalDrag = { change, dragAmount ->
                                                 change.consume()
-                                                handleVerticalReorderDrag(dragAmount)
+                                                val rootY = handleCoords?.takeIf { it.isAttached }
+                                                    ?.localToRoot(change.position)?.y
+                                                val dy = if (rootY != null && activeDragRootY != null) {
+                                                    (rootY - activeDragRootY!!).also { activeDragRootY = rootY }
+                                                } else {
+                                                    dragAmount
+                                                }
+                                                handleVerticalReorderDrag(dy)
                                             },
                                             onDragEnd = {
+                                                draggingKey = null
                                                 draggingQueueIdx = null
                                                 dragOffsetY = 0f
+                                                activeDragRootY = null
                                             },
                                             onDragCancel = {
+                                                draggingKey = null
                                                 draggingQueueIdx = null
                                                 dragOffsetY = 0f
+                                                activeDragRootY = null
                                             }
                                         )
                                     },
@@ -479,21 +591,23 @@ internal fun VinylQueuePanel(
                                     onDismissRequest = { menuExpanded = false },
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                                 ) {
-                                    if (!isCurrent && idx != playback.currentIndex + 1) {
+                                    if (!isCurrent && latestIdx != latestCurrentIndex + 1) {
                                         DropdownMenuItem(
                                             text = { Text(strings.playNext) },
                                             leadingIcon = { Icon(YonsoundIcons.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                             onClick = {
                                                 menuExpanded = false
-                                                val target = if (idx < playback.currentIndex) {
-                                                    playback.currentIndex
+                                                val curIdx = latestIdx
+                                                val playingIdx = latestCurrentIndex
+                                                val target = if (curIdx < playingIdx) {
+                                                    playingIdx
                                                 } else {
-                                                    (playback.currentIndex + 1).coerceAtMost(playback.queue.lastIndex)
+                                                    (playingIdx + 1).coerceAtMost(latestQueue.lastIndex)
                                                 }
-                                                if (playback.currentIndex >= 0 && target != idx) {
-                                                    onMoveQueueIndex(idx, target)
+                                                if (playingIdx >= 0 && target != curIdx) {
+                                                    onMoveQueueIndex(curIdx, target)
                                                 } else {
-                                                    onPlayNextInQueue(item)
+                                                    onPlayNextInQueue(latestItem)
                                                 }
                                             }
                                         )
@@ -503,7 +617,7 @@ internal fun VinylQueuePanel(
                                         leadingIcon = { Icon(YonsoundIcons.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         onClick = {
                                             menuExpanded = false
-                                            onAddToPlaylistTrack(item)
+                                            onAddToPlaylistTrack(latestItem)
                                         }
                                     )
                                     DropdownMenuItem(
@@ -511,7 +625,7 @@ internal fun VinylQueuePanel(
                                         leadingIcon = { Icon(YonsoundIcons.Person, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         onClick = {
                                             menuExpanded = false
-                                            onOpenArtist(item.artist, item.thumbnailUrl)
+                                            onOpenArtist(latestItem.artist, latestItem.thumbnailUrl)
                                         }
                                     )
                                     DropdownMenuItem(
@@ -519,7 +633,7 @@ internal fun VinylQueuePanel(
                                         leadingIcon = { Icon(YonsoundIcons.Info, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         onClick = {
                                             menuExpanded = false
-                                            onShowTrackInfo(item)
+                                            onShowTrackInfo(latestItem)
                                         }
                                     )
                                     if (!isCurrent) {
@@ -535,8 +649,9 @@ internal fun VinylQueuePanel(
                                             },
                                             onClick = {
                                                 menuExpanded = false
-                                                pendingUndoRemoval = item to idx
-                                                onRemoveQueueIndex(idx)
+                                                val curIdx = latestIdx
+                                                pendingUndoRemoval = latestItem to curIdx
+                                                onRemoveQueueIndex(curIdx)
                                             }
                                         )
                                     }
@@ -546,7 +661,7 @@ internal fun VinylQueuePanel(
                     }
 
                     if (isCurrent) {
-                        Box(modifier = Modifier.animateItem()) {
+                        Box(modifier = if (isDragging) Modifier else Modifier.animateItem()) {
                             rowContent()
                         }
                     } else {
@@ -554,8 +669,9 @@ internal fun VinylQueuePanel(
                             confirmValueChange = { target ->
                                 if (target == SwipeToDismissBoxValue.EndToStart) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    pendingUndoRemoval = item to idx
-                                    onRemoveQueueIndex(idx)
+                                    val curIdx = latestIdx
+                                    pendingUndoRemoval = latestItem to curIdx
+                                    onRemoveQueueIndex(curIdx)
                                     true
                                 } else {
                                     false
@@ -576,7 +692,7 @@ internal fun VinylQueuePanel(
                                 MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
                             },
                             animationSpec = tween(160),
-                            label = "q_dismiss_bg_$idx"
+                            label = "q_dismiss_bg_$rowKey"
                         )
                         val dismissIconTint by animateColorAsState(
                             targetValue = if (crossedThreshold) {
@@ -585,18 +701,18 @@ internal fun VinylQueuePanel(
                                 MaterialTheme.colorScheme.onErrorContainer
                             },
                             animationSpec = tween(160),
-                            label = "q_dismiss_fg_$idx"
+                            label = "q_dismiss_fg_$rowKey"
                         )
                         val dismissIconScale by animateFloatAsState(
                             targetValue = if (crossedThreshold) 1.24f else 0.90f,
                             animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
-                            label = "q_dismiss_scale_$idx"
+                            label = "q_dismiss_scale_$rowKey"
                         )
                         SwipeToDismissBox(
                             state = dismissState,
                             enableDismissFromStartToEnd = false,
-                            enableDismissFromEndToStart = draggingQueueIdx == null,
-                            modifier = Modifier.animateItem(),
+                            enableDismissFromEndToStart = draggingKey == null,
+                            modifier = if (isDragging) Modifier else Modifier.animateItem(),
                             backgroundContent = {
                                 Box(
                                     modifier = Modifier
