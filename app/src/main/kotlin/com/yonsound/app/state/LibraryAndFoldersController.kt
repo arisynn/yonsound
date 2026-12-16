@@ -418,8 +418,7 @@ internal class LibraryAndFoldersController(
     }
 
     private suspend fun resolveFolderTracks(folder: LibraryFolder): List<TrackItem> {
-        val library = engine.libraryState.value
-        val playlistsById = library.playlists.associateBy { it.id }
+        val playlistsById = engine.libraryState.value.playlists.associateBy { it.id }
         val collected = mutableListOf<TrackItem>()
         for (entry in folder.items) {
             val tracksForEntry: List<TrackItem> = when (entry.type) {
@@ -429,7 +428,7 @@ internal class LibraryAndFoldersController(
                     if (cached.isNotEmpty()) {
                         cached
                     } else {
-                        val album = library.savedAlbums.firstOrNull { it.id == entry.id }
+                        val album = engine.libraryState.value.savedAlbums.firstOrNull { it.id == entry.id }
                             ?: AlbumItem(
                                 id = entry.id,
                                 title = entry.title,
@@ -445,7 +444,7 @@ internal class LibraryAndFoldersController(
                     if (cached.isNotEmpty()) {
                         cached
                     } else {
-                        val artist = library.likedArtists.firstOrNull { it.id == entry.id }
+                        val artist = engine.libraryState.value.likedArtists.firstOrNull { it.id == entry.id }
                             ?: ArtistItem(
                                 id = entry.id,
                                 name = entry.title,

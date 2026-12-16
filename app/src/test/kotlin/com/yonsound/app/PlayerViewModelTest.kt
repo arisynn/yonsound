@@ -23,6 +23,9 @@ import com.yonsound.engine.api.AuthState
 import com.yonsound.engine.api.DiscoverFeed
 import com.yonsound.engine.api.EngineEvent
 import com.yonsound.engine.api.EngineFlags
+import com.yonsound.engine.api.FolderEntryRef
+import com.yonsound.engine.api.FolderEntryType
+import com.yonsound.engine.api.LibraryFolder
 import com.yonsound.engine.api.HomeRecommendations
 import com.yonsound.engine.api.LibraryState
 import com.yonsound.engine.api.ListeningEvent
@@ -36,6 +39,7 @@ import com.yonsound.engine.api.RewindPeriod
 import com.yonsound.engine.api.RewindSummary
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.api.YonsoundEngine
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -158,7 +162,67 @@ class PlayerViewModelTest {
         }
     }
 
+    @Test
+    fun folderKeepsPlaylistSnapshotButUsesLatestUncachedAlbumAndArtist() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val albumStarted = CompletableDeferred<Unit>()
+            val releaseAlbum = CompletableDeferred<Unit>()
+            fun library(version: String) = LibraryState(
+                playlists = listOf(PlaylistItem(id = "playlist", title = "Playlist", tracks = listOf(
+                    TrackItem("playlist-$version", "Playlist song", "Playlist artist", durationMs = 60_000)
+                ))),
+                savedAlbums = listOf(AlbumItem("later-album", "$version album", "$version artist")),
+                likedArtists = listOf(ArtistItem("later-artist", "$version liked artist"))
+            )
+            val engine = FakeEngine().apply {
+                libraryState.value = library("old")
+                albumTracks = { album ->
+                    if (album.id == "first-album") {
+                        albumStarted.complete(Unit)
+                        releaseAlbum.await()
+                    }
+                    Result.success(listOf(
+                        TrackItem(album.id, "Track", album.artist, album = album.title, durationMs = 60_000)
+                    ))
+                }
+                artistProfile = { artist ->
+                    Result.success(ArtistProfile(artist, popularTracks = listOf(
+                        TrackItem(artist.id, "Artist track", artist.name, durationMs = 60_000)
+                    )))
+                }
+            }
+            val viewModel = ViewModelProvider.create(
+                store, viewModelFactory { initializer { PlayerViewModel(engine) } }
+            )[PlayerViewModel::class]
+            viewModel.playFolderSequential(LibraryFolder("folder", "Folder", listOf(
+                FolderEntryRef(FolderEntryType.ALBUM, "first-album"),
+                FolderEntryRef(FolderEntryType.PLAYLIST, "playlist"),
+                FolderEntryRef(FolderEntryType.ALBUM, "later-album"),
+                FolderEntryRef(FolderEntryType.ARTIST, "later-artist")
+            )))
+            runCurrent()
+            assertTrue(albumStarted.isCompleted)
+            assertTrue(engine.playedQueue.isEmpty())
+            engine.libraryState.value = library("new")
+            releaseAlbum.complete(Unit)
+            runCurrent()
+            val queue = engine.playedQueue
+            assertEquals(listOf("first-album", "playlist-old", "later-album", "later-artist"), queue.map { it.id })
+            assertEquals("new album", queue[2].album)
+            assertEquals("new artist", queue[2].artist)
+            assertEquals("new liked artist", queue[3].artist)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
     private class FakeEngine : YonsoundEngine {
+        var playedQueue = emptyList<TrackItem>()
+        var albumTracks: (suspend (AlbumItem) -> Result<List<TrackItem>>)? = null
+        var artistProfile: (suspend (ArtistItem) -> Result<ArtistProfile>)? = null
         val requested = mutableListOf<String>()
         val movedPairs = mutableListOf<Pair<Int, Int>>()
         val playNextTracks = mutableListOf<TrackItem>()
@@ -178,7 +242,10 @@ class PlayerViewModelTest {
         override suspend fun getArtistTracks(artist: ArtistItem, limit: Int): Result<List<TrackItem>> = artistTracksResult
 
         override suspend fun getArtistProfile(artist: ArtistItem, limit: Int): Result<ArtistProfile> =
-            artistProfileResult ?: super.getArtistProfile(artist, limit)
+            artistProfile?.invoke(artist) ?: artistProfileResult ?: super.getArtistProfile(artist, limit)
+
+        override suspend fun getAlbumTracks(album: AlbumItem, limit: Int): Result<List<TrackItem>> =
+            albumTracks?.invoke(album) ?: super.getAlbumTracks(album, limit)
 
         override suspend fun getDiscoverFeed(forceRefresh: Boolean): Result<DiscoverFeed> = discoverFeedResult
 
@@ -224,7 +291,9 @@ class PlayerViewModelTest {
             startIndex: Int,
             contextType: PlaybackContextType,
             contextTitle: String?
-        ) = Unit
+        ) {
+            playedQueue = queue
+        }
         override fun pause() = Unit
         override fun resume() = Unit
         override fun stop() = Unit

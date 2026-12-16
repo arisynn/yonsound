@@ -635,4 +635,3 @@ internal fun SeamlessLyricsPanel(
         }
     }
 }
-

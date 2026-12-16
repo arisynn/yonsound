@@ -38,6 +38,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -71,14 +72,14 @@ import com.yonsound.engine.api.PlaybackState
 @Stable
 internal class DockCollapseState(
     collapsedState: MutableState<Boolean>,
-    private val scrollAccumState: MutableState<Float>,
+    private val scrollAccumState: MutableFloatState,
     val nestedScrollConnection: NestedScrollConnection
 ) {
     var dockCollapsed by collapsedState
 
     fun expand() {
         dockCollapsed = false
-        scrollAccumState.value = 0f
+        scrollAccumState.floatValue = 0f
     }
 }
 
@@ -113,7 +114,7 @@ internal fun rememberDockCollapseState(
         albumCatalog?.album?.id
     ) {
         collapsedState.value = false
-        scrollAccumState.value = 0f
+        scrollAccumState.floatValue = 0f
         lastDockToggleAtMs = 0L
     }
 
@@ -133,10 +134,10 @@ internal fun rememberDockCollapseState(
                     // Slight opposite micro-jitter decays smoothly instead of wiping accumulated progress.
                     val delta = if (consumed.y < 0f) consumed.y else (consumed.y + available.y).coerceAtLeast(0f)
                     if (delta != 0f) {
-                        scrollAccumState.value = (scrollAccumState.value + delta).coerceIn(-accumCapPx, 0f)
-                        if (scrollAccumState.value <= -collapseThresholdPx) {
+                        scrollAccumState.floatValue = (scrollAccumState.floatValue + delta).coerceIn(-accumCapPx, 0f)
+                        if (scrollAccumState.floatValue <= -collapseThresholdPx) {
                             collapsedState.value = true
-                            scrollAccumState.value = 0f
+                            scrollAccumState.floatValue = 0f
                             lastDockToggleAtMs = now
                         }
                     }
@@ -145,10 +146,10 @@ internal fun rememberDockCollapseState(
                     val upDy = consumed.y + available.y
                     val delta = if (upDy > 0f) upDy else consumed.y.coerceAtMost(0f)
                     if (delta != 0f) {
-                        scrollAccumState.value = (scrollAccumState.value + delta).coerceIn(0f, accumCapPx)
-                        if (scrollAccumState.value >= expandThresholdPx) {
+                        scrollAccumState.floatValue = (scrollAccumState.floatValue + delta).coerceIn(0f, accumCapPx)
+                        if (scrollAccumState.floatValue >= expandThresholdPx) {
                             collapsedState.value = false
-                            scrollAccumState.value = 0f
+                            scrollAccumState.floatValue = 0f
                             lastDockToggleAtMs = now
                         }
                     }

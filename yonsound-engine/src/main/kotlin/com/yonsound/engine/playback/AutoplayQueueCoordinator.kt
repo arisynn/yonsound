@@ -41,7 +41,7 @@ internal class AutoplayQueueCoordinator(
     private val scope: CoroutineScope,
     private val flags: MutableStateFlow<EngineFlags>,
     private val playbackState: () -> PlaybackState,
-    private val queueEngine: QueueRecommendationEngine,
+    queueEngineDelegate: Lazy<QueueRecommendationEngine>,
     private val localAudioManagerProvider: () -> LocalAudioLibraryManager?,
     private val resolveHybridTrack: (TrackItem) -> TrackItem,
     private val toMediaItem: (TrackItem) -> androidx.media3.common.MediaItem,
@@ -52,6 +52,7 @@ internal class AutoplayQueueCoordinator(
     private val persistSession: (Player?, Boolean) -> Unit,
     private val playerCommand: (MediaController.() -> Unit) -> Unit
 ) {
+    private val queueEngine by queueEngineDelegate
     private var autoplayJob: Job? = null
     private var autoplaySeed: TrackItem? = null
     private var autoplayAttempt: Pair<Int, String>? = null

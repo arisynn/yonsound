@@ -114,7 +114,7 @@ modules:
     package_root: "com.yonsound.engine"
     pure_jvm_packages_for_desktop:
       # Compiled directly into desktop/build.gradle.kts! MUST NEVER import android.* or androidx.*:
-      - "api/**"
+      - "api/** (except api/YonsoundEngineProvider.kt)"
       - "core/**"
       - "network/**"
       - "cipher/**"
@@ -131,7 +131,10 @@ modules:
       - "playback/**"
       - "local/**"
       - "session/{YonsoundAccount,YonsoundAuthStore,YonsoundLoginActivity,YonsoundSessionKeeper,YonsoundWebRefresher}.kt"
+      - "api/YonsoundEngineProvider.kt"
       - "YonsoundEngineImpl.kt"
+      - "EngineCatalogCoordinator.kt"
+      - "EngineImportExportCoordinator.kt"
     key_decomposed_files:
       facade:
         - "YonsoundEngineImpl.kt: Thin facade coordinating auth, catalog, library, playback, offline, rewind"
@@ -158,7 +161,7 @@ modules:
         - "SmartMixTextUtils.kt: Title normalization, deduplication, seed diversity helpers"
         - "SmartMixLocalBuilders.kt: Local mix/daily mix card builders"
       library:
-        - "LocalLibraryStore.kt: Library state persistence (`library.json`)"
+        - "LocalLibraryStore.kt: Library state persistence; callers choose the platform-specific file"
         - "LocalLibraryJsonCodec.kt: Pure-JVM JSON serializer/deserializer for tracks, playlists, folders"
 
   desktop:
@@ -173,7 +176,7 @@ modules:
       GooglePlaylists.kt: "Google OAuth + YouTube playlist import flow"
 
   yonsound-queue:
-    role: "Pure-JVM queue recommendation & multi-provider reranking engine (unmodified)"
+    role: "Pure-JVM queue recommendation & multi-provider reranking engine (runtime behavior unchanged)"
     package_root: "com.yonsound.queue"
 
 invariants:
@@ -183,9 +186,10 @@ invariants:
     - "com.yonsound.engine.playback.YonsoundMediaService"
     - "com.yonsound.engine.session.YonsoundLoginActivity"
   persistence_contracts:
-    - "SharedPreferences: yonsound_ui_prefs, yonsound_playback, yonsound_widget_prefs, yonsound_prefs, yonsound_proxy_settings"
-    - "KeyStore alias: yonsound_proxy_settings"
-    - "Files: library.json, rewind_history.json"
+    - "Android SharedPreferences include: yonsound_ui_prefs, yonsound_playback, yonsound_widget_prefs, yonsound_streaming_prefs, yonsound_ytm_auth"
+    - "Android KeyStore alias: yonsound_proxy_settings; proxy settings file: noBackupFilesDir/proxy_settings"
+    - "Android filesDir: yonsound_library.json, yonsound_rewind_history.json, last_playback_session.json"
+    - "Desktop data directory: library.json, rewind_history.json"
     - "FileProvider authority: ${applicationId}.updates"
     - "Broadcast/Intent: com.yonsound.app.WIDGET_STATE_CHANGED, yonsound://track/<id>"
   version_sync:

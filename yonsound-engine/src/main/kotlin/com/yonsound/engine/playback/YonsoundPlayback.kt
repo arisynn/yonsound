@@ -34,7 +34,6 @@ import com.yonsound.engine.local.LocalAudioLibraryManager
 import com.yonsound.engine.local.OfflineDownloadManager
 import com.yonsound.engine.radio.YonsoundQueueAdapter
 import com.yonsound.engine.session.YonsoundSession
-import com.yonsound.queue.QueueRecommendationEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -109,14 +108,6 @@ internal class YonsoundPlayback(
         library.recordListeningEvent(event)
     }
 
-    private val queueEngine: QueueRecommendationEngine by lazy {
-        YonsoundQueueAdapter.createQueueEngine(
-            sourceProvider = sourceProvider,
-            sessionProvider = { sessionProvider() },
-            onResponseCookies = YonsoundSourceBridge::absorbAccountCookies
-        )
-    }
-
     private val sessionPersistence = PlaybackSessionPersistence(
         sessionStore = sessionStore,
         scope = scope,
@@ -139,7 +130,13 @@ internal class YonsoundPlayback(
         scope = scope,
         flags = _flags,
         playbackState = { _playbackState.value },
-        queueEngine = queueEngine,
+        queueEngineDelegate = lazy {
+            YonsoundQueueAdapter.createQueueEngine(
+                sourceProvider = sourceProvider,
+                sessionProvider = { sessionProvider() },
+                onResponseCookies = YonsoundSourceBridge::absorbAccountCookies
+            )
+        },
         localAudioManagerProvider = { localAudioManager },
         resolveHybridTrack = ::resolveHybridTrack,
         toMediaItem = { it.toMediaItem() },

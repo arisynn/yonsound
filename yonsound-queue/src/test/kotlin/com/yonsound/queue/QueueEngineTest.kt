@@ -505,10 +505,30 @@ class QueueEngineTest {
         assertFalse("pl_1" in resultIds)
         assertFalse("pl_2" in resultIds)
         assertFalse("pl_3" in resultIds)
-        assertTrue("rec_em" in resultIds)
-        assertTrue("rec_ag" in resultIds)
-        // Playlist-vibe artists outrank unrelated artist
-        assertTrue(resultIds.indexOf("rec_em") < resultIds.indexOf("rec_rand"))
+        assertEquals(4, resultIds.size)
+        assertEquals(setOf("rec_em", "rec_ag", "rec_nj", "rec_rand"), resultIds.toSet())
+        // All three playlist artists are already in the recent tail: spacing comes first here.
+        assertEquals("rec_rand", resultIds.first())
+    }
+
+    @Test
+    fun `Playlist context boosts relevant artists before applying artist spacing`() {
+        val seed = track("seed", "Seed song", "Seed artist")
+        val unrelated = track("random", "Other song", "Other artist")
+        val relevant = track("relevant", "Another song", "Playlist artist")
+        val saved = track("saved", "Saved song", "Playlist artist")
+        val context = QueueContext(seedTrack = seed, currentTrack = seed)
+        val candidates = listOf(unrelated, relevant)
+        val reranker = NavidromeTasteReranker(zoneId = ZoneOffset.UTC)
+        val baseline = reranker.scoreCandidates(candidates, context, nowMs = 0L).associateBy { it.track.id }
+        val withPlaylist = reranker.scoreCandidates(
+            candidates, context.copy(playlistContextTracks = listOf(saved)), nowMs = 0L
+        ).associateBy { it.track.id }
+
+        assertTrue(baseline.getValue(unrelated.id).score > baseline.getValue(relevant.id).score)
+        assertTrue(withPlaylist.getValue(relevant.id).score > withPlaylist.getValue(unrelated.id).score)
+        assertTrue("playlist_context_artist" in withPlaylist.getValue(relevant.id).reasons)
+        assertFalse("playlist_context_artist" in withPlaylist.getValue(unrelated.id).reasons)
     }
 
     private fun track(

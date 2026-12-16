@@ -29,7 +29,7 @@ jobs:
         shell: bash
         run: bash release/check-version-sync.sh
       - name: Test, lint, and assemble
-        run: gradle --no-daemon --continue :yonsound-engine:testDebugUnitTest :yonsound-engine:lintDebug :yonsound-engine:assembleRelease :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: gradle --no-daemon --continue :yonsound-queue:test :yonsound-engine:testDebugUnitTest :yonsound-engine:lintDebug :yonsound-engine:assembleRelease :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - uses: actions/upload-artifact@v4
         if: always()
         with:
