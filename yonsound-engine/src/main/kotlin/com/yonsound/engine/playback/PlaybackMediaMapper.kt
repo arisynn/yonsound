@@ -12,7 +12,9 @@ import com.yonsound.engine.local.LocalAudioLibraryManager
 import com.yonsound.engine.local.LocalAudioMetadataUtils
 import com.yonsound.engine.local.OfflineDownloadManager
 import com.yonsound.engine.local.OfflineDownloadStore
+import com.yonsound.queue.QueueOrigin
 import java.io.File
+import java.util.UUID
 
 internal const val REWIND_SOUNDTRACK_TOKEN = "yonsound_rewind_soundtrack_token"
 
@@ -52,7 +54,8 @@ internal object PlaybackMediaMapper {
         track: TrackItem,
         offlineDownloadManager: OfflineDownloadManager?,
         localAudioManager: LocalAudioLibraryManager?,
-        rewindToken: String? = null
+        rewindToken: String? = null,
+        queueOrigin: QueueOrigin = QueueOrigin.UNKNOWN
     ): MediaItem {
         require(YonsoundSourceBridge.isTrackId(track.id)) { "Invalid video ID" }
         val offlineFileUri = offlineDownloadManager?.findDownloadedUri(track.id)
@@ -63,6 +66,8 @@ internal object PlaybackMediaMapper {
                     u.startsWith("file://"))
         }
         val extras = Bundle().apply {
+            putString("yonsound_queue_occurrence", UUID.randomUUID().toString())
+            putString("yonsound_queue_origin", queueOrigin.name)
             putLong("durationMs", track.durationMs)
             putBoolean("isExplicit", track.isExplicit)
             putBoolean("isOfficialUpload", track.isOfficialUpload)
@@ -126,3 +131,12 @@ internal object PlaybackMediaMapper {
         else -> RepeatMode.OFF
     }
 }
+
+
+internal val MediaItem.queueOccurrence: String?
+    get() = mediaMetadata.extras?.getString("yonsound_queue_occurrence")
+
+internal val MediaItem.queueOrigin: QueueOrigin
+    get() = mediaMetadata.extras?.getString("yonsound_queue_origin")
+        ?.let { raw -> QueueOrigin.entries.firstOrNull { it.name == raw } }
+        ?: QueueOrigin.UNKNOWN

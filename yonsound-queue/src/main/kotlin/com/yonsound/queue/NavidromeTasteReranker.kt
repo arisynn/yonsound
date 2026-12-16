@@ -1,6 +1,5 @@
 package com.yonsound.queue
 
-import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
@@ -35,11 +34,11 @@ enum class QueueTimeSlot {
  * 100% local post-ranking & smart-rules layer inspired by Navidrome + Feishin.
  *
  * Applies lightweight local personalization on top of Metrolist/ListenBrainz candidates:
- * - Skip (< 20s) & Dismiss learning (track & artist cluster cooldown)
+ * - Explicit skip preference (short-lived) and dismissal exclusion (undoable)
  * - Completion rate (> 75%), Liked tracks, Liked artists, and Playlist Co-Occurrence boost
  * - Smart Cooldown ("not played in last N days" soft penalty)
  * - Artist Spacing (enforces >= 3 tracks gap between same artist when pool permits)
- * - Time-of-Day context boost (Pagi 5-10, Siang 11-14, Sore 15-18, Malam 19-4)
+ * - Time-of-day preferences and directed artist transitions between consecutive listens
  */
 class NavidromeTasteReranker(
     private val config: RerankConfig = RerankConfig(),
@@ -57,15 +56,26 @@ class NavidromeTasteReranker(
         candidates: List<QueueTrack>,
         context: QueueContext,
         nowMs: Long = System.currentTimeMillis()
+    ): List<QueueTrack> = rankAutoplay(candidates, context, nowMs, emptyList(), candidates.size)
+
+    internal fun rankAutoplay(
+        candidates: List<QueueTrack>,
+        context: QueueContext,
+        nowMs: Long,
+        votes: List<SessionVote>,
+        limit: Int
     ): List<QueueTrack> {
-        if (candidates.isEmpty()) return emptyList()
-        val scored = scoreCandidates(candidates, context, nowMs)
-            .sortedByDescending { it.score }
-        return applyArtistSpacing(
-            scored = scored.map { it.track },
-            context = context,
-            minGap = config.minArtistSpacing
-        )
+        if (candidates.isEmpty() || limit <= 0) return emptyList()
+        val model = PlaybackPreferenceModel(context.tasteProfile, nowMs, config, votes, zoneId)
+        val scored = score(candidates, context, nowMs, model).sortedByDescending { it.score }
+        val ordered = scored.map { it.track }
+        if (!model.hasTransitions() || context.activeMoodChip != null) {
+            return pace(ordered, context, config.minArtistSpacing, limit, model.sessionArtists())
+        }
+        val scores = scored.associate { it.track.id to it.score }
+        return pace(ordered, context, config.minArtistSpacing, limit, model.sessionArtists()) { track, from, to ->
+            scores.getValue(track.id) + model.transitionBoost(from, to)
+        }
     }
 
     /**
@@ -78,8 +88,21 @@ class NavidromeTasteReranker(
         nowMs: Long = System.currentTimeMillis()
     ): List<ScoredTrack> {
         if (candidates.isEmpty()) return emptyList()
+        return score(candidates, context, nowMs, PlaybackPreferenceModel(
+            context.tasteProfile, nowMs, config, emptyList(), zoneId
+        ))
+    }
+
+    private fun score(
+        candidates: List<QueueTrack>,
+        context: QueueContext,
+        nowMs: Long,
+        model: PlaybackPreferenceModel
+    ): List<ScoredTrack> {
         val taste = context.tasteProfile
-        val affinity = LocalAffinity(taste)
+        val savedArtists = taste.likedTrackArtists.mapTo(HashSet()) { QueueSafetyFilter.artistKey(it) }
+        val recent = taste.recentTrackIds + taste.listeningSignals.takeLast(5)
+            .filter { it.timestampMs == 0L }.map { it.trackId }
         val normalizedLikedArtists = taste.likedArtists.mapTo(HashSet()) { QueueSafetyFilter.artistKey(it) }
         val normalizedSkippedArtists = HashMap<String, Int>()
         for ((artist, count) in taste.skippedArtistPenalties) {
@@ -91,43 +114,6 @@ class NavidromeTasteReranker(
 
         val seedArtist = QueueSafetyFilter.artistKey(context.seedTrack)
         val currentArtist = QueueSafetyFilter.artistKey(context.currentTrack)
-        val currentSlot = QueueTimeSlot.fromHour(taste.currentHourOfDay)
-
-        // Aggregate listening signals per track and per artist
-        val trackCompletionSum = HashMap<String, Double>()
-        val trackCompletionCount = HashMap<String, Int>()
-        val artistCompletionSum = HashMap<String, Double>()
-        val artistCompletionCount = HashMap<String, Int>()
-        val trackLastPlayedMs = HashMap<String, Long>()
-        val artistSlotCount = HashMap<String, Int>()
-        val artistTotalSlotCount = HashMap<String, Int>()
-
-        for (signal in taste.listeningSignals) {
-            if (signal.timestampMs > 0L) {
-                val prev = trackLastPlayedMs[signal.trackId] ?: 0L
-                if (signal.timestampMs > prev) trackLastPlayedMs[signal.trackId] = signal.timestampMs
-            }
-
-            val aKey = QueueSafetyFilter.artistKey(signal.artist)
-            if (signal.durationMs > 0L && signal.listenedMs > 0L) {
-                val ratio = (signal.listenedMs.toDouble() / signal.durationMs.toDouble()).coerceIn(0.0, 1.0)
-                trackCompletionSum[signal.trackId] = (trackCompletionSum[signal.trackId] ?: 0.0) + ratio
-                trackCompletionCount[signal.trackId] = (trackCompletionCount[signal.trackId] ?: 0) + 1
-                if (aKey.isNotBlank()) {
-                    artistCompletionSum[aKey] = (artistCompletionSum[aKey] ?: 0.0) + ratio
-                    artistCompletionCount[aKey] = (artistCompletionCount[aKey] ?: 0) + 1
-                }
-            }
-
-            if (aKey.isNotBlank() && signal.timestampMs > 0L && signal.listenedMs >= config.fastSkipThresholdMs) {
-                val hour = Instant.ofEpochMilli(signal.timestampMs).atZone(zoneId).hour
-                val slot = QueueTimeSlot.fromHour(hour)
-                artistTotalSlotCount[aKey] = (artistTotalSlotCount[aKey] ?: 0) + 1
-                if (slot == currentSlot) {
-                    artistSlotCount[aKey] = (artistSlotCount[aKey] ?: 0) + 1
-                }
-            }
-        }
 
         // Playlist co-occurrence neighbors of seed, current, recent session tracks, and active playlist context
         val coOccurrenceSet = HashSet<String>()
@@ -173,32 +159,17 @@ class NavidromeTasteReranker(
                 reasons += "skipped_artist_cooldown($artistSkipCount)"
             }
 
-            // 3. Completion rate (> 75%) boost
-            val tCount = trackCompletionCount[track.id] ?: 0
-            if (tCount > 0) {
-                val avgRatio = (trackCompletionSum[track.id] ?: 0.0) / tCount
-                if (avgRatio >= config.completionRateThreshold) {
-                    score += 14.0
-                    reasons += "high_track_completion"
-                } else if (avgRatio < 0.25) {
-                    score -= 10.0
-                    reasons += "low_track_completion"
-                }
-            }
-            val aCount = artistCompletionCount[aKey] ?: 0
-            if (aCount > 0) {
-                val avgArtistRatio = (artistCompletionSum[aKey] ?: 0.0) / aCount
-                if (avgArtistRatio >= config.completionRateThreshold) {
-                    score += 10.0
-                    reasons += "high_artist_completion"
-                }
-            }
-
-            // 4. Liked tracks & Liked artists boost
+            // 3. Local online reward and explicit library signals are separate.
             val isDiscovery = context.activeMoodMode == QueueMoodMode.DISCOVERY
-            val localAdjustment = affinity.adjustment(track, aKey, isDiscovery)
-            score += localAdjustment
-            if (localAdjustment != 0.0) reasons += "local_affinity"
+            score += model.score(track.id, aKey, isDiscovery, reasons)
+            val plays = taste.playCounts[track.id] ?: 0
+            if (!isDiscovery) {
+                if (aKey.isNotBlank() && aKey in savedArtists) score += 12.0
+                score += plays.coerceIn(0, 4) * 2.0
+            }
+            if (track.id in recent) score -= 14.0
+
+            // 4. Liked tracks and artists.
             if (track.id in taste.likedTrackIds) {
                 score += if (isDiscovery) -4.0 else 13.0
                 reasons += "liked_track"
@@ -219,8 +190,7 @@ class NavidromeTasteReranker(
             }
 
             // 6. Smart Cooldown ("not played in last N days" soft penalty)
-            val lastPlayed = trackLastPlayedMs[track.id]
-            val plays = taste.playCounts[track.id] ?: 0
+            val lastPlayed = model.lastPlayedMs(track.id)
             if (lastPlayed != null && nowMs > lastPlayed) {
                 val ageMs = nowMs - lastPlayed
                 when {
@@ -243,17 +213,7 @@ class NavidromeTasteReranker(
                 }
             }
 
-            // 7. Time-of-Day context boost (Pagi / Siang / Sore / Malam)
-            val totalForArtist = artistTotalSlotCount[aKey] ?: 0
-            val inCurrentSlot = artistSlotCount[aKey] ?: 0
-            if (totalForArtist > 0 && inCurrentSlot > 0) {
-                val slotShare = inCurrentSlot.toDouble() / totalForArtist.toDouble()
-                val slotBoost = (slotShare * 10.0).coerceAtMost(10.0)
-                score += slotBoost
-                reasons += "time_of_day_${currentSlot.name.lowercase(Locale.ROOT)}"
-            }
-
-            // 8. Mood mode refinements (only subtle when native YT mood chip isn't overriding)
+            // 7. Mood mode refinements (only subtle when native YT mood chip isn't overriding)
             when (context.activeMoodMode) {
                 QueueMoodMode.DISCOVERY -> {
                     if (aKey == seedArtist || aKey == currentArtist) {
@@ -299,6 +259,15 @@ class NavidromeTasteReranker(
         scored: List<QueueTrack>,
         context: QueueContext,
         minGap: Int = config.minArtistSpacing
+    ): List<QueueTrack> = pace(scored, context, minGap, scored.size)
+
+    private fun pace(
+        scored: List<QueueTrack>,
+        context: QueueContext,
+        minGap: Int,
+        limit: Int,
+        sessionArtists: Set<String> = emptySet(),
+        contextualScore: ((QueueTrack, String, String) -> Double)? = null
     ): List<QueueTrack> {
         val explorationInterval = when (context.activeMoodMode) {
             QueueMoodMode.DISCOVERY -> 2
@@ -309,11 +278,12 @@ class NavidromeTasteReranker(
         }
         return paceByAffinity(
             ordered = scored,
-            taste = LocalAffinity(context.tasteProfile),
+            taste = LocalAffinity(context.tasteProfile, sessionArtists),
             tail = context.currentQueue.ifEmpty { listOf(context.currentTrack) },
             gap = minGap.coerceAtLeast(0),
             explorationInterval = if (context.activeMoodChip != null) Int.MAX_VALUE else explorationInterval,
-            limit = scored.size
+            limit = limit,
+            contextualScore = contextualScore
         )
     }
 }

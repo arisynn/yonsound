@@ -37,7 +37,7 @@ class AutoplayQueueCoordinatorTest {
             },
             localAudioManagerProvider = { null },
             resolveHybridTrack = { it },
-            toMediaItem = { error("Not needed") },
+            toMediaItem = { _, _ -> error("Not needed") },
             isActiveController = { false },
             isReleased = { false },
             invalidateSnapshotTimeline = {},
@@ -47,7 +47,7 @@ class AutoplayQueueCoordinatorTest {
         )
 
         assertEquals(0, creations)
-        coordinator.restoreContext(emptySet(), emptyList(), null)
+        coordinator.restoreContext(emptyList(), null)
         assertEquals(0, creations)
         coordinator.reset()
         assertEquals(1, creations)

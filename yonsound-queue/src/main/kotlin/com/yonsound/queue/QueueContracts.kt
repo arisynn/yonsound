@@ -96,7 +96,24 @@ data class QueueContext(
     val automixPlaylistId: String? = null,
     val tasteProfile: UserTasteProfile = UserTasteProfile(),
     val desiredCount: Int = 8,
-    val playlistContextTracks: List<QueueTrack> = emptyList()
+    val playlistContextTracks: List<QueueTrack> = emptyList(),
+    /** Continuation hint so providers do not need a copy of the private playback timeline. */
+    val hasPlaybackTrail: Boolean = false
+)
+
+/** Only the anchors, previous opt-outs and continuation hints are needed by catalog sources. */
+internal fun QueueContext.forProvider(): QueueContext = copy(
+    seedTrack = seedTrack.copy(localUri = null),
+    currentTrack = currentTrack.copy(localUri = null),
+    sessionHistory = emptyList(),
+    currentQueue = emptyList(),
+    playlistContextTracks = emptyList(),
+    hasPlaybackTrail = hasPlaybackTrail || sessionHistory.size > 1 || currentQueue.size > 1,
+    tasteProfile = UserTasteProfile(
+        skippedTrackIds = tasteProfile.skippedTrackIds,
+        skippedArtistPenalties = tasteProfile.skippedArtistPenalties,
+        dismissedTrackIds = tasteProfile.dismissedTrackIds
+    )
 )
 
 /**
@@ -127,6 +144,7 @@ interface QueueRecommendationEngine {
     suspend fun nextBatch(context: QueueContext): QueueBatch
     fun recordSkip(track: QueueTrack, listenedMs: Long)
     fun recordDismiss(track: QueueTrack)
+    fun undoDismiss(trackId: String) = Unit
     fun recordCompletion(track: QueueTrack, listenedMs: Long, durationMs: Long)
     fun resetSession()
     /** A normal listen must end a streak, without fabricating a skip or a completion. */

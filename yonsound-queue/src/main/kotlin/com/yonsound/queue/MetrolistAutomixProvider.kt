@@ -102,7 +102,7 @@ class MetrolistAutomixProvider(
 
         // 3. Follow existing automixPlaylistId for endless chaining when no continuation token exists
         if (!context.automixPlaylistId.isNullOrBlank() &&
-            (context.sessionHistory.size > 1 || context.currentQueue.size > 1)
+            (context.hasPlaybackTrail || context.sessionHistory.size > 1 || context.currentQueue.size > 1)
         ) {
             val automixResp = safeNext {
                 gateway.fetchNext(

@@ -14,6 +14,9 @@ import com.yonsound.engine.radio.YonsoundQueueAdapter
 import com.yonsound.engine.radio.YonsoundQueueAdapter.toQueueTrack
 import com.yonsound.engine.radio.YonsoundQueueAdapter.toTrackItem
 import com.yonsound.queue.QueueContext
+import com.yonsound.queue.QueueDecision
+import com.yonsound.queue.QueueFeedbackEvent
+import com.yonsound.queue.QueueOrigin
 import com.yonsound.queue.QueueMoodMode
 import javafx.beans.property.SimpleBooleanProperty
 import javafx.beans.property.SimpleDoubleProperty
@@ -53,6 +56,18 @@ internal class DesktopPlayer(
     private var index = -1
     val queueIndex get() = index
     var autoplay = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) {
+                autoplayJob?.cancel()
+                autoplayJob = null
+                autoplaySeed = null
+                autoplayContinuation = null
+                autoplayAutomixId = null
+                queueEngine.resetSession()
+            }
+        }
     var mood = RadioMood.MATCH
         set(value) { if (field != value) { field = value; changeRadio() } }
     var speed = 1.0
@@ -128,12 +143,13 @@ internal class DesktopPlayer(
                     playing.set(false)
                     val durMs = (duration.get() * 1000.0).toLong().coerceAtLeast(current.durationMs)
                     sessionTracker.onPlaybackProgress(current, durMs, false)
+                    if (!repeatTrack) recordFeedback(current, durMs, player, explicitNext = false)
                     sessionTracker.flush()
                     if (repeatTrack) {
                         player.seek(Duration.ZERO)
                         player.play()
                     } else if (index + 1 < queue.size) {
-                        next()
+                        playAt(index + 1)
                     } else {
                         ended = true
                         position.set(duration.get())
@@ -159,7 +175,35 @@ internal class DesktopPlayer(
         }
     }
 
-    fun next() = playAt(index + 1)
+    private fun recordFeedback(current: TrackItem, durationMs: Long, player: MediaPlayer, explicitNext: Boolean) {
+        if (!autoplay || current.isLocal) return
+        val listened = sessionTracker.listenedMs(current.id)
+        val origin = if (current.id in autoplayIds) QueueOrigin.AUTOPLAY else QueueOrigin.MANUAL
+        when (QueueDecision.feedback(
+            origin, listened, durationMs, explicitNext, naturalEnd = !explicitNext,
+            enabled = autoplay, failed = player.error != null || player.media.error != null
+        )) {
+            QueueFeedbackEvent.COMPLETED -> queueEngine.recordCompletion(current.toQueueTrack(), listened, durationMs)
+            QueueFeedbackEvent.SKIPPED_FAST -> {
+                queueEngine.recordSkip(current.toQueueTrack(), listened)
+                if (queueEngine.consumeSkipRefreshSignal()) {
+                    autoplayContinuation = null
+                    autoplayAutomixId = null
+                }
+            }
+            else -> queueEngine.breakSkipStreak()
+        }
+    }
+
+    fun next() {
+        if (index + 1 !in queue.indices) return
+        val current = track.get()
+        val player = activePlayer
+        if (current != null && player != null && !ended) {
+            recordFeedback(current, (duration.get() * 1000.0).toLong(), player, explicitNext = true)
+        }
+        playAt(index + 1)
+    }
 
     fun previous() {
         if (position.get() > 3) seek(0.0) else playAt(index - 1)
@@ -193,6 +237,7 @@ internal class DesktopPlayer(
     fun move(from: Int, to: Int) {
         if (from !in queue.indices || to !in queue.indices || from == to) return
         val updated = queue.toMutableList()
+        autoplayIds.remove(queue[from].id)
         updated.add(to, updated.removeAt(from))
         index = queueIndexAfterMove(index, from, to)
         queue.setAll(updated)
@@ -200,6 +245,7 @@ internal class DesktopPlayer(
 
     fun remove(at: Int) {
         if (at !in queue.indices || at == index) return
+        if (at > index && autoplayIds.remove(queue[at].id)) queueEngine.recordDismiss(queue[at].toQueueTrack())
         if (at < index) index--
         queue.removeAt(at)
     }
@@ -241,7 +287,7 @@ internal class DesktopPlayer(
             }
             queue.addAll(recommendations)
             autoplayIds.addAll(recommendations.map { it.id })
-            if (ended) next()
+            if (ended) playAt(index + 1)
         }
     }
 

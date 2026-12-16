@@ -5,6 +5,7 @@ import com.yonsound.engine.api.PlaybackContextType
 import com.yonsound.engine.api.RepeatMode
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.core.YonsoundDiagnostics
+import com.yonsound.queue.QueueOrigin
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -26,7 +27,9 @@ data class PlaybackSessionSnapshot(
     val autoplayEnabled: Boolean = true,
     val savedAtEpochMs: Long = 0L,
     /** Optional version-1 extension. Legacy queues have no proven automatic ownership. */
-    val autoplayIds: Set<String> = emptySet()
+    val autoplayIds: Set<String> = emptySet(),
+    /** Optional version-1 provenance by queue occurrence, rather than song ID. */
+    val queueOrigins: List<QueueOrigin> = emptyList()
 )
 
 /**
@@ -43,21 +46,14 @@ internal class PlaybackSessionStore(
             clear()
             return
         }
-        val cappedQueue = if (snapshot.queue.size > MAX_PERSISTED_QUEUE) {
-            val safeCenter = snapshot.currentIndex.coerceIn(0, snapshot.queue.lastIndex)
-            val start = (safeCenter - MAX_PERSISTED_QUEUE / 4).coerceAtLeast(0)
-            val end = (start + MAX_PERSISTED_QUEUE).coerceAtMost(snapshot.queue.size)
-            snapshot.queue.subList(start, end)
+        val safeCenter = snapshot.currentIndex.coerceIn(0, snapshot.queue.lastIndex)
+        val start = if (snapshot.queue.size > MAX_PERSISTED_QUEUE) {
+            (safeCenter - MAX_PERSISTED_QUEUE / 4).coerceAtLeast(0)
         } else {
-            snapshot.queue
+            0
         }
-        val adjustedIndex = if (snapshot.queue.size > MAX_PERSISTED_QUEUE) {
-            val safeCenter = snapshot.currentIndex.coerceIn(0, snapshot.queue.lastIndex)
-            val start = (safeCenter - MAX_PERSISTED_QUEUE / 4).coerceAtLeast(0)
-            (safeCenter - start).coerceIn(0, cappedQueue.lastIndex)
-        } else {
-            snapshot.currentIndex.coerceIn(0, cappedQueue.lastIndex)
-        }
+        val end = (start + MAX_PERSISTED_QUEUE).coerceAtMost(snapshot.queue.size)
+        val adjustedIndex = safeCenter - start
 
         runCatching {
             file.parentFile?.mkdirs()
@@ -77,9 +73,15 @@ internal class PlaybackSessionStore(
                 put("autoplayEnabled", snapshot.autoplayEnabled)
                 put("savedAtEpochMs", snapshot.savedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis())
                 put("queue", JSONArray().apply {
-                    cappedQueue.forEach { track ->
-                        val item = track.toJson()
-                        if (track.id in snapshot.autoplayIds) item.put("autoplay", true)
+                    for (index in start until end) {
+                        val track = snapshot.queue[index]
+                        val origin = snapshot.queueOrigins.getOrNull(index) ?: if (track.id in snapshot.autoplayIds) {
+                            QueueOrigin.AUTOPLAY
+                        } else {
+                            QueueOrigin.UNKNOWN
+                        }
+                        val item = track.toJson().put("queueOrigin", origin.name)
+                        if (origin == QueueOrigin.AUTOPLAY) item.put("autoplay", true)
                         put(item)
                     }
                 })
@@ -102,16 +104,27 @@ internal class PlaybackSessionStore(
         return runCatching {
             val root = JSONObject(file.readText())
             val queueArr = root.optJSONArray("queue") ?: return@runCatching null
-            val autoplayIds = mutableSetOf<String>()
-            val queue = (0 until queueArr.length()).mapNotNull { index ->
+            val rows = (0 until queueArr.length()).mapNotNull { index ->
                 val item = queueArr.optJSONObject(index) ?: return@mapNotNull null
                 val track = item.toTrackItem() ?: return@mapNotNull null
-                if (item.optBoolean("autoplay")) autoplayIds += track.id
-                track
+                Triple(index, track, item)
             }
-            if (queue.isEmpty()) return@runCatching null
-            val rawIndex = root.optInt("currentIndex", 0)
-            val safeIndex = rawIndex.coerceIn(0, queue.lastIndex)
+            if (rows.isEmpty()) return@runCatching null
+            val counts = rows.groupingBy { it.second.id }.eachCount()
+            val queue = rows.map { it.second }
+            val queueOrigins = rows.map { (_, track, row) ->
+                if (row.has("queueOrigin")) {
+                    QueueOrigin.entries.firstOrNull { it.name == row.optString("queueOrigin") } ?: QueueOrigin.UNKNOWN
+                } else if (row.optBoolean("autoplay") && counts[track.id] == 1) {
+                    QueueOrigin.AUTOPLAY
+                } else {
+                    // Old snapshots tagged by ID; a duplicate may have been a manual copy.
+                    QueueOrigin.UNKNOWN
+                }
+            }
+            val rawIndex = root.optInt("currentIndex", 0).coerceIn(0, queueArr.length() - 1)
+            val safeIndex = rows.indexOfFirst { it.first >= rawIndex }.takeIf { it >= 0 } ?: rows.lastIndex
+            val exactPlayhead = rows[safeIndex].first == rawIndex
             val repeat = runCatching { RepeatMode.valueOf(root.optString("repeatMode")) }
                 .getOrDefault(RepeatMode.OFF)
             val contextType = runCatching { PlaybackContextType.valueOf(root.optString("playbackContextType")) }
@@ -119,7 +132,7 @@ internal class PlaybackSessionStore(
             PlaybackSessionSnapshot(
                 queue = queue,
                 currentIndex = safeIndex,
-                positionMs = root.optLong("positionMs", 0L).coerceAtLeast(0L),
+                positionMs = if (exactPlayhead) root.optLong("positionMs", 0L).coerceAtLeast(0L) else 0L,
                 playbackContextType = contextType,
                 playbackContextTitle = root.optString("playbackContextTitle").takeIf { it.isNotBlank() },
                 isRadioContinuation = root.optBoolean("isRadioContinuation", false),
@@ -129,7 +142,9 @@ internal class PlaybackSessionStore(
                 shuffleEnabled = root.optBoolean("shuffleEnabled", false),
                 autoplayEnabled = root.optBoolean("autoplayEnabled", true),
                 savedAtEpochMs = root.optLong("savedAtEpochMs", 0L),
-                autoplayIds = autoplayIds
+                autoplayIds = queue.indices.filter { queueOrigins[it] == QueueOrigin.AUTOPLAY }
+                    .mapTo(HashSet()) { queue[it].id },
+                queueOrigins = queueOrigins
             )
         }.onFailure {
             YonsoundDiagnostics.failure(DiagnosticOperation.LOCAL_LIBRARY, it)

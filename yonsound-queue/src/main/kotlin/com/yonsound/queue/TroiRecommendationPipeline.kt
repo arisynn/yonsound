@@ -79,7 +79,8 @@ class TroiRecommendationPipeline(
                 .sortedByDescending { it.priority }
                 .map { provider ->
                     CandidateCollector { ctx ->
-                        if (provider.supports(ctx)) provider.fetch(ctx).tracks else emptyList()
+                        val request = ctx.forProvider()
+                        if (provider.supports(request)) provider.fetch(request).tracks else emptyList()
                     }
                 }
 

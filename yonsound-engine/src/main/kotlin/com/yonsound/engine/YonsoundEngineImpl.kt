@@ -450,6 +450,8 @@ internal class YonsoundEngineImpl(
 
     override fun moveQueueItem(fromIndex: Int, toIndex: Int) = playback.moveQueueItem(fromIndex, toIndex)
     override fun removeFromQueue(index: Int) = playback.removeFromQueue(index)
+    override fun restoreQueueItem(track: TrackItem, originalIndex: Int) =
+        playback.restoreQueueItem(track, originalIndex)
     override fun clearQueue() = playback.clearQueue()
     override fun setShuffle(enabled: Boolean) = playback.setShuffle(enabled)
     override fun setRepeatMode(mode: RepeatMode) = playback.setRepeatMode(mode)

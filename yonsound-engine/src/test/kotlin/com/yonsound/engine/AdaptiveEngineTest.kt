@@ -11,8 +11,8 @@ import com.yonsound.engine.catalog.YonsoundSmartFeed
 import com.yonsound.engine.library.ListeningSessionTracker
 import com.yonsound.engine.playback.PlaybackSessionSnapshot
 import com.yonsound.engine.playback.PlaybackSessionStore
-import com.yonsound.engine.playback.generatedUpcomingIndices
-import com.yonsound.engine.playback.replaceableUpcomingIndices
+import com.yonsound.queue.QueueDecision
+import com.yonsound.queue.QueueOrigin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -114,7 +114,7 @@ class AdaptiveEngineTest {
             val restored = requireNotNull(store.load())
             assertEquals(snapshot.autoplayIds, restored.autoplayIds)
             val kept = restored.queue.toMutableList()
-            val indices = generatedUpcomingIndices(kept.size, restored.currentIndex, restored.autoplayIds) { kept[it].id }
+            val indices = QueueDecision.trimUpcoming(kept.size, restored.currentIndex, false) { restored.queueOrigins[it] }
             assertEquals(listOf(4, 2), indices)
             indices.forEach { kept.removeAt(it) }
             assertEquals(listOf("past", "current", "manual", "manual2"), kept.map { it.id })
@@ -151,7 +151,9 @@ class AdaptiveEngineTest {
     fun moodSwitchReplacesDisposableShelfAndAutoplayWhileKeepingManualItems() {
         val queue = listOf("past", "current", "shelf1", "manual", "autoA", "shelf2", "manual2")
         val manual = setOf("manual", "manual2")
-        val indices = replaceableUpcomingIndices(queue.size, current = 1, manual = manual) { queue[it] }
+        val indices = QueueDecision.trimUpcoming(queue.size, current = 1, replaceDisposable = true) {
+            if (queue[it] in manual) QueueOrigin.MANUAL else QueueOrigin.DISPOSABLE
+        }
         assertEquals(listOf(5, 4, 2), indices)
         val kept = queue.toMutableList()
         indices.forEach { kept.removeAt(it) }

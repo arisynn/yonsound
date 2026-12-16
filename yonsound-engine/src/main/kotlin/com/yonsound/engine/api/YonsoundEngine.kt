@@ -89,6 +89,7 @@ interface YonsoundEngine {
     fun playNextInQueue(track: TrackItem) = addToQueue(track)
     fun moveQueueItem(fromIndex: Int, toIndex: Int) = Unit
     fun removeFromQueue(index: Int)
+    fun restoreQueueItem(track: TrackItem, originalIndex: Int) = Unit
     fun clearQueue()
 
     fun setShuffle(enabled: Boolean)

@@ -8,6 +8,7 @@ import com.yonsound.engine.api.EngineFlags
 import com.yonsound.engine.api.PlaybackContextType
 import com.yonsound.engine.api.PlaybackState
 import com.yonsound.engine.api.TrackItem
+import com.yonsound.queue.QueueOrigin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,13 +46,8 @@ internal class PlaybackSessionPersistence(
     suspend fun restoreIfIdle(
         player: MediaController,
         resolveTrack: (TrackItem) -> TrackItem,
-        toMediaItem: (TrackItem) -> MediaItem,
-        onRestoredContext: (
-            autoplayIds: Set<String>,
-            playlistContextTracks: List<TrackItem>,
-            preferredStandaloneAutoplay: Boolean?,
-            manualQueueIds: Set<String>
-        ) -> Unit
+        toMediaItem: (TrackItem, QueueOrigin) -> MediaItem,
+        onRestoredContext: (playlistContextTracks: List<TrackItem>, preferredStandaloneAutoplay: Boolean?) -> Unit
     ) {
         if (sessionRestored) return
         sessionRestored = true
@@ -64,34 +60,23 @@ internal class PlaybackSessionPersistence(
             resolveTrack(track).takeIf { YonsoundSourceBridge.isTrackId(it.id) }?.let { index to it }
         }
         if (valid.isEmpty()) return
-        val validTracks = valid.map { it.second }
-        val mediaItems = validTracks.map(toMediaItem)
+        fun originAt(index: Int) = saved.queueOrigins.getOrElse(index) { QueueOrigin.UNKNOWN }
+        val mediaItems = valid.map { (index, track) -> toMediaItem(track, originAt(index)) }
         val safeIdx = valid.indexOfFirst { it.first >= saved.currentIndex }.takeIf { it >= 0 } ?: valid.lastIndex
         val safePos = if (valid[safeIdx].first == saved.currentIndex) saved.positionMs.coerceAtLeast(0L) else 0L
 
         val hasCollectionContext = saved.isPlaylistQueue ||
             saved.isArtistQueue ||
             saved.playbackContextType == PlaybackContextType.ALBUM
-        val restoredAutoplayIds = valid.mapNotNullTo(HashSet()) { (index, track) ->
-            track.id.takeIf { saved.queue[index].id in saved.autoplayIds }
-        }
         val restoredPlaylistContext = if (hasCollectionContext) {
-            validTracks.filterNot { it.id in restoredAutoplayIds }
+            valid.filter { (index, _) ->
+                val origin = originAt(index)
+                origin == QueueOrigin.COLLECTION || origin == QueueOrigin.UNKNOWN
+            }.map { it.second }
         } else {
             emptyList()
         }
-        val restoredManualIds = if (!hasCollectionContext && restoredAutoplayIds.isNotEmpty()) {
-            validTracks.drop(safeIdx + 1)
-                .mapNotNullTo(HashSet()) { track -> track.id.takeIf { it !in restoredAutoplayIds } }
-        } else {
-            emptySet()
-        }
-        onRestoredContext(
-            restoredAutoplayIds,
-            restoredPlaylistContext,
-            if (!saved.isPlaylistQueue) saved.autoplayEnabled else null,
-            restoredManualIds
-        )
+        onRestoredContext(restoredPlaylistContext, if (!saved.isPlaylistQueue) saved.autoplayEnabled else null)
         flags.update {
             it.copy(
                 isPlaylistQueue = saved.isPlaylistQueue,
@@ -116,7 +101,7 @@ internal class PlaybackSessionPersistence(
         player: Player?,
         playbackState: PlaybackState,
         currentFlags: EngineFlags,
-        autoplayIds: Set<String>,
+        originOf: (MediaItem) -> QueueOrigin,
         rewindSoundtrackToken: String?,
         force: Boolean = false
     ) {
@@ -137,6 +122,14 @@ internal class PlaybackSessionPersistence(
             }
             return
         }
+        val queueOrigins = if (player.mediaItemCount == playbackState.queue.size) {
+            playbackState.queue.mapIndexed { index, track ->
+                val item = player.getMediaItemAt(index)
+                if (track.id == item.mediaId) originOf(item) else QueueOrigin.UNKNOWN
+            }
+        } else {
+            emptyList()
+        }
         val sessionSnapshot = PlaybackSessionSnapshot(
             queue = playbackState.queue,
             currentIndex = playbackState.currentIndex.coerceIn(0, playbackState.queue.lastIndex),
@@ -150,7 +143,7 @@ internal class PlaybackSessionPersistence(
             shuffleEnabled = currentFlags.isShuffleEnabled,
             autoplayEnabled = currentFlags.autoplayEnabled,
             savedAtEpochMs = now,
-            autoplayIds = autoplayIds.toSet()
+            queueOrigins = queueOrigins
         )
         lastSessionSavedAtMs = now
         persistLatest(store, sessionSnapshot)

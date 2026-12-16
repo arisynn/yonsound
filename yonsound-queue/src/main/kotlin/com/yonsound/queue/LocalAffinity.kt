@@ -6,7 +6,10 @@ import com.yonsound.queue.QueueSafetyFilter.artistKey
  * Local evidence, rebuilt for each snapshot. Counts saturate so older favourites cannot
  * bury the current session. History arrives oldest first; no wall clock, I/O or storage.
  */
-internal class LocalAffinity(private val profile: UserTasteProfile) {
+internal class LocalAffinity(
+    private val profile: UserTasteProfile,
+    private val sessionArtists: Set<String> = emptySet()
+) {
     private val favourites = profile.likedArtists.mapTo(HashSet(), ::artistKey)
     private val savedArtists = profile.likedTrackArtists.mapTo(HashSet(), ::artistKey)
     private val heard = HashSet<String>()
@@ -50,7 +53,7 @@ internal class LocalAffinity(private val profile: UserTasteProfile) {
     }
 
     fun isNewArtist(track: QueueTrack, key: String): Boolean =
-        key.isNotEmpty() && key !in knownArtists && key !in favourites && key !in savedArtists &&
+        key.isNotEmpty() && key !in knownArtists && key !in sessionArtists && key !in favourites && key !in savedArtists &&
             key !in discouraged && track.id !in heard && track.id !in recent &&
             track.id !in profile.likedTrackIds && (profile.playCounts[track.id] ?: 0) <= 0 &&
             track.id !in profile.skippedTrackIds
@@ -75,7 +78,9 @@ internal fun paceByAffinity(
     tail: List<QueueTrack>,
     gap: Int,
     explorationInterval: Int,
-    limit: Int
+    limit: Int,
+    // Optional radio-only context score. Non-query discovery retains its original stable order.
+    contextualScore: ((track: QueueTrack, from: String, to: String) -> Double)? = null
 ): List<QueueTrack> {
     if (ordered.isEmpty() || limit <= 0) return emptyList()
     class Pick(val track: QueueTrack) {
@@ -85,26 +90,34 @@ internal fun paceByAffinity(
     val remaining = ordered.mapTo(ArrayList()) { Pick(it) }
     val blocked = ArrayDeque(tail.takeLast(gap).map { artistKey(it) })
     val result = ArrayList<QueueTrack>(minOf(limit, ordered.size))
+    var previousArtist = tail.lastOrNull()?.let { artistKey(it) }.orEmpty()
     var familiarRun = 0
     while (remaining.isNotEmpty() && result.size < limit) {
         val explore = familiarRun >= explorationInterval - 1
         var choice = -1
         for (spacing in blocked.size downTo 0) {
             val avoid = blocked.takeLast(spacing)
+            var best = Double.NEGATIVE_INFINITY
+            var foundFresh = false
             for (i in remaining.indices) {
                 val pick = remaining[i]
                 if (pick.artist.isNotBlank() && pick.artist in avoid) continue
-                if (choice < 0) choice = i
-                if (!explore || pick.fresh) {
+                val fresh = explore && pick.fresh
+                if (foundFresh && !fresh) continue
+                val score = contextualScore?.invoke(pick.track, previousArtist, pick.artist) ?: 0.0
+                if ((fresh && !foundFresh) || score > best) {
+                    best = score
                     choice = i
-                    break
+                    foundFresh = fresh
                 }
+                if (contextualScore == null && (!explore || fresh)) break
             }
             if (choice >= 0) break
         }
         val picked = remaining.removeAt(choice)
         result += picked.track
         familiarRun = if (picked.fresh) 0 else familiarRun + 1
+        previousArtist = picked.artist
         blocked.addLast(picked.artist)
         if (blocked.size > gap) blocked.removeFirst()
     }

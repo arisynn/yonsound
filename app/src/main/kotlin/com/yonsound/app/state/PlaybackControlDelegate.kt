@@ -188,14 +188,7 @@ internal class PlaybackControlDelegate(
     fun moveQueueItem(fromIndex: Int, toIndex: Int) = engine.moveQueueItem(fromIndex, toIndex)
     fun removeFromQueue(index: Int) = engine.removeFromQueue(index)
 
-    fun undoRemoveFromQueue(track: TrackItem, originalIndex: Int) {
-        val beforeSize = engine.playbackState.value.queue.size
-        engine.addToQueue(track)
-        val targetIndex = originalIndex.coerceIn(0, beforeSize)
-        if (targetIndex < beforeSize) {
-            engine.moveQueueItem(beforeSize, targetIndex)
-        }
-    }
+    fun undoRemoveFromQueue(track: TrackItem, originalIndex: Int) = engine.restoreQueueItem(track, originalIndex)
 
     fun clearQueue() = engine.clearQueue()
     fun toggleShuffle() = engine.setShuffle(!engine.flags.value.isShuffleEnabled)

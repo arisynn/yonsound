@@ -193,6 +193,8 @@ modules:
     additional_files:
       - "CancellableCatalogCall.kt: Cancellable OkHttp enqueue helper for catalog calls"
       - "LocalAffinity.kt: Saturated session/history affinity scoring & discovery reranking"
+      - "PlaybackPreferenceModel.kt: Unified listening preference signal decay & scoring model"
+      - "QueueDecision.kt: Per-occurrence queue origin (AUTOPLAY/MANUAL/CONTEXT) & refresh decisions"
 
 invariants:
   android_manifest_fqcns:
