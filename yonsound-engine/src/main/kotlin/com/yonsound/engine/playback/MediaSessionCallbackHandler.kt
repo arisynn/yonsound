@@ -1,0 +1,327 @@
+package com.yonsound.engine.playback
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Process
+import android.view.KeyEvent
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionCommands
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+
+internal const val ACTION_TOGGLE_LIKE = "com.yonsound.action.TOGGLE_LIKE"
+internal const val ACTION_TOGGLE_SHUFFLE = "com.yonsound.action.TOGGLE_SHUFFLE"
+internal const val ACTION_CYCLE_REPEAT = "com.yonsound.action.CYCLE_REPEAT"
+
+internal fun MediaSession.ControllerInfo.isOwnApp(): Boolean = uid == Process.myUid()
+
+/**
+ * Handles Media3 [MediaSession.Callback] access control, media button key events,
+ * media item URI resolution, custom notification layout buttons, and own-app custom commands.
+ */
+@OptIn(UnstableApi::class)
+internal class MediaSessionCallbackHandler(
+    private val player: ExoPlayer,
+    private val onApplyEq: (IntArray) -> Unit,
+    private val onApplyNormalizeAudio: (Boolean) -> Boolean,
+    private val getNormalizeAudioEnabled: () -> Boolean,
+    private val onApplyPreferredAudioDevice: (ExoPlayer, Int?) -> Pair<Boolean, Int?>,
+    private val getPreferredAudioDeviceId: () -> Int?
+) : MediaSession.Callback {
+
+    override fun onConnect(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo
+    ): MediaSession.ConnectionResult = when {
+        controller.isOwnApp() -> MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            .setAvailableSessionCommands(
+                MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                    .add(YonsoundSourceBridge.skipSilenceCommand())
+                    .add(YonsoundSourceBridge.setNormalizeAudioCommand())
+                    .add(YonsoundSourceBridge.setEqCommand())
+                    .add(YonsoundSourceBridge.setPreferredAudioDeviceCommand())
+                    .add(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
+                    .build()
+            )
+            .build()
+        else -> MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            .setAvailableSessionCommands(
+                SessionCommands.Builder()
+                    .add(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
+                    .build()
+            )
+            .setAvailablePlayerCommands(
+                Player.Commands.Builder().addAll(
+                    Player.COMMAND_PREPARE,
+                    Player.COMMAND_PLAY_PAUSE,
+                    Player.COMMAND_STOP,
+                    Player.COMMAND_SEEK_BACK,
+                    Player.COMMAND_SEEK_FORWARD,
+                    Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SET_SHUFFLE_MODE,
+                    Player.COMMAND_SET_REPEAT_MODE,
+                    Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                    Player.COMMAND_GET_TIMELINE,
+                    Player.COMMAND_GET_METADATA,
+                    Player.COMMAND_RELEASE
+                ).build()
+            )
+            .build()
+    }
+
+    override fun onMediaButtonEvent(
+        session: MediaSession,
+        controllerInfo: MediaSession.ControllerInfo,
+        intent: Intent
+    ): Boolean {
+        if (intent.action != Intent.ACTION_MEDIA_BUTTON) {
+            return super.onMediaButtonEvent(session, controllerInfo, intent)
+        }
+        @Suppress("DEPRECATION")
+        val keyEvent: KeyEvent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+        }
+        if (keyEvent == null) {
+            return super.onMediaButtonEvent(session, controllerInfo, intent)
+        }
+        val directlyHandledKey = keyEvent.keyCode in setOf(
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_STOP,
+            KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+            KeyEvent.KEYCODE_MEDIA_REWIND
+        )
+        if (directlyHandledKey && (keyEvent.action != KeyEvent.ACTION_DOWN || keyEvent.repeatCount > 0)) {
+            return true
+        }
+        if (keyEvent.action != KeyEvent.ACTION_DOWN) {
+            return super.onMediaButtonEvent(session, controllerInfo, intent)
+        }
+        when (keyEvent.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                if (player.isPlaying) {
+                    player.pause()
+                } else if (player.mediaItemCount > 0) {
+                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                    player.play()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                if (player.mediaItemCount > 0) {
+                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                    player.play()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> {
+                player.pause()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                if (player.mediaItemCount > 0) {
+                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                    player.seekToNext()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                if (player.mediaItemCount > 0) {
+                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                    player.seekToPrevious()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                player.seekForward()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                player.seekBack()
+                return true
+            }
+            // Let Media3's built-in multi-click detector handle wired HEADSETHOOK
+            // (1x click = Play/Pause, 2x click = Next, 3x click = Previous).
+            KeyEvent.KEYCODE_HEADSETHOOK -> {
+                if (player.mediaItemCount > 0 && player.playbackState == Player.STATE_IDLE) {
+                    player.prepare()
+                }
+                return super.onMediaButtonEvent(session, controllerInfo, intent)
+            }
+            else -> return super.onMediaButtonEvent(session, controllerInfo, intent)
+        }
+    }
+
+    override fun onAddMediaItems(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        mediaItems: List<MediaItem>
+    ): ListenableFuture<List<MediaItem>> {
+        if (!controller.isOwnApp() || mediaItems.any { !YonsoundSourceBridge.isTrackId(it.mediaId) }) {
+            return Futures.immediateFailedFuture(IllegalArgumentException("Media items must have valid video IDs"))
+        }
+        return Futures.immediateFuture(
+            mediaItems.map {
+                val offlineUri = YonsoundSourceBridge.resolveOfflineDownloadUri(it.mediaId)
+                val localUri = it.mediaMetadata.extras?.getString("localUri")
+                    ?.takeIf { u -> u.startsWith("content://") || u.startsWith("file://") }
+                val resolvedUri = when {
+                    offlineUri != null -> Uri.parse(offlineUri)
+                    localUri != null -> Uri.parse(localUri)
+                    else -> Uri.parse(YonsoundSourceBridge.buildTrackUri(it.mediaId))
+                }
+                MediaItem.Builder()
+                    .setMediaId(it.mediaId)
+                    .setMediaMetadata(it.mediaMetadata)
+                    .setUri(resolvedUri)
+                    .build()
+            }
+        )
+    }
+
+    override fun onCustomCommand(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        customCommand: SessionCommand,
+        args: Bundle
+    ): ListenableFuture<SessionResult> {
+        when (customCommand.customAction) {
+            ACTION_TOGGLE_LIKE -> {
+                player.currentMediaItem?.mediaId?.let { trackId ->
+                    YonsoundSourceBridge.requestToggleLike(trackId)
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            ACTION_TOGGLE_SHUFFLE -> {
+                player.shuffleModeEnabled = !player.shuffleModeEnabled
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            ACTION_CYCLE_REPEAT -> {
+                player.repeatMode = when (player.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            YonsoundSourceBridge.SKIP_SILENCE_ACTION -> {
+                if (!controller.isOwnApp()) {
+                    return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                }
+                val key = YonsoundSourceBridge.SKIP_SILENCE_ENABLED
+                if (args.containsKey(key)) player.skipSilenceEnabled = args.getBoolean(key)
+                return Futures.immediateFuture(
+                    SessionResult(SessionResult.RESULT_SUCCESS, Bundle().apply { putBoolean(key, player.skipSilenceEnabled) })
+                )
+            }
+            YonsoundSourceBridge.SET_NORMALIZE_AUDIO_ACTION -> {
+                if (!controller.isOwnApp()) {
+                    return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                }
+                val key = YonsoundSourceBridge.NORMALIZE_AUDIO_ENABLED
+                val effective = if (args.containsKey(key)) {
+                    onApplyNormalizeAudio(args.getBoolean(key))
+                } else {
+                    getNormalizeAudioEnabled()
+                }
+                return Futures.immediateFuture(
+                    SessionResult(SessionResult.RESULT_SUCCESS, Bundle().apply { putBoolean(key, effective) })
+                )
+            }
+            YonsoundSourceBridge.SET_EQ_ACTION -> {
+                if (!controller.isOwnApp()) {
+                    return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                }
+                val bands = args.getIntArray(YonsoundSourceBridge.EQ_BANDS_MB)
+                if (bands != null && bands.size >= 5) {
+                    onApplyEq(bands)
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            YonsoundSourceBridge.SET_PREFERRED_AUDIO_DEVICE_ACTION -> {
+                if (!controller.isOwnApp()) {
+                    return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                }
+                val (applied, activeId) = if (args.containsKey(YonsoundSourceBridge.PREFERRED_AUDIO_DEVICE_ID)) {
+                    val rawId = args.getInt(
+                        YonsoundSourceBridge.PREFERRED_AUDIO_DEVICE_ID,
+                        YonsoundSourceBridge.AUDIO_DEVICE_UNSET
+                    )
+                    val targetId = if (rawId == YonsoundSourceBridge.AUDIO_DEVICE_UNSET) null else rawId
+                    onApplyPreferredAudioDevice(player, targetId)
+                } else {
+                    true to getPreferredAudioDeviceId()
+                }
+                return Futures.immediateFuture(
+                    SessionResult(
+                        SessionResult.RESULT_SUCCESS,
+                        Bundle().apply {
+                            putInt(
+                                YonsoundSourceBridge.PREFERRED_AUDIO_DEVICE_ID,
+                                activeId ?: YonsoundSourceBridge.AUDIO_DEVICE_UNSET
+                            )
+                            putBoolean(YonsoundSourceBridge.PREFERRED_AUDIO_DEVICE_APPLIED, applied)
+                        }
+                    )
+                )
+            }
+            else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+        }
+    }
+
+    companion object {
+        fun buildNotificationButtons(player: Player): List<CommandButton> {
+            val currentId = player.currentMediaItem?.mediaId
+            val isLiked = YonsoundSourceBridge.isTrackLiked(currentId)
+            val likeBtn = CommandButton.Builder(
+                if (isLiked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED
+            )
+                .setDisplayName(if (isLiked) "Disukai" else "Sukai")
+                .setSessionCommand(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+                .build()
+
+            val shuffleBtn = CommandButton.Builder(
+                if (player.shuffleModeEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
+            )
+                .setDisplayName(if (player.shuffleModeEnabled) "Acak aktif" else "Acak")
+                .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                .build()
+
+            val (repeatIcon, repeatLabel) = when (player.repeatMode) {
+                Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE to "Ulangi satu"
+                Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL to "Ulangi semua"
+                else -> CommandButton.ICON_REPEAT_OFF to "Ulangi mati"
+            }
+            val repeatBtn = CommandButton.Builder(repeatIcon)
+                .setDisplayName(repeatLabel)
+                .setSessionCommand(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
+                .build()
+
+            return listOf(likeBtn, shuffleBtn, repeatBtn)
+        }
+    }
+}
