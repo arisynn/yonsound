@@ -49,7 +49,8 @@ internal class PlaybackSessionPersistence(
         onRestoredContext: (
             autoplayIds: Set<String>,
             playlistContextTracks: List<TrackItem>,
-            preferredStandaloneAutoplay: Boolean?
+            preferredStandaloneAutoplay: Boolean?,
+            manualQueueIds: Set<String>
         ) -> Unit
     ) {
         if (sessionRestored) return
@@ -79,10 +80,17 @@ internal class PlaybackSessionPersistence(
         } else {
             emptyList()
         }
+        val restoredManualIds = if (!hasCollectionContext && restoredAutoplayIds.isNotEmpty()) {
+            validTracks.drop(safeIdx + 1)
+                .mapNotNullTo(HashSet()) { track -> track.id.takeIf { it !in restoredAutoplayIds } }
+        } else {
+            emptySet()
+        }
         onRestoredContext(
             restoredAutoplayIds,
             restoredPlaylistContext,
-            if (!saved.isPlaylistQueue) saved.autoplayEnabled else null
+            if (!saved.isPlaylistQueue) saved.autoplayEnabled else null,
+            restoredManualIds
         )
         flags.update {
             it.copy(

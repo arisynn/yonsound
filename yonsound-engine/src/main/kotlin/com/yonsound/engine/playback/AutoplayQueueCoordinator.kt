@@ -62,17 +62,26 @@ internal class AutoplayQueueCoordinator(
     private var autoplayContinuationToken: String? = null
     private var autoplayAutomixPlaylistId: String? = null
     val autoplayIds = mutableSetOf<String>()
+    val manualQueueIds = mutableSetOf<String>()
     var playlistContextTracks: List<TrackItem> = emptyList()
     var preferredStandaloneAutoplay: Boolean = flags.value.autoplayEnabled
     var explicitSkipRequested: Boolean = false
 
+    fun markManualQueueItem(trackId: String) {
+        if (trackId.isNotBlank()) manualQueueIds.add(trackId)
+        autoplayIds.remove(trackId)
+    }
+
     fun restoreContext(
         restoredAutoplayIds: Set<String>,
         restoredPlaylistContext: List<TrackItem>,
-        restoredStandaloneAutoplay: Boolean?
+        restoredStandaloneAutoplay: Boolean?,
+        restoredManualIds: Set<String> = emptySet()
     ) {
         autoplayIds.clear()
         autoplayIds.addAll(restoredAutoplayIds)
+        manualQueueIds.clear()
+        manualQueueIds.addAll(restoredManualIds)
         playlistContextTracks = restoredPlaylistContext
         if (restoredStandaloneAutoplay != null) {
             preferredStandaloneAutoplay = restoredStandaloneAutoplay
@@ -94,6 +103,7 @@ internal class AutoplayQueueCoordinator(
         autoplayContinuationToken = null
         autoplayAutomixPlaylistId = null
         autoplayIds.clear()
+        manualQueueIds.clear()
         explicitSkipRequested = false
         queueEngine.resetSession()
         flags.update {
@@ -114,6 +124,7 @@ internal class AutoplayQueueCoordinator(
         cancelRefill()
         queueEngine.recordDismiss(track.toQueueTrack())
         autoplayIds.remove(track.id)
+        manualQueueIds.remove(track.id)
     }
 
     fun handleTrackTransitionFeedback(
@@ -432,12 +443,20 @@ internal class AutoplayQueueCoordinator(
         autoplayContinuationToken = null
         autoplayAutomixPlaylistId = null
         playerCommand {
-            // A manual Play Next or a dragged recommendation is never owned by Smart Radio.
-            trimUpcomingAutoplayItems(this)
+            if (inCollection) {
+                // Keep remaining playlist/artist tracks intact; only trim appended autoplay items.
+                trimUpcomingAutoplayItems(this)
+            } else {
+                // Replace disposable shelf/search/mix/radio upcoming items while keeping any
+                // manually queued ("Play Next" / "Add to Queue" / dragged) items intact.
+                if (repeatMode != Player.REPEAT_MODE_OFF) repeatMode = Player.REPEAT_MODE_OFF
+                if (shuffleModeEnabled) shuffleModeEnabled = false
+                trimUpcomingNonManualItems(this)
+            }
             invalidateSnapshotTimeline()
             syncPlaybackSnapshot(this)
             persistSession(this, true)
-            maybeExtendQueue(this, rewindSoundtrackToken, forceRefresh = !inCollection)
+            maybeExtendQueue(this, rewindSoundtrackToken, forceRefresh = true)
         }
     }
 
@@ -445,6 +464,18 @@ internal class AutoplayQueueCoordinator(
         val currentIdx = player.currentMediaItemIndex
         if (currentIdx !in 0 until player.mediaItemCount) return
         val indices = generatedUpcomingIndices(player.mediaItemCount, currentIdx, autoplayIds) {
+            player.getMediaItemAt(it).mediaId
+        }
+        for (idx in indices) {
+            autoplayIds.remove(player.getMediaItemAt(idx).mediaId)
+            player.removeMediaItem(idx)
+        }
+    }
+
+    fun trimUpcomingNonManualItems(player: Player) {
+        val currentIdx = player.currentMediaItemIndex
+        if (currentIdx !in 0 until player.mediaItemCount) return
+        val indices = replaceableUpcomingIndices(player.mediaItemCount, currentIdx, manualQueueIds) {
             player.getMediaItemAt(it).mediaId
         }
         for (idx in indices) {
@@ -470,4 +501,15 @@ internal fun generatedUpcomingIndices(
 ): List<Int> {
     if (current !in 0 until size || generated.isEmpty()) return emptyList()
     return (size - 1 downTo current + 1).filter { idAt(it) in generated }
+}
+
+/** Reverse indices for replacing non-manual shelf/radio upcoming items on mood switches. */
+internal fun replaceableUpcomingIndices(
+    size: Int,
+    current: Int,
+    manual: Set<String>,
+    idAt: (Int) -> String
+): List<Int> {
+    if (current !in 0 until size) return emptyList()
+    return (size - 1 downTo current + 1).filter { idAt(it) !in manual }
 }

@@ -12,6 +12,7 @@ import com.yonsound.engine.library.ListeningSessionTracker
 import com.yonsound.engine.playback.PlaybackSessionSnapshot
 import com.yonsound.engine.playback.PlaybackSessionStore
 import com.yonsound.engine.playback.generatedUpcomingIndices
+import com.yonsound.engine.playback.replaceableUpcomingIndices
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -144,5 +145,16 @@ class AdaptiveEngineTest {
         assertEquals(AudioQuality.MEDIUM, effectiveAudioQuality(AudioQuality.MEDIUM, metered = false))
         assertEquals(AudioQuality.MEDIUM, effectiveAudioQuality(null, metered = true))
         assertEquals(AudioQuality.HIGH, effectiveAudioQuality(null, metered = false))
+    }
+
+    @Test
+    fun moodSwitchReplacesDisposableShelfAndAutoplayWhileKeepingManualItems() {
+        val queue = listOf("past", "current", "shelf1", "manual", "autoA", "shelf2", "manual2")
+        val manual = setOf("manual", "manual2")
+        val indices = replaceableUpcomingIndices(queue.size, current = 1, manual = manual) { queue[it] }
+        assertEquals(listOf(5, 4, 2), indices)
+        val kept = queue.toMutableList()
+        indices.forEach { kept.removeAt(it) }
+        assertEquals(listOf("past", "current", "manual", "manual2"), kept)
     }
 }

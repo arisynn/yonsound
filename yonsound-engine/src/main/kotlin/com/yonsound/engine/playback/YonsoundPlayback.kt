@@ -467,7 +467,7 @@ internal class YonsoundPlayback(
     fun addToQueue(track: TrackItem) = playerCommand {
         autoplay.cancelRefill()
         autoplay.trimUpcomingAutoplayItems(this)
-        autoplay.autoplayIds.remove(track.id)
+        autoplay.markManualQueueItem(track.id)
         addMediaItem(resolveHybridTrack(track).toMediaItem())
         snapshotTimeline = null
         syncPlaybackSnapshot(this)
@@ -491,7 +491,7 @@ internal class YonsoundPlayback(
         } else {
             addMediaItem(insertAt, resolved.toMediaItem())
         }
-        autoplay.autoplayIds.remove(resolved.id)
+        autoplay.markManualQueueItem(resolved.id)
         snapshotTimeline = null
         syncPlaybackSnapshot(this)
         prefetchUpcomingFromPlayer(this)
@@ -503,7 +503,7 @@ internal class YonsoundPlayback(
             return@playerCommand
         }
         autoplay.cancelRefill()
-        autoplay.autoplayIds.remove(getMediaItemAt(fromIndex).mediaId)
+        autoplay.markManualQueueItem(getMediaItemAt(fromIndex).mediaId)
         moveMediaItem(fromIndex, toIndex)
         snapshotTimeline = null
         syncPlaybackSnapshot(this)
