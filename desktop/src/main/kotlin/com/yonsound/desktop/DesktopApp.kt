@@ -62,7 +62,10 @@ import java.util.prefs.Preferences
 
 object DesktopLauncher {
     @JvmStatic
-    fun main(args: Array<String>) = Application.launch(DesktopApp::class.java, *args)
+    fun main(args: Array<String>) {
+        if ("--classic" in args) Application.launch(DesktopApp::class.java, *args)
+        else com.yonsound.desktop.studio.launchStudio(args)
+    }
 }
 
 class DesktopApp : Application() {

@@ -2,7 +2,9 @@
 
 > **Status saat ini:** Rilis publik desktop sementara ditangguhkan sambil menunggu perombakan antarmuka agar setara dengan versi Android.
 >
-> **Rencana berikutnya:** Migrasi UI desktop dari JavaFX dasar ke **Kotlin + Compose Multiplatform Desktop** (mendukung Windows, Linux `x64`/`ARM64`, dan macOS) dengan tetap mengambil logika inti dari `yonsound-engine` dan `yonsound-queue` serta mengadaptasi desain **Solid Pastel Blue Mist** + **Pemutar Vinyl** dari modul `app/`.
+> **Preview Studio:** UI utama memakai **Kotlin + Compose Multiplatform Desktop** dengan Blue Mist dan pemutar Vinyl. Backend audio JavaFX dan logika katalog/antrean yang ada dipertahankan. Windows x64 adalah target pertama; arsitektur dan OS lain belum dinyatakan lulus.
+>
+> [Status kesetaraan dan cara uji Studio](PARITY-STUDIO.md) · [Paket uji Windows](windows/README.md)
 
 Unduh installer `Yonsound-v...-Windows-x64-Setup.exe` atau paket portabel `Yonsound-v...-Windows-x64-Portable.zip` dari [rilis GitHub terbaru](https://github.com/arisynn/yonsound/releases/latest) saat rilis desktop kembali tersedia. Jalankan installer (atau ekstrak paket ZIP lalu buka `YonSound.exe`) dan verifikasi integritas berkas menggunakan `sha256sums.txt`.
 
@@ -21,7 +23,7 @@ Setelah dikonfigurasi, **Playlist → Impor dengan Google** membuka akun Google 
 
 ## Build
 
-Siapkan JDK 21 dan Gradle 8.11.1, lalu jalankan `gradle --project-dir desktop installDist` dari root repositori. Target platform JavaFX otomatis mengikuti OS host atau bisa ditentukan lewat `-Pyonsound.targetPlatform=win|linux|linux-aarch64`. Workflow rilis Windows membundel runtime memakai `jpackage` (`desktop/build-app-image.ps1`) dan membuat installer EXE dengan Inno Setup (`desktop/setup.iss`) serta paket portabel ZIP.
+Siapkan JDK 21 dan Gradle 8.11.1, lalu jalankan `gradle --project-dir desktop test installDist` dari root repositori. Buka launcher di `desktop/build/install/YonSound/bin/`. Opsi `--classic` membuka UI pembanding. Target platform JavaFX otomatis mengikuti OS host atau bisa ditentukan lewat `-Pyonsound.targetPlatform=win|linux|linux-aarch64`. Workflow rilis Windows membundel runtime memakai `jpackage` (`desktop/build-app-image.ps1`) dan membuat installer EXE dengan Inno Setup (`desktop/setup.iss`) serta paket portabel ZIP.
 
 ## Microsoft Store
 

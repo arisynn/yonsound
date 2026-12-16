@@ -1,6 +1,8 @@
 plugins {
     application
     kotlin("jvm") version "2.0.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+    id("org.jetbrains.compose") version "1.7.3"
 }
 
 version = Regex("versionName = \"([^\"]+)\"")
@@ -48,6 +50,9 @@ application {
 }
 
 dependencies {
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material3)
+    testImplementation(kotlin("test-junit"))
     val javafxVersion = "21.0.11"
     val explicitPlatform = providers.gradleProperty("yonsound.targetPlatform").orNull
     val javafxPlatform = explicitPlatform ?: run {

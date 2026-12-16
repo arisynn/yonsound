@@ -165,15 +165,24 @@ modules:
         - "LocalLibraryJsonCodec.kt: Pure-JVM JSON serializer/deserializer for tracks, playlists, folders"
 
   desktop:
-    role: "JavaFX desktop client reusing yonsound-engine pure-JVM core and yonsound-queue"
+    role: "Compose Multiplatform (Studio) + JavaFX (audio/classic fallback) desktop client reusing yonsound-engine pure-JVM core and yonsound-queue"
     package_root: "com.yonsound.desktop"
     files:
-      DesktopApp.kt: "DesktopLauncher entrypoint & DesktopApp main Application/workspace"
+      DesktopApp.kt: "DesktopLauncher entrypoint (launches Studio by default, --classic for legacy JavaFX) & DesktopApp workspace"
       DesktopDetailsPanel.kt: "DesktopDetailsController (Queue & Synced Lyrics right sidebar)"
       DesktopPlayerBar.kt: "buildDesktopPlayerBar (bottom artwork, transport, seek & volume)"
       DesktopUiHelpers.kt: "DesktopUiKit reusable widget factories, icon cache, track ListView"
-      DesktopPlayer.kt: "Media playback & queue coordinator"
+      DesktopPlayer.kt: "JavaFX media playback & queue coordinator"
+      QueuePosition.kt: "Queue index recalculation helpers across reorder/remove"
       GooglePlaylists.kt: "Google OAuth + YouTube playlist import flow"
+      studio/StudioEngine.kt: "Compose Desktop Studio playback, catalog, lyrics, and local audio coordinator"
+      studio/StudioWindow.kt: "Main Studio three-column Compose desktop window & keyboard shortcuts"
+      studio/StudioPages.kt: "Home, Search, Artists/Albums, Charts, and Rewind Studio pages"
+      studio/StudioLibrary.kt: "Library, playlists, local music, and import screens in Studio"
+      studio/StudioQueue.kt: "Queue & Lyrics inspector panel in Studio"
+      studio/StudioPanelParts.kt: "Shared Studio components, rows, artwork, and scrollbar"
+      studio/StudioStyle.kt: "Studio theme palette, typography, and liquid surfaces"
+      studio/StudioRender.kt: "Offscreen ImageComposeScene preview/smoke renderer"
 
   yonsound-queue:
     role: "Pure-JVM queue recommendation & multi-provider reranking engine (runtime behavior unchanged)"
