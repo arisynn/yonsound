@@ -1,0 +1,196 @@
+# YonSound Codebase Navigation Map (CODE_MAP.yml)
+# Read a file's top KDoc header (`head -n 15`) before modifying it.
+# Do NOT break invariants listed under `invariants`.
+
+version: "1.0.0"
+modules:
+  app:
+    role: "Android Jetpack Compose UI shell, ViewModel state/controllers, widget, updater"
+    package_root: "com.yonsound.app"
+    directories:
+      state:
+        description: "UI StateFlow facade and domain controllers"
+        files:
+          PlayerViewModel.kt: "Facade exposing unified StateFlows + delegation to 5 controllers"
+          ExploreCatalogController.kt: "Home mixes, Discover feed, Charts, Artist/Album catalog navigation"
+          SearchController.kt: "Debounced InnerTube search, autocomplete suggestions, local fuzzy search"
+          PlaybackControlDelegate.kt: "Queue/playlist/folder play triggers, seek, shuffle, repeat, EQ, sleep timer"
+          LibraryAndFoldersController.kt: "Playlists, folders, pinned/reordered items, YT sync, M3U8/TXT/JSON import-export, Rewind"
+          SettingsAndPreferencesController.kt: "Theme, font scale, language, AOD, local folder scanner, proxy & streaming health"
+          PlayerUiModels.kt: "SearchTab, SearchUiState, CatalogState, ArtistCatalogState, AlbumCatalogState"
+      ui/home:
+        description: "Main shell, adaptive NavigationRail/BottomDock, route switcher, global dialogs"
+        files:
+          YonsoundApp.kt: "Top-level Compose shell wiring state collections, launchers, scaffold, overlays"
+          AppNavigationState.kt: "YonsoundTab, YonsoundRouteKey, LIKED_PLAYLIST_ID, YonsoundUiState, BackHandler"
+          BottomDockCoordinator.kt: "YonsoundNavigationRail, scroll-reactive dock collapse/expand, YonsoundBottomDockBar"
+          AppRouteContentHost.kt: "AnimatedContent route host for tabs + detail screens"
+          AppOverlaysAndDialogs.kt: "NowPlaying overlay, queue/audio/playlist/folder sheets, text/sleep/login dialogs, Splash"
+          HomeScreen.kt: "Home feed (Mix For You, Recent, Quick Picks, Albums, Pinned)"
+          PlaylistDetailScreen.kt: "Playlist, Mix, Chart, and Liked tracklist detail view"
+      ui/player:
+        description: "Full-screen Blue Mist vinyl player, turntable animation, queue drawer, lyrics & lyric cards"
+        files:
+          VinylPlayerScreen.kt: "VinylNowPlayingScreen orchestrator (190ms touchdown trigger, AOD dim, nested-scroll morph)"
+          VinylPlayerThemeAndHelpers.kt: "BlueMistPlayerColors, NowPlayingPanel, resolvePlaybackContextLabel, AmbientWindowEffect"
+          VinylPlayerHeaderAndControls.kt: "Morphing top header, action pills row, wavy seek bar & transport controls"
+          VinylQueuePanel.kt: "Autoplay switch, radio mood chips, drag-reorder queue, swipe-to-remove + Undo banner"
+          VinylLyricShareOverlays.kt: "Contiguous lyric-line picker & 12-swatch share card overlay"
+          VinylTurntableHero.kt: "Spinning vinyl platter, tonearm, swipe track navigation"
+          TurntableControls.kt: "Hardware-synced STREAM_MUSIC TurntableVolumeFader & ActionPillButton"
+          PlayerLyricsComponents.kt: "SeamlessLyricsPanel synced lyric scrolling & swatches"
+          TrackInfoAndArtistSheet.kt: "TrackInfoSheet, splitArtistNames, multi-artist ArtistPickerDialog"
+          LyricShareBitmapRenderer.kt: "1080px PNG lyric card renderer + FileProvider share intent"
+          LyricsScreen.kt: "Standalone full-screen lyrics viewer"
+          LyricsRomanizer.kt: "Romanization support for non-Latin synced lyrics"
+          PlayerVisuals.kt: "WavyPlaybackSlider, AnimatedEqualizerBars, areSystemAnimatorsEnabled"
+      ui/library:
+        description: "User library overview, category views, folders, offline downloads, local audio"
+        files:
+          LibraryScreen.kt: "MinimalLibraryScreen entry & LibraryCategory enum"
+          LibraryOverviewContent.kt: "Overview shelves for library root"
+          LibraryFilterViews.kt: "Playlists, Folders, Artists, Albums, Liked, Recent filters"
+          DownloadsLibraryView.kt: "Offline downloads queue, progress, play-all, clear-all view"
+          LocalMusicLibraryView.kt: "On-device local audio folders & tracks view"
+          FolderDetailScreen.kt: "Custom library folder management & reordering"
+          LibraryCards.kt: "Library grid/list cards"
+      ui/search:
+        description: "Search bar, suggestions, global charts & discover sections"
+        files:
+          SearchDiscoverScreen.kt: "Search input, filter tabs, sort options, top result"
+          GlobalChartsSection.kt: "Country/Global charts carousel"
+          SearchCards.kt: "Search result tiles"
+      ui/detail:
+        description: "Artist and Album catalog detail screens"
+        files:
+          ArtistDetailScreen.kt: "RedesignedArtistDetailScreen"
+          AlbumDetailScreen.kt: "RedesignedAlbumDetailScreen"
+      ui/settings:
+        description: "Preferences, local music folders, proxy, streaming status, auth, support"
+        files:
+          SettingsScreen.kt: "Preferences groups (Appearance, Local Audio, Audio/EQ, Network/Streaming, Account)"
+          SettingsStorageAndAboutCards.kt: "Downloads & Storage card, Anonymous Pulse toggle, About card, SupportDeveloperDialog"
+          LocalMusicSettingsSection.kt: "Media folder picker & rescan controls"
+          ProxySettingsStore.kt: "EncryptedSharedPreferences/KeyStore (`yonsound_proxy_settings`) storage"
+          ProxySettingsUi.kt: "Proxy host/port/auth dialog & controls"
+          StreamingSettingsStore.kt: "Client strategy/stream resolver settings store"
+          StreamingStatusUi.kt: "Stream source health & diagnostics builder"
+          SupportScreen.kt: "Support, bug report, feature request links"
+          YonsoundAccountDialog.kt: "WebView YT Music cookie login dialog & playlist JSON/M3U8 file helpers"
+      ui/rewind:
+        description: "Listening Rewind analytics stories & exportable cards"
+        files:
+          RewindScreen.kt: "Story pager & period selector"
+          RewindSlides.kt: "Top tracks/artists/minutes/aura slides"
+          RewindCardRenderer.kt: "Shareable Rewind summary PNG card renderer"
+      ui/components:
+        description: "Shared bottom dock, track rows, segmented bars, reusable sheets & dialogs"
+        files:
+          BottomDock.kt: "CompactUnifiedBottomDock, MiniPlayerBar, FloatingGlassNavigationBar, CompositionLocals"
+          CommonControls.kt: "AudioQuality labels, SegmentedOptionBar, AudioQualityRow, LocalAudioQualityRow, ListSettingRow"
+          AppDialogsAndSheets.kt: "QueueSheetContent, AudioControlsSheetContent, EqualizerControls, AddToPlaylistSheet, TextInputDialog, SleepTimerDialog"
+          SharedRowComponents.kt: "GroupedTrackRow, GroupedGlassRowContainer, QuickInListFilterBar"
+          CatalogComponents.kt: "TrackArtwork, horizontal carousels, CatalogMessage"
+      ui/theme:
+        description: "Blue Mist typography, colors, localization (ID/EN), liquid glass modifiers, icons, splash"
+        files:
+          YonsoundTheme.kt: "ThemeMode, FontPreference, YonsoundBrandColors, ProvideClampedFontScale"
+          YonsoundStrings.kt: "AppLanguage, LocalYonsoundStrings bilingual string table"
+          YonsoundGlassMotion.kt: "liquidGlass, yonsoundBackdropBlur, pressBounce*, YonsoundMotion transitions"
+          YonsoundIcons.kt: "DualStateIcon & vector icon definitions"
+          YonsoundSplash.kt: "Startup splash overlay"
+          YonsoundWordmark.kt: "Brand wordmark vector"
+          ArtworkTransformations.kt: "Coil bitmap transformations"
+      root_and_system:
+        files:
+          MainActivity.kt: "Single-activity host, deeplinks, SharedPreferences `yonsound_ui_prefs`"
+          YonsoundWidgetProvider.kt: "AppWidgetProvider + `com.yonsound.app.WIDGET_STATE_CHANGED`"
+          audio/AudioOutputMonitor.kt: "Playback audio output device monitor"
+          update/GitHubUpdate.kt: "GitHub release update check"
+          update/UpdateDownloader.kt: "APK download + FileProvider `${applicationId}.updates` installer"
+
+  yonsound-engine:
+    role: "Core audio playback, Media3 service, InnerTube catalog/streaming/cipher, local library/audio, smart radio"
+    package_root: "com.yonsound.engine"
+    pure_jvm_packages_for_desktop:
+      # Compiled directly into desktop/build.gradle.kts! MUST NEVER import android.* or androidx.*:
+      - "api/**"
+      - "core/**"
+      - "network/**"
+      - "cipher/**"
+      - "streaming/**"
+      - "catalog/**"
+      - "charts/**"
+      - "library/**"
+      - "lyrics/**"
+      - "radio/**"
+      - "search/**"
+      - "session/YonsoundCookies.kt"
+      - "session/YonsoundSession.kt"
+    android_only_packages:
+      - "playback/**"
+      - "local/**"
+      - "session/{YonsoundAccount,YonsoundAuthStore,YonsoundLoginActivity,YonsoundSessionKeeper,YonsoundWebRefresher}.kt"
+      - "YonsoundEngineImpl.kt"
+    key_decomposed_files:
+      facade:
+        - "YonsoundEngineImpl.kt: Thin facade coordinating auth, catalog, library, playback, offline, rewind"
+        - "EngineCatalogCoordinator.kt: Search, suggestions, Artist/Album catalog loading, Radio continuation"
+        - "EngineImportExportCoordinator.kt: YT library sync, M3U8/TXT/backup JSON import-export"
+      playback:
+        - "YonsoundMediaService.kt: MediaLibraryService foreground notification & audio routing host"
+        - "YonsoundDataSource.kt: Custom Media3 DataSource resolving/refreshing expired stream URLs"
+        - "MediaSessionCallbackHandler.kt: MediaLibrarySession custom commands & Browse tree"
+        - "MediaServiceAudioEffects.kt: AudioEffect/LoudnessEnhancer/Equalizer hardware binding"
+        - "YonsoundPlayback.kt: ExoPlayer lifecycle, state emission, skip/seek/shuffle/repeat"
+        - "AutoplayQueueCoordinator.kt: Queue & smart radio continuation orchestration"
+        - "PlaybackEffectsController.kt: Quality, speed, crossfade, skip-silence, EQ state control"
+        - "PlaybackMediaMapper.kt: TrackItem <-> MediaItem mapping"
+        - "PlaybackSessionPersistence.kt: Playback session save/restore coordinator"
+      catalog_and_radio:
+        - "YonsoundCatalogClient.kt: InnerTube search, artist/album/playlist HTTP calls + Companion test delegators"
+        - "InnerTubeBrowseParsers.kt: Pure-JVM JSON parsers for InnerTube browse/search responses"
+        - "InnerTubeJsonHelpers.kt: Pure-JVM recursive JSON traversal & continuation helpers"
+        - "YonsoundSmartFeed.kt: Personalized Home mixes & Discover feed curator"
+        - "TasteRegionProfiler.kt: Pure-JVM taste signature, region detection, scoring"
+        - "SmartFeedParsers.kt: Pure-JVM Home/Discover chip & shelf parsers"
+        - "SmartMixCurator.kt: Smart Mix & radio candidate curation"
+        - "SmartMixTextUtils.kt: Title normalization, deduplication, seed diversity helpers"
+        - "SmartMixLocalBuilders.kt: Local mix/daily mix card builders"
+      library:
+        - "LocalLibraryStore.kt: Library state persistence (`library.json`)"
+        - "LocalLibraryJsonCodec.kt: Pure-JVM JSON serializer/deserializer for tracks, playlists, folders"
+
+  desktop:
+    role: "JavaFX desktop client reusing yonsound-engine pure-JVM core and yonsound-queue"
+    package_root: "com.yonsound.desktop"
+    files:
+      DesktopApp.kt: "DesktopLauncher entrypoint & DesktopApp main Application/workspace"
+      DesktopDetailsPanel.kt: "DesktopDetailsController (Queue & Synced Lyrics right sidebar)"
+      DesktopPlayerBar.kt: "buildDesktopPlayerBar (bottom artwork, transport, seek & volume)"
+      DesktopUiHelpers.kt: "DesktopUiKit reusable widget factories, icon cache, track ListView"
+      DesktopPlayer.kt: "Media playback & queue coordinator"
+      GooglePlaylists.kt: "Google OAuth + YouTube playlist import flow"
+
+  yonsound-queue:
+    role: "Pure-JVM queue recommendation & multi-provider reranking engine (unmodified)"
+    package_root: "com.yonsound.queue"
+
+invariants:
+  android_manifest_fqcns:
+    - "com.yonsound.app.MainActivity"
+    - "com.yonsound.app.YonsoundWidgetProvider"
+    - "com.yonsound.engine.playback.YonsoundMediaService"
+    - "com.yonsound.engine.session.YonsoundLoginActivity"
+  persistence_contracts:
+    - "SharedPreferences: yonsound_ui_prefs, yonsound_playback, yonsound_widget_prefs, yonsound_prefs, yonsound_proxy_settings"
+    - "KeyStore alias: yonsound_proxy_settings"
+    - "Files: library.json, rewind_history.json"
+    - "FileProvider authority: ${applicationId}.updates"
+    - "Broadcast/Intent: com.yonsound.app.WIDGET_STATE_CHANGED, yonsound://track/<id>"
+  version_sync:
+    - "desktop/build.gradle.kts reads versionName from app/build.gradle.kts via regex"
+    - "release/check-version-sync.sh checks minimum-supported-version-code against app/build.gradle.kts versionCode"
+  ux_and_ci_contracts:
+    - "VinylPlayerScreen 190ms stylus touchdown delay before audio resumes"
+    - "CI UI smoke expects Splash content-desc='YonSound' and Home tab text (Home|Beranda)"
