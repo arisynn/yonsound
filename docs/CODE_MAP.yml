@@ -28,7 +28,6 @@ modules:
           AppRouteContentHost.kt: "AnimatedContent route host for tabs + detail screens"
           AppOverlaysAndDialogs.kt: "NowPlaying overlay, queue/audio/playlist/folder sheets, text/sleep/login dialogs, Splash"
           HomeScreen.kt: "Home feed (Mix For You, Recent, Quick Picks, Albums, Pinned)"
-          ListeningSpotlight.kt: "Home listening spotlight card & animated aura accent"
           PlaylistDetailScreen.kt: "Playlist, Mix, Chart, and Liked tracklist detail view"
       ui/player:
         description: "Full-screen Blue Mist vinyl player, turntable animation, queue drawer, lyrics & lyric cards"
@@ -60,7 +59,6 @@ modules:
         description: "Search bar, suggestions, global charts & discover sections"
         files:
           SearchDiscoverScreen.kt: "Search input, filter tabs, sort options, top result"
-          SearchResults.kt: "Search results list & quick-action gesture rows"
           GlobalChartsSection.kt: "Country/Global charts carousel"
           SearchCards.kt: "Search result tiles"
       ui/detail:

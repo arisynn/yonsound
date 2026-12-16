@@ -261,11 +261,11 @@ internal fun CatalogMessage(message: String, onRetry: (() -> Unit)? = null) {
 }
 
 @Composable
-internal fun ArtistArtwork(url: String?, modifier: Modifier) {
+internal fun ArtistArtwork(artist: ArtistItem, modifier: Modifier) {
     val context = LocalContext.current
-    val request = remember(context, url) {
+    val request = remember(artist.thumbnailUrl) {
         ImageRequest.Builder(context)
-            .data(url)
+            .data(artist.thumbnailUrl)
             .crossfade(220)
             .build()
     }
@@ -287,8 +287,7 @@ internal fun ArtistArtwork(url: String?, modifier: Modifier) {
 internal fun AlbumCardItem(
     album: AlbumItem,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    useSearchCover: Boolean = false
+    modifier: Modifier = Modifier
 ) {
     val palette = rememberGlassPalette()
     val cardShape = RoundedCornerShape(18.dp)
@@ -307,29 +306,16 @@ internal fun AlbumCardItem(
             modifier = Modifier.fillMaxWidth().padding(9.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            if (useSearchCover) {
-                BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f)) {
-                    val edge = constraints.maxWidth.coerceIn(1, 512)
-                    TrackArtwork(
-                        url = com.yonsound.engine.api.searchArtworkUrl(album.thumbnailUrl, edge),
-                        contentDescription = album.title,
-                        modifier = Modifier.fillMaxSize(),
-                        cornerRadius = 12.dp,
-                        decodeSizePx = edge
-                    )
-                }
-            } else {
-                TrackArtwork(
-                    url = album.thumbnailUrl,
-                    contentDescription = album.title,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f),
-                    cornerRadius = 12.dp,
-                    smartCenterSquare = true,
-                    decodeSizePx = 320
-                )
-            }
+            TrackArtwork(
+                url = album.thumbnailUrl,
+                contentDescription = album.title,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f),
+                cornerRadius = 12.dp,
+                smartCenterSquare = true,
+                decodeSizePx = 320
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

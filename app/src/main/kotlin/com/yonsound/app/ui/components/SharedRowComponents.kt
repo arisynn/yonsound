@@ -311,8 +311,7 @@ internal fun GroupedTrackRow(
     addModeActive: Boolean = false,
     isInActiveAddPlaylist: Boolean = false,
     onToggleInActiveAddPlaylist: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-    useSearchCover: Boolean = false
+    modifier: Modifier = Modifier
 ) {
     val strings = LocalYonsoundStrings.current
     val palette = rememberGlassPalette()
@@ -382,16 +381,10 @@ internal fun GroupedTrackRow(
                 }
             }
             if (showArtwork) {
-                val target = if (useSearchCover) with(androidx.compose.ui.platform.LocalDensity.current) {
-                    44.dp.roundToPx()
-                } else 0
                 TrackArtwork(
-                    url = if (useSearchCover) remember(track.thumbnailUrl, target) {
-                        com.yonsound.engine.api.searchArtworkUrl(track.thumbnailUrl, target)
-                    } else track.thumbnailUrl,
+                    url = track.thumbnailUrl,
                     contentDescription = null,
                     modifier = Modifier.size(44.dp),
-                    decodeSizePx = target,
                     cornerRadius = 9.dp
                 )
             }

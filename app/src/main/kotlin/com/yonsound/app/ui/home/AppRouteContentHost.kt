@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -81,7 +79,6 @@ internal fun AppRouteContentHost(
     listeningHistory: List<ListeningEvent>,
     exploreListState: LazyListState,
     searchResultsListState: LazyListState,
-    searchDiscoverListState: LazyListState,
     query: String,
     searchTab: SearchTab,
     results: CatalogState,
@@ -120,7 +117,6 @@ internal fun AppRouteContentHost(
 ) {
     val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
-    val discovery by viewModel.discovery.collectAsStateWithLifecycle()
 
     Box(Modifier.fillMaxSize().padding(innerPadding)) {
         AnimatedContent(
@@ -210,8 +206,6 @@ internal fun AppRouteContentHost(
                 YonsoundRouteKey.Home -> {
                     HomeScreen(
                         listState = exploreListState,
-                        discovery = discovery,
-                        onOpenSearch = { uiState.selectTab(YonsoundTab.SEARCH) },
                         layout = layout,
                         library = library,
                         homeRecs = homeRecs,
@@ -272,14 +266,11 @@ internal fun AppRouteContentHost(
                 YonsoundRouteKey.Search -> SearchDiscoverScreen(
                     query = query,
                     searchTab = searchTab,
-                    artistShortcuts = discovery.searchArtists,
-                    searchPicks = discovery.searchPicks,
                     results = results,
                     discoverFeed = discoverFeed,
                     discoverLoading = discoverLoading,
                     layout = layout,
                     listState = searchResultsListState,
-                    discoverState = searchDiscoverListState,
                     activeTrackId = playback.currentTrack?.id,
                     likedIds = likedIds,
                     onQueryChange = viewModel::changeQuery,
@@ -363,7 +354,6 @@ internal fun AppRouteContentHost(
                         onExportBackup = onExportBackupToUri,
                         onRestoreBackup = onRestoreBackupFromUri,
                         onQualityChange = viewModel::setAudioQuality,
-                        onAutomaticQuality = viewModel::setAutomaticAudioQuality,
                         onNormalizeAudioChange = viewModel::setNormalizeAudio,
                         onPlaybackSpeedChange = viewModel::setPlaybackSpeed,
                         onCrossfadeChange = viewModel::setCrossfadeSeconds,

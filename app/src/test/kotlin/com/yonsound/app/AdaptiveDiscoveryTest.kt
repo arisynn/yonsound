@@ -1,22 +1,14 @@
 package com.yonsound.app
 
 import com.yonsound.app.state.Lane
-import com.yonsound.app.state.SearchTab
 import com.yonsound.app.state.buildDiscovery
-import com.yonsound.app.ui.search.adjacentSearchTab
-import com.yonsound.app.ui.search.visibleSearch
-import com.yonsound.engine.api.AlbumItem
 import com.yonsound.engine.api.ArtistItem
 import com.yonsound.engine.api.DiscoverFeed
 import com.yonsound.engine.api.HomeRecommendations
 import com.yonsound.engine.api.LibraryState
 import com.yonsound.engine.api.ListeningEvent
-import com.yonsound.engine.api.SearchTopResult
-import com.yonsound.engine.api.TopResultType
 import com.yonsound.engine.api.TrackItem
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -84,44 +76,5 @@ class AdaptiveDiscoveryTest {
             HomeRecommendations(), DiscoverFeed()
         )
         assertEquals(listOf("Sora", "Kirana"), feed.searchArtists)
-    }
-
-    @Test
-    fun overviewRemovesHeroAndLocalDuplicatesButRetainsUnmodifiedLongQueues() {
-        val songs = (1..40).map { song(it.toString()) }
-        val top = SearchTopResult(TopResultType.SONG, "1", "", track = songs.first())
-        val rows = visibleSearch(SearchTab.ALL, top, songs.take(4), songs, emptyList(), emptyList())
-        assertSame(top, rows.top)
-        assertEquals(listOf("2", "3"), rows.local.map { it.id })
-        assertEquals(listOf("4", "5", "6", "7", "8"), rows.tracks.map { it.id })
-        val only = visibleSearch(SearchTab.SONGS, top, songs.take(4), songs, emptyList(), emptyList())
-        assertNull(only.top)
-        assertEquals(songs, only.local + only.tracks)
-        assertSame(songs[5], only.tracks[1])
-        assertEquals("original-6", only.tracks[1].thumbnailUrl)
-    }
-
-    @Test
-    fun separateArtistAndAlbumFiltersCanBeEmptyEvenWhenSongsArePresent() {
-        val artist = ArtistItem("a", "Artist")
-        val album = AlbumItem("b", "Album", "Artist")
-        val hero = SearchTopResult(TopResultType.ARTIST, artist.name, "", artist = artist)
-        val all = visibleSearch(SearchTab.ALL, hero, emptyList(), listOf(song("a")), listOf(artist), listOf(album))
-        assertTrue(all.artists.isEmpty())
-        assertEquals(listOf(album), all.albums)
-        assertFalse(all.isEmpty)
-        val only = visibleSearch(SearchTab.ALBUMS, hero, listOf(song("local")), listOf(song("song")),
-            listOf(artist), emptyList())
-        assertTrue(only.isEmpty)
-    }
-
-    @Test
-    fun swipeStopsAtBothEndsAndReversesWithoutLosingATab() {
-        assertNull(adjacentSearchTab(SearchTab.ALL, false))
-        assertNull(adjacentSearchTab(SearchTab.ARTISTS, true))
-        SearchTab.entries.zipWithNext().forEach { (left, right) ->
-            assertEquals(right, adjacentSearchTab(left, true))
-            assertEquals(left, adjacentSearchTab(right, false))
-        }
     }
 }

@@ -320,7 +320,6 @@ internal fun GlobalChartsShowcaseSection(
                     pageTracks.forEachIndexed { localIdx, track ->
                         val rank = pageIdx * 4 + localIdx + 1
                         GroupedTrackRow(
-                            useSearchCover = true,
                             track = track,
                             isPlaying = track.id == activeTrackId,
                             isLiked = track.id in likedIds,

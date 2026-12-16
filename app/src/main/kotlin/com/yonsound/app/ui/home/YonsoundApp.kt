@@ -102,15 +102,12 @@ internal fun YonsoundApp(
 
     val exploreListState = rememberLazyListState()
     val searchResultsListState = rememberLazyListState()
-    val searchDiscoverListState = rememberLazyListState()
     val searchTerm = query.trim()
-    var previousSearchTab by rememberSaveable { mutableStateOf(searchTab) }
     var previousSearchTerm by rememberSaveable { mutableStateOf(searchTerm) }
     LaunchedEffect(searchTerm, searchTab) {
-        if (previousSearchTerm != searchTerm || previousSearchTab != searchTab) {
-            previousSearchTab = searchTab
+        if (previousSearchTerm != searchTerm) {
+            searchResultsListState.scrollToItem(0)
             previousSearchTerm = searchTerm
-            if (searchTerm.isNotEmpty()) searchResultsListState.scrollToItem(0)
         }
     }
 
@@ -149,22 +146,6 @@ internal fun YonsoundApp(
 
     val appContext = LocalContext.current
     val fileIoScope = rememberCoroutineScope()
-    val navigationScope = rememberCoroutineScope()
-    val selectTab: (YonsoundTab) -> Unit = { tab ->
-        // Keep existing detail-pop and Back behavior. A second tap at a root goes to its start.
-        val root = uiState.activeRoute(artistCatalog, albumCatalog)
-        val list = when {
-            root == YonsoundRouteKey.Home && tab == YonsoundTab.HOME -> exploreListState
-            root == YonsoundRouteKey.Search && tab == YonsoundTab.SEARCH ->
-                if (searchTerm.isEmpty()) searchDiscoverListState else searchResultsListState
-            else -> null
-        }
-        uiState.selectTab(tab)
-        if (list != null) navigationScope.launch {
-            if (com.yonsound.app.ui.player.areSystemAnimatorsEnabled()) list.animateScrollToItem(0)
-            else list.scrollToItem(0)
-        }
-    }
 
     val importPlaylistFileLauncher = rememberPlaylistFileImportLauncher { uri, displayName, extension ->
         fileIoScope.launch {
@@ -314,7 +295,7 @@ internal fun YonsoundApp(
                     YonsoundNavigationRail(
                         currentTab = uiState.currentTab,
                         showSettingsPage = uiState.showSettingsPage,
-                        onSelectTab = selectTab,
+                        onSelectTab = uiState::selectTab,
                         onSelectSettings = {
                             viewModel.closeAlbum()
                             viewModel.closeArtist()
@@ -351,7 +332,7 @@ internal fun YonsoundApp(
                             sideNavigation = sideNavigation,
                             currentTab = uiState.currentTab,
                             dockState = dockState,
-                            onSelectTab = selectTab,
+                            onSelectTab = uiState::selectTab,
                             onOpenPlayer = { uiState.showNowPlaying = true },
                             onPrevious = viewModel::skipPrevious,
                             onTogglePlay = viewModel::togglePlayPause,
@@ -373,7 +354,6 @@ internal fun YonsoundApp(
                         listeningHistory = listeningHistory,
                         exploreListState = exploreListState,
                         searchResultsListState = searchResultsListState,
-                        searchDiscoverListState = searchDiscoverListState,
                         query = query,
                         searchTab = searchTab,
                         results = results,
