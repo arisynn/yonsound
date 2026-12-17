@@ -176,8 +176,23 @@ internal class YonsoundEngineImpl(
     private fun networkAudioQuality(): AudioQuality =
         effectiveAudioQuality(selectedAudioQuality, connectivity?.activeNetwork != null && connectivity.isActiveNetworkMetered)
 
-    private val audioQualityNetworkCallback = object : ConnectivityManager.NetworkCallback() {
+    private val playbackNetworkCallback = object : ConnectivityManager.NetworkCallback() {
+        private var active: Network? = null
+
+        override fun onAvailable(network: Network) {
+            active = network
+        }
+
+        override fun onLost(network: Network) {
+            if (active != network) return
+            active = null
+            scope.launch { playback.onNetworkChanged(false) }
+        }
+
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            if (active != network) return
+            val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            scope.launch { playback.onNetworkChanged(validated) }
             synchronized(audioQualityLock) {
                 if (isReleased || selectedAudioQuality != null) return
                 val unmetered = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
@@ -191,7 +206,7 @@ internal class YonsoundEngineImpl(
 
     init {
         YonsoundSourceBridge.setQuality(_flags.value.preferredQuality)
-        connectivity?.registerDefaultNetworkCallback(audioQualityNetworkCallback)
+        connectivity?.registerDefaultNetworkCallback(playbackNetworkCallback)
         ClientProfileConfigs.loadOnFirstUse {
             try {
                 val file = appContext.getExternalFilesDir(null)?.let { File(it, "youtube-clients.json") }
@@ -364,12 +379,16 @@ internal class YonsoundEngineImpl(
         queue: List<TrackItem>,
         contextType: PlaybackContextType,
         contextTitle: String?
-    ) {
-        if (ExternalChartClient.isExternalTrackId(track.id) || queue.any { ExternalChartClient.isExternalTrackId(it.id) }) {
+    ) = playback.select {
+        // Never resolve a screenful of search hits, even for clients passing the entire list.
+        if (contextType == PlaybackContextType.SEARCH) {
+            val selected = catalog.resolveExternalTrackIfNeeded(track) ?: return@select
+            playback.playTrack(selected, listOf(selected), contextType, contextTitle)
+        } else if (ExternalChartClient.isExternalTrackId(track.id) || queue.any { ExternalChartClient.isExternalTrackId(it.id) }) {
             val baseQueue = if (queue.any { it.id == track.id }) queue else listOf(track) + queue
             val startIdx = baseQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
             val (resolvedQueue, resolvedIdx) = catalog.resolveExternalQueueIfNeeded(baseQueue, startIdx)
-            val target = resolvedQueue.getOrNull(resolvedIdx) ?: return
+            val target = resolvedQueue.getOrNull(resolvedIdx) ?: return@select
             playback.playTrack(target, resolvedQueue, contextType, contextTitle)
         } else {
             playback.playTrack(track, queue, contextType, contextTitle)
@@ -377,7 +396,7 @@ internal class YonsoundEngineImpl(
     }
 
     override suspend fun playRewindSoundtrack(track: TrackItem, sessionId: String) =
-        playback.playRewindSoundtrack(track, sessionId)
+        playback.select { playback.playRewindSoundtrack(track, sessionId) }
 
     override fun stopRewindSoundtrack(sessionId: String) = playback.stopRewindSoundtrack(sessionId)
 
@@ -386,9 +405,9 @@ internal class YonsoundEngineImpl(
         startIndex: Int,
         contextType: PlaybackContextType,
         contextTitle: String?
-    ) {
+    ) = playback.select {
         val (resolvedQueue, resolvedIdx) = catalog.resolveExternalQueueIfNeeded(queue, startIndex)
-        if (resolvedQueue.isEmpty()) return
+        if (resolvedQueue.isEmpty()) return@select
         playback.playQueue(
             queue = resolvedQueue,
             startIndex = resolvedIdx,
@@ -402,22 +421,24 @@ internal class YonsoundEngineImpl(
         queue: List<TrackItem>,
         startIndex: Int,
         artistName: String?
-    ) = playback.playQueue(
-        queue = queue,
-        startIndex = startIndex,
-        artistOnly = true,
-        contextType = PlaybackContextType.ARTIST,
-        contextTitle = artistName
-    )
+    ) = playback.select {
+        playback.playQueue(
+            queue = queue,
+            startIndex = startIndex,
+            artistOnly = true,
+            contextType = PlaybackContextType.ARTIST,
+            contextTitle = artistName
+        )
+    }
 
     override suspend fun playPlaylistQueue(
         queue: List<TrackItem>,
         startIndex: Int,
         playlistTitle: String?,
         contextType: PlaybackContextType
-    ) {
+    ) = playback.select {
         val (resolvedQueue, resolvedIdx) = catalog.resolveExternalQueueIfNeeded(queue, startIndex)
-        if (resolvedQueue.isEmpty()) return
+        if (resolvedQueue.isEmpty()) return@select
         playback.playPlaylistQueue(resolvedQueue, resolvedIdx, playlistTitle, contextType)
     }
 
@@ -428,13 +449,19 @@ internal class YonsoundEngineImpl(
     override fun skipNext() = playback.skipNext()
     override fun skipPrevious() = playback.skipPrevious()
 
-    override fun addToQueue(track: TrackItem) {
-        if (ExternalChartClient.isExternalTrackId(track.id)) {
+    override fun playQueueItem(index: Int, expectedTrackId: String) =
+        playback.playQueueItem(index, expectedTrackId)
+
+    override fun addToQueue(track: TrackItem) = addTracksToQueue(listOf(track))
+
+    override fun addTracksToQueue(tracks: List<TrackItem>) {
+        if (tracks.any { ExternalChartClient.isExternalTrackId(it.id) }) {
             scope.launch(Dispatchers.IO) {
-                catalog.resolveExternalTrackIfNeeded(track)?.let { playback.addToQueue(it) }
+                // Resolve in selection order, without the playback window cap or ID deduplication.
+                playback.addTracksToQueue(tracks.mapNotNull { catalog.resolveExternalTrackIfNeeded(it) })
             }
         } else {
-            playback.addToQueue(track)
+            playback.addTracksToQueue(tracks)
         }
     }
 
@@ -452,6 +479,11 @@ internal class YonsoundEngineImpl(
     override fun removeFromQueue(index: Int) = playback.removeFromQueue(index)
     override fun restoreQueueItem(track: TrackItem, originalIndex: Int) =
         playback.restoreQueueItem(track, originalIndex)
+    override fun playQueueItem(occurrenceId: String) = playback.playQueueItem(occurrenceId)
+    override fun moveQueueItem(occurrenceId: String, targetOccurrenceId: String) =
+        playback.moveQueueItem(occurrenceId, targetOccurrenceId)
+    override fun removeFromQueue(occurrenceId: String) = playback.removeFromQueue(occurrenceId)
+    override fun restoreQueueItem(occurrenceId: String) = playback.restoreQueueItem(occurrenceId)
     override fun clearQueue() = playback.clearQueue()
     override fun setShuffle(enabled: Boolean) = playback.setShuffle(enabled)
     override fun setRepeatMode(mode: RepeatMode) = playback.setRepeatMode(mode)
@@ -493,7 +525,8 @@ internal class YonsoundEngineImpl(
     override fun selectQueueMoodChip(chip: QueueMoodChip) = playback.selectQueueMoodChip(chip)
     override fun setPreferredAudioDevice(deviceId: Int?) = playback.setPreferredAudioDevice(deviceId)
     override fun setPlaybackSpeed(speed: Float) = playback.setPlaybackSpeed(speed)
-    override suspend fun startRadio(seed: TrackItem, mood: RadioMood) = playback.startRadio(seed, mood)
+    override suspend fun startRadio(seed: TrackItem, mood: RadioMood) =
+        playback.select { playback.startRadio(seed, mood) }
 
     override suspend fun createPlaylist(title: String) = library.createPlaylist(title)
     override suspend fun renamePlaylist(playlistId: String, newTitle: String) = library.renamePlaylist(playlistId, newTitle)
@@ -667,7 +700,7 @@ internal class YonsoundEngineImpl(
 
     override fun release() {
         if (!released.compareAndSet(false, true)) return
-        connectivity?.unregisterNetworkCallback(audioQualityNetworkCallback)
+        connectivity?.unregisterNetworkCallback(playbackNetworkCallback)
         YonsoundSourceBridge.clearCallbacks(this)
         YonsoundSourceBridge.identities.onRouteChanged = null
         YonsoundSourceBridge.webLoginHandler = null

@@ -12,8 +12,8 @@ android {
         applicationId = "com.yonsound.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "1.0.0"
+        versionCode = 31
+        versionName = "1.0.1"
         buildConfigField("boolean", "IS_BETA", "false")
     }
 

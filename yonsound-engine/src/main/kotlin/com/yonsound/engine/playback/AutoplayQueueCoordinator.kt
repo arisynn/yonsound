@@ -21,6 +21,7 @@ import com.yonsound.engine.radio.YonsoundQueueAdapter.toQueueMoodMode
 import com.yonsound.engine.radio.YonsoundQueueAdapter.toQueueMoodOption
 import com.yonsound.engine.radio.YonsoundQueueAdapter.toQueueTrack
 import com.yonsound.engine.radio.YonsoundQueueAdapter.toTrackItem
+import com.yonsound.queue.QueueBatch
 import com.yonsound.queue.QueueContext
 import com.yonsound.queue.QueueDecision
 import com.yonsound.queue.QueueFeedbackEvent
@@ -31,6 +32,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -64,6 +68,18 @@ internal class AutoplayQueueCoordinator(
     private var autoplaySeed: TrackItem? = null
     private var autoplayAttempt: QueueDecision.RefillAnchor? = null
     private val refillGate = QueueDecision.RefillGate()
+    private val recovery = RefillRecovery()
+
+    fun onNetworkChanged(online: Boolean, player: Player?, rewindToken: String?) {
+        if (recovery.networkChanged(online) && player != null) retryAfterReconnect(player, rewindToken)
+    }
+
+    private fun retryAfterReconnect(player: Player, rewindToken: String?) {
+        if (isReleased() || !isActiveController(player) || autoplayAttempt != refillAnchor(player) ||
+            !canExtendQueue(player, rewindToken)
+        ) return
+        maybeExtendQueue(player, rewindToken, reconnect = true)
+    }
     private var autoplayContinuationToken: String? = null
     private var autoplayAutomixPlaylistId: String? = null
     // An explicit UI edit can promote a single occurrence without replacing/restarting its MediaItem.
@@ -97,11 +113,12 @@ internal class AutoplayQueueCoordinator(
     /** Queue edits own the timeline. A previous request must not append or clear a new spinner. */
     fun cancelRefill() {
         refillGate.cancel()
+        recovery.cancel()
         val previous = autoplayJob
         autoplayJob = null
         autoplayAttempt = null
         previous?.cancel()
-        if (flags.value.isRadioRefreshing) flags.update { it.copy(isRadioRefreshing = false) }
+        flags.update { it.copy(isRadioRefreshing = false, radioRefillFailed = false) }
     }
 
     fun reset(resetChips: Boolean = true) {
@@ -192,7 +209,8 @@ internal class AutoplayQueueCoordinator(
             PlaybackMediaMapper.matchesRewindSoundtrack(player.currentMediaItem, rewindSoundtrackToken) ||
             player.playerError != null ||
             player.mediaItemCount == 0 ||
-            player.playbackState == Player.STATE_IDLE
+            player.playbackState == Player.STATE_IDLE ||
+            player.playbackState == Player.STATE_ENDED
         ) return false
         return QueueDecision.refillAllowed(
             size = player.mediaItemCount,
@@ -220,7 +238,8 @@ internal class AutoplayQueueCoordinator(
     fun maybeExtendQueue(
         player: Player,
         rewindSoundtrackToken: String?,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        reconnect: Boolean = false
     ) {
         if (!canExtendQueue(player, rewindSoundtrackToken, forceRefresh) || autoplayJob?.isActive == true) return
         val snapshot = playbackState()
@@ -238,13 +257,18 @@ internal class AutoplayQueueCoordinator(
         }
         val attempt = refillAnchor(player) ?: return
         if (attempt.index != snapshot.currentIndex || player.currentMediaItem?.mediaId != current.id) return
-        if (!forceRefresh && autoplayAttempt == attempt) return
+        if (!forceRefresh && !reconnect && autoplayAttempt == attempt) return
 
         val seed = if (forceRefresh) {
             current
         } else {
-            val generated = player.currentMediaItem?.let(::originOf) == QueueOrigin.AUTOPLAY
-            autoplaySeed?.takeIf { generated || current.id == it.id } ?: current
+            val origin = player.currentMediaItem?.let(::originOf)
+            val search = currentFlags.playbackContextType == PlaybackContextType.SEARCH
+            // Manual choices following a search should not silently replace its radio seed.
+            val selected = snapshot.queue.firstOrNull()?.takeIf {
+                search && player.getMediaItemAt(0).queueOrigin == QueueOrigin.DISPOSABLE
+            }
+            selected ?: autoplaySeed?.takeIf { origin == QueueOrigin.AUTOPLAY || current.id == it.id } ?: current
         }
         autoplaySeed = seed
         autoplayAttempt = attempt
@@ -261,34 +285,34 @@ internal class AutoplayQueueCoordinator(
         } else {
             emptyList()
         }
-        val cursor = if (forceRefresh) null else autoplayContinuationToken
-        val mixId = if (forceRefresh) null else autoplayAutomixPlaylistId
-        if (forceRefresh) {
-            flags.update { it.copy(isRadioRefreshing = true) }
-        }
+        val cursor = if (forceRefresh || reconnect) null else autoplayContinuationToken
+        val mixId = if (forceRefresh || reconnect) null else autoplayAutomixPlaylistId
+        recovery.begin(isRecovery = reconnect)
+        flags.update { it.copy(isRadioRefreshing = true, radioRefillFailed = false) }
         // Register the owner before starting: Main.immediate may run before launch returns.
         val ticket = refillGate.start(attempt)
         val request = scope.launch(start = CoroutineStart.LAZY) {
+            var empty = false
             try {
-                // Lazy bridge lookup when starting autoplay from a local audio file:
-                // resolves 1x to YouTube video ID and caches locally so Metrolist/ListenBrainz work seamlessly!
-                val bridgedSeed = resolveSeedForAutoplay(seed)
-                val bridgedCurrent = if (current.id == seed.id) bridgedSeed else resolveSeedForAutoplay(current)
-                val bridgedPlaylistContext = if (activePlaylistContext.isEmpty()) {
-                    emptyList()
-                } else {
-                    var bridgedCount = 0
-                    activePlaylistContext.map { track ->
-                        if (LocalAudioMetadataUtils.isLocalTrackId(track.id) && bridgedCount < 3) {
-                            bridgedCount++
-                            resolveSeedForAutoplay(track)
-                        } else {
-                            track
+                val context = withContext(Dispatchers.Default) {
+                    // Resolve each local anchor once. One slow search no longer delays the other
+                    // anchors, and no more than three lookups run for an entire refill.
+                    val bridged = (sequenceOf(seed, current) + activePlaylistContext.asSequence())
+                        .filter { LocalAudioMetadataUtils.isLocalTrackId(it.id) }
+                        .distinctBy { it.id }
+                        .take(3)
+                        .map { track -> async { track.id to resolveSeedForAutoplay(track) } }
+                        .toList().awaitAll().toMap()
+                    if (bridged.isNotEmpty()) withContext(Dispatchers.IO) {
+                        val manager = localAudioManagerProvider()
+                        for ((localId, track) in bridged) {
+                            if (localId != track.id) manager?.saveBridgedYtId(localId, track.id)
                         }
                     }
-                }
-                val batch = withContext(Dispatchers.Default) {
-                    val context = QueueContext(
+                    val bridgedSeed = bridged[seed.id] ?: seed
+                    val bridgedCurrent = bridged[current.id] ?: current
+                    val bridgedPlaylistContext = activePlaylistContext.map { bridged[it.id] ?: it }
+                    QueueContext(
                         seedTrack = bridgedSeed.toQueueTrack(),
                         currentTrack = bridgedCurrent.toQueueTrack(),
                         sessionHistory = sessionHistory.asReversed().map { it.toQueueTrack() },
@@ -306,8 +330,16 @@ internal class AutoplayQueueCoordinator(
                         desiredCount = desiredCount,
                         playlistContextTracks = bridgedPlaylistContext.map { it.toQueueTrack() }
                     )
-                    queueEngine.nextBatch(context)
                 }
+                val batch = loadAutoplayBatch(
+                    context = context,
+                    canRetry = {
+                        !reconnect && remainingUpcoming == 0 && !isReleased() && isActiveController(player) &&
+                            refillGate.permits(ticket, refillAnchor(player)) &&
+                            canExtendQueue(player, rewindSoundtrackToken)
+                    },
+                    fetch = { withContext(Dispatchers.Default) { queueEngine.nextBatch(it) } }
+                )
                 ensureActive()
                 if (isReleased() || !isActiveController(player) ||
                     !refillGate.permits(ticket, refillAnchor(player))
@@ -327,25 +359,23 @@ internal class AutoplayQueueCoordinator(
                     val mappedChips = batch.availableMoodChips.map { option ->
                         option.toQueueMoodChip().copy(isSelected = selectedId != null && option.id == selectedId)
                     }
-                    val resolvedActiveId = selectedId?.takeIf { id -> mappedChips.any { it.id == id } }
-                    flags.update {
-                        it.copy(
-                            availableMoodChips = mappedChips,
-                            activeMoodChipId = resolvedActiveId
-                        )
-                    }
+                    // Continuation pages may omit the active filter. Retain its parameters
+                    // until the listener explicitly selects something else.
+                    val chips = if (activeChip != null && mappedChips.none { it.id == activeChip.id }) {
+                        mappedChips + activeChip.copy(isSelected = true)
+                    } else mappedChips
+                    flags.update { it.copy(availableMoodChips = chips) }
                 }
 
-                val existingIds = (0 until player.mediaItemCount).mapTo(HashSet()) {
-                    player.getMediaItemAt(it).mediaId
-                }
+                val existingIds = snapshot.queue.mapTo(HashSet()) { it.id }
                 val next = batch.tracks
+                    .filter { YonsoundSourceBridge.isTrackId(it.id) && existingIds.add(it.id) }
                     .map { resolveHybridTrack(it.toTrackItem()) }
-                    .filter { existingIds.add(it.id) }
 
-                if (next.isEmpty()) return@launch
-                val insertAt = player.mediaItemCount
-                val resume = player.playWhenReady && player.playbackState == Player.STATE_ENDED
+                if (next.isEmpty()) {
+                    empty = true
+                    return@launch
+                }
                 player.addMediaItems(next.map { toMediaItem(it, QueueOrigin.AUTOPLAY) })
                 syncPlaybackSnapshot(player)
                 persistSession(player, true)
@@ -353,18 +383,18 @@ internal class AutoplayQueueCoordinator(
                 // Do not warm distant generated songs in front of the manual upcoming queue.
                 next.take((2 - remainingUpcoming).coerceAtLeast(0)).filterNot { it.isLocal }
                     .forEach { sourceProvider.prefetchStream(it.id, quality) }
-                if (resume) {
-                    player.seekTo(insertAt, 0L)
-                    player.play()
-                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                empty = true
                 YonsoundDiagnostics.failure(DiagnosticOperation.AUTOPLAY, error)
             } finally {
                 if (refillGate.finish(ticket)) {
                     autoplayJob = null
-                    if (forceRefresh) flags.update { it.copy(isRadioRefreshing = false) }
+                    val failed = empty && !isReleased() && isActiveController(player) &&
+                        attempt == refillAnchor(player) && canExtendQueue(player, rewindSoundtrackToken, forceRefresh)
+                    flags.update { it.copy(isRadioRefreshing = false, radioRefillFailed = failed) }
+                    if (recovery.finish(failed)) retryAfterReconnect(player, rewindSoundtrackToken)
                 }
             }
         }
@@ -398,11 +428,7 @@ internal class AutoplayQueueCoordinator(
                 }
             }
         }
-        if (found != null) {
-            manager?.saveBridgedYtId(track.id, found.id)
-            return track.copy(id = found.id)
-        }
-        return track
+        return if (found == null) track else track.copy(id = found.id)
     }
 
     fun setAutoplayEnabled(
@@ -422,6 +448,13 @@ internal class AutoplayQueueCoordinator(
             autoplayContinuationToken = null
             autoplayAutomixPlaylistId = null
             queueEngine.resetSession()
+            // Disabling autoplay also removes recommendations already buffered in Media3.
+            // The playhead, history, collection and manually promoted items retain their slots.
+            activeController?.takeIf { it.isConnected }?.let { player ->
+                trimUpcomingAutoplayItems(player)
+                invalidateSnapshotTimeline()
+                syncPlaybackSnapshot(player)
+            }
         } else {
             // Preserve all remaining playlist/artist tracks intact; only append when approaching the end
             activeController?.takeIf { it.isConnected }?.let { maybeExtendQueue(it, rewindSoundtrackToken) }
@@ -495,9 +528,17 @@ internal class AutoplayQueueCoordinator(
     private fun trimUpcomingNonManualItems(player: Player) = trimUpcoming(player, replaceDisposable = true)
 
     private fun trimUpcoming(player: Player, replaceDisposable: Boolean) {
-        QueueDecision.trimUpcoming(player.mediaItemCount, player.currentMediaItemIndex, replaceDisposable) {
+        val removals = QueueDecision.trimUpcoming(player.mediaItemCount, player.currentMediaItemIndex, replaceDisposable) {
             originOf(player.getMediaItemAt(it))
-        }.forEach { player.removeMediaItem(it) }
+        }
+        // One Media3 command per contiguous run, working backwards to preserve indices.
+        var i = 0
+        while (i < removals.size) {
+            val end = removals[i] + 1
+            while (i < removals.lastIndex && removals[i + 1] == removals[i] - 1) i++
+            player.removeMediaItems(removals[i], end)
+            i++
+        }
     }
 
     private companion object {
@@ -509,3 +550,17 @@ internal class AutoplayQueueCoordinator(
 
 private fun EngineFlags.hasCollectionQueue(): Boolean =
     isPlaylistQueue || isArtistQueue || playbackContextType == PlaybackContextType.ALBUM
+
+/** A final song has no next transition to trigger another refill after a transient outage. */
+internal suspend fun loadAutoplayBatch(
+    context: QueueContext,
+    canRetry: () -> Boolean,
+    fetch: suspend (QueueContext) -> QueueBatch
+): QueueBatch {
+    val first = fetch(context)
+    if (first.tracks.isNotEmpty() || !canRetry()) return first
+    delay(3_000L)
+    if (!canRetry()) return first
+    val retry = fetch(context.copy(continuationToken = null, automixPlaylistId = null))
+    return retry.copy(availableMoodChips = retry.availableMoodChips.ifEmpty { first.availableMoodChips })
+}

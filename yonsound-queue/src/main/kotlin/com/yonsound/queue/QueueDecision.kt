@@ -52,6 +52,30 @@ object QueueDecision {
         }
     }
 
+    /** Only explicit future choices survive a new search. Consume a matching row exactly once. */
+    fun searchTail(
+        size: Int,
+        current: Int,
+        selectedId: String,
+        originAt: (Int) -> QueueOrigin,
+        idAt: (Int) -> String
+    ): List<Int> {
+        if (current !in 0 until size) return emptyList()
+        var consumed = false
+        return (current + 1 until size).filter { index ->
+            if (originAt(index) != QueueOrigin.MANUAL) return@filter false
+            if (!consumed && idAt(index) == selectedId) {
+                consumed = true
+                return@filter false
+            }
+            true
+        }
+    }
+
+    /** Look up the live position at command execution, even if the UI still displays an older order. */
+    fun occurrenceIndex(size: Int, key: String, keyAt: (Int) -> String?): Int? =
+        (0 until size).firstOrNull { keyAt(it) == key }
+
     data class PlayNext(val insertionIndex: Int, val moveFrom: Int?)
 
     /** Reuse the nearest future occurrence only. Never extract a duplicate from playback history. */

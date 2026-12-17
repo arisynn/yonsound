@@ -63,6 +63,44 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerViewModelTest {
     @Test
+    fun searchPlaysOnlyTheSelectedSongAndQueueNavigationDoesNotReplaceTheTimeline() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val engine = FakeEngine()
+            val model = ViewModelProvider.create(
+                store, viewModelFactory { initializer { PlayerViewModel(engine) } }
+            )[PlayerViewModel::class]
+            val song = TrackItem("selected", "Chosen", "Artist", durationMs = 180_000L)
+            val local = song.copy(id = "local_chosen", localUri = "content://audio/123")
+            val album = listOf(song, local, song)
+            for (selected in listOf(song, local)) {
+                model.playSearchResult(selected)
+                runCurrent()
+                assertEquals(listOf(selected), engine.playedQueue)
+                assertEquals(PlaybackContextType.SEARCH, engine.playedContext)
+            }
+            model.addTracksToQueue(album)
+            model.playQueueItem(2, song.id)
+            runCurrent()
+            assertEquals(album, engine.addedBatch)
+            assertEquals(2 to song.id, engine.selectedRow)
+            assertEquals(listOf(local), engine.playedQueue)
+            model.playQueueItem("dup-2")
+            model.moveQueueItem("dup-2", "dup-1")
+            model.removeFromQueue("dup-1")
+            model.restoreQueueItem("dup-1")
+            assertEquals(listOf("play dup-2", "move dup-2 dup-1", "remove dup-1", "undo dup-1"), engine.rowActions)
+            model.playPlaylist(album)
+            runCurrent()
+            assertEquals(album, engine.playedQueue)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
     fun showsOnlyTheLatestQueryEvenIfTheOldProviderFinishesLate() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
@@ -295,6 +333,16 @@ class PlayerViewModelTest {
 
     private class FakeEngine : YonsoundEngine {
         var playedQueue = emptyList<TrackItem>()
+        var playedContext: PlaybackContextType? = null
+        var selectedRow: Pair<Int, String>? = null
+        val rowActions = mutableListOf<String>()
+        override fun playQueueItem(occurrenceId: String) { rowActions += "play $occurrenceId" }
+        override fun moveQueueItem(occurrenceId: String, targetOccurrenceId: String) {
+            rowActions += "move $occurrenceId $targetOccurrenceId"
+        }
+        override fun removeFromQueue(occurrenceId: String) { rowActions += "remove $occurrenceId" }
+        override fun restoreQueueItem(occurrenceId: String) { rowActions += "undo $occurrenceId" }
+        var addedBatch = emptyList<TrackItem>()
         var albumTracks: (suspend (AlbumItem) -> Result<List<TrackItem>>)? = null
         var artistProfile: (suspend (ArtistItem) -> Result<ArtistProfile>)? = null
         val requested = mutableListOf<String>()
@@ -379,7 +427,16 @@ class PlayerViewModelTest {
             queue: List<TrackItem>,
             contextType: PlaybackContextType,
             contextTitle: String?
-        ) = Unit
+        ) {
+            playedQueue = queue
+            playedContext = contextType
+        }
+        override fun playQueueItem(index: Int, expectedTrackId: String) {
+            selectedRow = index to expectedTrackId
+        }
+        override fun addTracksToQueue(tracks: List<TrackItem>) {
+            addedBatch = tracks
+        }
         override suspend fun playQueue(
             queue: List<TrackItem>,
             startIndex: Int,

@@ -166,6 +166,7 @@ internal class PlaybackControlDelegate(
     }
 
     fun seekTo(positionMs: Long) = engine.seekTo(positionMs)
+    fun playQueueItem(index: Int, expectedTrackId: String) = engine.playQueueItem(index, expectedTrackId)
     fun skipNext() = engine.skipNext()
     fun skipPrevious() = engine.skipPrevious()
 
@@ -176,7 +177,7 @@ internal class PlaybackControlDelegate(
 
     fun addTracksToQueue(tracks: List<TrackItem>) {
         if (tracks.isEmpty()) return
-        tracks.forEach { engine.addToQueue(it) }
+        engine.addTracksToQueue(tracks)
         tryEmitMessage("${tracks.size} lagu ditambahkan ke antrean.")
     }
 
@@ -190,6 +191,11 @@ internal class PlaybackControlDelegate(
 
     fun undoRemoveFromQueue(track: TrackItem, originalIndex: Int) = engine.restoreQueueItem(track, originalIndex)
 
+    fun playQueueItem(occurrenceId: String) = engine.playQueueItem(occurrenceId)
+    fun moveQueueItem(occurrenceId: String, targetOccurrenceId: String) =
+        engine.moveQueueItem(occurrenceId, targetOccurrenceId)
+    fun removeFromQueue(occurrenceId: String) = engine.removeFromQueue(occurrenceId)
+    fun restoreQueueItem(occurrenceId: String) = engine.restoreQueueItem(occurrenceId)
     fun clearQueue() = engine.clearQueue()
     fun toggleShuffle() = engine.setShuffle(!engine.flags.value.isShuffleEnabled)
 

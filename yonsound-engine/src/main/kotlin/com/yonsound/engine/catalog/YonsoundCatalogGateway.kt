@@ -409,6 +409,9 @@ internal class YonsoundCatalogGateway(
     override suspend fun resolveStream(trackId: String, quality: AudioQuality): ResolvedStream =
         streamCoordinator.resolveStream(trackId, quality)
 
+    override fun retainStreamPrefetches(trackIds: Set<String>) =
+        streamCoordinator.retainPrefetches(trackIds)
+
     override fun prefetchStream(trackId: String, quality: AudioQuality) =
         streamCoordinator.prefetchStream(trackId, quality)
 

@@ -36,13 +36,15 @@ interface MetrolistNextGateway {
  * - Passes native `chipCloudRenderer` `params` directly to `next` when a mood chip is selected.
  */
 class MetrolistAutomixProvider(
-    private val gateway: MetrolistNextGateway
+    private val gateway: MetrolistNextGateway,
+    private val radioFallback: (suspend (String, QueueMoodMode) -> List<QueueTrack>)? = null
 ) : QueueProvider {
     override val id: String = PROVIDER_ID
     override val priority: Int = 100
 
     override fun supports(context: QueueContext): Boolean =
-        context.seedTrack.id.isNotBlank() || !context.continuationToken.isNullOrBlank()
+        (!context.seedTrack.id.startsWith("local_") && context.seedTrack.id.isNotBlank()) ||
+            !context.continuationToken.isNullOrBlank()
 
     override suspend fun fetch(context: QueueContext): QueueBatch {
         val anchor = context.seedTrack.takeIf { it.id.isNotBlank() } ?: context.currentTrack
@@ -64,7 +66,7 @@ class MetrolistAutomixProvider(
                 return contResp.toBatch(fallbackAutomixId = context.automixPlaylistId)
             }
             // Continuation exhausted: seamlessly chain into automix playlist if we have one
-            if (!context.automixPlaylistId.isNullOrBlank()) {
+            if (chipParams == null && chipPlaylistId == null && !context.automixPlaylistId.isNullOrBlank()) {
                 val automixResp = safeNext {
                     gateway.fetchNext(
                         videoId = anchor.id.takeIf { it.isNotBlank() },
@@ -95,13 +97,12 @@ class MetrolistAutomixProvider(
                     tunerSetting = null
                 )
             }
-            if (chipResp.tracks.isNotEmpty() || chipResp.moodChips.isNotEmpty()) {
-                return followAutomixIfSparse(chipResp, anchor.id, tunerSetting = null)
-            }
+            // An unavailable chip must not silently switch to unrestricted radio.
+            return followAutomixIfSparse(chipResp, anchor.id, tunerSetting = null)
         }
 
         // 3. Follow existing automixPlaylistId for endless chaining when no continuation token exists
-        if (!context.automixPlaylistId.isNullOrBlank() &&
+        if (context.continuationToken.isNullOrBlank() && !context.automixPlaylistId.isNullOrBlank() &&
             (context.hasPlaybackTrail || context.sessionHistory.size > 1 || context.currentQueue.size > 1)
         ) {
             val automixResp = safeNext {
@@ -137,7 +138,8 @@ class MetrolistAutomixProvider(
             }
         }
 
-        return QueueBatch()
+        // Only one generic fallback, after exhausting the native mood endpoints.
+        return QueueBatch(tracks = radioFallback?.invoke(anchor.id, context.activeMoodMode).orEmpty())
     }
 
     /**

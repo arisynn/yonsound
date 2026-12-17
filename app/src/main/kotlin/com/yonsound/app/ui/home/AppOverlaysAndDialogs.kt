@@ -116,18 +116,10 @@ internal fun YonsoundAppOverlays(
                 onAddToPlaylist = { uiState.trackToAddToPlaylist = track },
                 onOpenSleepTimer = { uiState.showSleepTimerDialog = true },
                 onOpenAudioControls = { uiState.showAudioControlsSheet = true },
-                onPlayQueueIndex = { idx ->
-                    viewModel.playQueue(
-                        queue = playback.queue,
-                        startIndex = idx,
-                        artistOnly = flags.isArtistQueue,
-                        contextType = flags.playbackContextType,
-                        contextTitle = flags.playbackContextTitle
-                    )
-                },
-                onMoveQueueIndex = viewModel::moveQueueItem,
-                onRemoveQueueIndex = viewModel::removeFromQueue,
-                onUndoRemoveFromQueue = viewModel::undoRemoveFromQueue,
+                onPlayQueueRow = viewModel::playQueueItem,
+                onMoveQueueRow = viewModel::moveQueueItem,
+                onRemoveQueueRow = viewModel::removeFromQueue,
+                onUndoRemoveFromQueue = viewModel::restoreQueueItem,
                 onPlayNextInQueue = viewModel::playNextInQueue,
                 onAddToPlaylistTrack = { target -> uiState.trackToAddToPlaylist = target },
                 onOpenArtist = { artistName, thumb ->
@@ -160,16 +152,8 @@ internal fun YonsoundAppOverlays(
                 QueueSheetContent(
                     playback = playback,
                     flags = flags,
-                    onPlayIndex = { idx ->
-                        viewModel.playQueue(
-                            queue = playback.queue,
-                            startIndex = idx,
-                            artistOnly = flags.isArtistQueue,
-                            contextType = flags.playbackContextType,
-                            contextTitle = flags.playbackContextTitle
-                        )
-                    },
-                    onRemoveIndex = viewModel::removeFromQueue,
+                    onPlayRow = viewModel::playQueueItem,
+                    onRemoveRow = viewModel::removeFromQueue,
                     onToggleAutoplay = viewModel::setAutoplayEnabled,
                     onSelectMood = viewModel::setRadioMood,
                     onSelectQueueMoodChip = viewModel::selectQueueMoodChip,

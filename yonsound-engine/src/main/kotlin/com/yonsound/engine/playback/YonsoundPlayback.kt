@@ -94,6 +94,12 @@ internal class YonsoundPlayback(
     var offlineDownloadManager: OfflineDownloadManager? = null
 
     private var lastNearEndPrefetchKey: String? = null
+    private val selection = LatestPlaybackSelection()
+
+    suspend fun select(block: suspend () -> Unit) = withContext(Dispatchers.Main.immediate) {
+        selection.run(block)
+    }
+
     private var connection: Deferred<MediaController>? = null
     private var controller: MediaController? = null
     private var positionPollJob: Job? = null
@@ -112,6 +118,7 @@ internal class YonsoundPlayback(
     private var lastAudioMetaTrackId: String? = null
     private var snapshotTimeline: Timeline? = null
     private var snapshotQueue = emptyList<TrackItem>()
+    private var snapshotOccurrences = emptyList<String?>()
 
     private val sessionTracker = ListeningSessionTracker { event ->
         library.recordListeningEvent(event)
@@ -119,7 +126,6 @@ internal class YonsoundPlayback(
 
     private val sessionPersistence = PlaybackSessionPersistence(
         sessionStore = sessionStore,
-        scope = scope,
         flags = _flags
     )
 
@@ -283,10 +289,19 @@ internal class YonsoundPlayback(
                 } else {
                     null
                 }
+            // Read the live timeline after connecting (including any restored session).
+            val manualTail = if (contextType == PlaybackContextType.SEARCH) {
+                QueueDecision.searchTail(
+                    player.mediaItemCount, player.currentMediaItemIndex, mediaItems[safeIdx].mediaId,
+                    originAt = { autoplay.originOf(player.getMediaItemAt(it)) },
+                    idAt = { player.getMediaItemAt(it).mediaId }
+                ).map { player.getMediaItemAt(it) }
+            } else emptyList()
             startQueue(
                 player = player,
-                items = mediaItems,
-                startIndex = safeIdx,
+                items = if (contextType == PlaybackContextType.SEARCH) listOf(mediaItems[safeIdx]) else mediaItems,
+                manualTail = manualTail,
+                startIndex = if (contextType == PlaybackContextType.SEARCH) 0 else safeIdx,
                 startPositionMs = 0L,
                 artistOnly = effectiveArtistOnly,
                 playlistQueue = false,
@@ -296,7 +311,7 @@ internal class YonsoundPlayback(
                 autoplayOverride = if (effectiveArtistOnly) false else restoreAutoplay
             )
             resolvedQueue.getOrNull(safeIdx)?.let { library.recordPlayed(it) }
-            prefetchNextTrack(resolvedQueue, safeIdx)
+            prefetchNextTrack(state.value.queue, state.value.currentIndex)
             persistSessionAsync(player, force = true)
             autoplay.maybeExtendQueue(player, rewindSoundtrackToken)
         }
@@ -314,7 +329,7 @@ internal class YonsoundPlayback(
         withContext(Dispatchers.Main.immediate) {
             val player = connectedPlayer()
             val safeIdx = startIndex.coerceIn(0, mediaItems.lastIndex)
-            if (!_flags.value.isPlaylistQueue) {
+            if (!_flags.value.isPlaylistQueue && !_flags.value.isArtistQueue) {
                 autoplay.preferredStandaloneAutoplay = _flags.value.autoplayEnabled
             }
             autoplay.playlistContextTracks = resolvedQueue
@@ -382,11 +397,14 @@ internal class YonsoundPlayback(
         contextType: PlaybackContextType = if (artistOnly) PlaybackContextType.ARTIST else PlaybackContextType.RADIO,
         contextTitle: String? = null,
         isRadioContinuation: Boolean = false,
-        autoplayOverride: Boolean? = null
+        autoplayOverride: Boolean? = null,
+        manualTail: List<MediaItem> = emptyList()
     ) {
         failedPositionMs = null
         pendingQueueRemoval = null
         autoplay.reset()
+        // Dragging a recommendation promotes just that occurrence, independent of its stored origin.
+        manualTail.forEach(autoplay::markManualQueueItem)
         _flags.update {
             it.copy(
                 isArtistQueue = artistOnly,
@@ -399,7 +417,11 @@ internal class YonsoundPlayback(
                 activePlaybackSampleRateHz = null
             )
         }
-        player.setMediaItems(items, startIndex, startPositionMs)
+        val timeline = if (manualTail.isEmpty()) items else items + manualTail
+        sourceProvider.retainStreamPrefetches(
+            (startIndex..startIndex + 2).mapNotNull { timeline.getOrNull(it)?.mediaId }.toSet()
+        )
+        player.setMediaItems(timeline, startIndex, startPositionMs)
         player.prepare()
         player.play()
         updateFromPlayer(player)
@@ -411,6 +433,9 @@ internal class YonsoundPlayback(
             playbackState = _playbackState.value,
             currentFlags = _flags.value,
             originOf = autoplay::originOf,
+            standaloneAutoplay = if (_flags.value.isPlaylistQueue || _flags.value.isArtistQueue) {
+                autoplay.preferredStandaloneAutoplay
+            } else _flags.value.autoplayEnabled,
             rewindSoundtrackToken = rewindSoundtrackToken,
             force = force
         )
@@ -435,6 +460,19 @@ internal class YonsoundPlayback(
         }
     }
 
+    private fun retainPlaybackWindow(player: Player) {
+        val current = player.currentMediaItemIndex
+        val keep = buildSet {
+            player.currentMediaItem?.mediaId?.let(::add)
+            val next = player.nextMediaItemIndex
+            if (next in 0 until player.mediaItemCount) add(player.getMediaItemAt(next).mediaId)
+            if (!player.shuffleModeEnabled && current >= 0 && current + 2 < player.mediaItemCount) {
+                add(player.getMediaItemAt(current + 2).mediaId)
+            }
+        }
+        sourceProvider.retainStreamPrefetches(keep)
+    }
+
     private fun prefetchUpcomingFromPlayer(player: Player) {
         val nextIndex = player.nextMediaItemIndex
         if (nextIndex == C.INDEX_UNSET || nextIndex !in 0 until player.mediaItemCount) return
@@ -447,12 +485,18 @@ internal class YonsoundPlayback(
         sourceProvider.prefetchStream(trackId, YonsoundSourceBridge.getQuality())
     }
 
-    fun pause() = playerCommand {
+    fun onNetworkChanged(online: Boolean) {
+        if (!isReleased()) autoplay.onNetworkChanged(online, controller?.takeIf { it.isConnected }, rewindSoundtrackToken)
+    }
+
+    fun pause() = playerCommand(supersedeSelection = true) {
+        autoplay.cancelRefill()
         pause()
         persistSessionAsync(this, force = true)
     }
 
     fun resume() = playerCommand {
+        if (_flags.value.radioRefillFailed) autoplay.cancelRefill()
         val retryPosition = failedPositionMs
         if (playerError != null || retryPosition != null) {
             failedPositionMs = null
@@ -460,11 +504,16 @@ internal class YonsoundPlayback(
             prepare()
         } else if (mediaItemCount > 0 && playbackState == Player.STATE_IDLE) {
             prepare()
+        } else if (mediaItemCount > 0 && playbackState == Player.STATE_ENDED) {
+            seekTo(0L)
         }
         play()
+        autoplay.maybeExtendQueue(this, rewindSoundtrackToken)
     }
 
-    fun stop() = playerCommand {
+    fun stop() = playerCommand(supersedeSelection = true) {
+        autoplay.cancelRefill()
+        sourceProvider.retainStreamPrefetches(emptySet())
         sessionTracker.flush()
         persistSessionAsync(this, force = true)
         failedPositionMs = null
@@ -473,20 +522,46 @@ internal class YonsoundPlayback(
 
     fun seekTo(positionMs: Long) = playerCommand { seekTo(positionMs.coerceAtLeast(0L)) }
 
-    fun skipNext() = playerCommand {
+    fun skipNext() = playerCommand(supersedeSelection = true) {
         val from = currentMediaItem?.queueOccurrence
         val target = nextMediaItemIndex.takeIf { it in 0 until mediaItemCount }?.let { getMediaItemAt(it).queueOccurrence }
         autoplay.pendingNext = if (from != null && target != null && playerError == null) from to target else null
         seekToNextMediaItem()
     }
 
-    fun skipPrevious() = playerCommand { seekToPreviousMediaItem() }
+    fun skipPrevious() = playerCommand(supersedeSelection = true) { seekToPreviousMediaItem() }
 
-    fun addToQueue(track: TrackItem) = playerCommand {
-        val item = resolveHybridTrack(track).toMediaItem(queueOrigin = QueueOrigin.MANUAL)
+    private fun Player.indexOfOccurrence(id: String) =
+        QueueDecision.occurrenceIndex(mediaItemCount, id) { getMediaItemAt(it).queueOccurrence }
+
+    fun playQueueItem(occurrenceId: String) = playerCommand {
+        playRow(indexOfOccurrence(occurrenceId) ?: return@playerCommand)
+    }
+
+    fun playQueueItem(index: Int, expectedTrackId: String) = playerCommand {
+        if (index in 0 until mediaItemCount && getMediaItemAt(index).mediaId == expectedTrackId) playRow(index)
+    }
+
+    private fun Player.playRow(index: Int) {
+        selection.cancel()
+        autoplay.cancelRefill()
+        autoplay.pendingNext = null
+        failedPositionMs = null
+        // Rebuilding with setMediaItems would lose manual promotions, mood and playlist ownership.
+        seekTo(index, 0L)
+        if (playbackState == Player.STATE_IDLE || playerError != null) prepare()
+        play()
+        syncPlaybackSnapshot(this)
+        persistSessionAsync(this, force = true)
+        autoplay.maybeExtendQueue(this, rewindSoundtrackToken)
+    }
+
+    fun addTracksToQueue(tracks: List<TrackItem>) = playerCommand {
+        if (tracks.isEmpty()) return@playerCommand
+        val items = tracks.map { resolveHybridTrack(it).toMediaItem(queueOrigin = QueueOrigin.MANUAL) }
         autoplay.cancelRefill()
         autoplay.trimUpcomingAutoplayItems(this)
-        addMediaItem(item)
+        addMediaItems(items)
         afterQueueEdit()
     }
 
@@ -509,23 +584,37 @@ internal class YonsoundPlayback(
     private fun Player.afterQueueEdit() {
         snapshotTimeline = null
         syncPlaybackSnapshot(this)
+        retainPlaybackWindow(this)
         prefetchUpcomingFromPlayer(this)
         persistSessionAsync(this, force = true)
         autoplay.maybeExtendQueue(this, rewindSoundtrackToken)
     }
 
-    fun moveQueueItem(fromIndex: Int, toIndex: Int) = playerCommand {
-        if (fromIndex !in 0 until mediaItemCount || toIndex !in 0 until mediaItemCount || fromIndex == toIndex) {
-            return@playerCommand
-        }
+    fun moveQueueItem(occurrenceId: String, targetOccurrenceId: String) = playerCommand {
+        moveRow(
+            indexOfOccurrence(occurrenceId) ?: return@playerCommand,
+            indexOfOccurrence(targetOccurrenceId) ?: return@playerCommand
+        )
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) = playerCommand { moveRow(fromIndex, toIndex) }
+
+    private fun Player.moveRow(fromIndex: Int, toIndex: Int) {
+        if (fromIndex !in 0 until mediaItemCount || toIndex !in 0 until mediaItemCount || fromIndex == toIndex) return
         autoplay.cancelRefill()
         autoplay.markManualQueueItem(getMediaItemAt(fromIndex))
         moveMediaItem(fromIndex, toIndex)
         afterQueueEdit()
     }
 
-    fun removeFromQueue(index: Int) = playerCommand {
-        if (index !in 0 until mediaItemCount) return@playerCommand
+    fun removeFromQueue(occurrenceId: String) = playerCommand {
+        removeRow(indexOfOccurrence(occurrenceId) ?: return@playerCommand)
+    }
+
+    fun removeFromQueue(index: Int) = playerCommand { removeRow(index) }
+
+    private fun Player.removeRow(index: Int) {
+        if (index !in 0 until mediaItemCount) return
         val removed = getMediaItemAt(index)
         val previous = if (index > 0) getMediaItemAt(index - 1).queueOccurrence else null
         val following = if (index + 1 < mediaItemCount) getMediaItemAt(index + 1).queueOccurrence else null
@@ -556,11 +645,19 @@ internal class YonsoundPlayback(
 
     fun restoreQueueItem(track: TrackItem, originalIndex: Int) = playerCommand {
         val removal = pendingQueueRemoval ?: return@playerCommand
-        if (removal.index != originalIndex || removal.item.mediaId != track.id) return@playerCommand
+        if (removal.index == originalIndex && removal.item.mediaId == track.id) restoreRow(removal)
+    }
+
+    fun restoreQueueItem(occurrenceId: String) = playerCommand {
+        val removal = pendingQueueRemoval ?: return@playerCommand
+        if (removal.item.queueOccurrence == occurrenceId) restoreRow(removal)
+    }
+
+    private fun Player.restoreRow(removal: QueueRemoval) {
         pendingQueueRemoval = null
         val index = QueueDecision.undoIndex(mediaItemCount, removal.previousOccurrence, removal.followingOccurrence) {
             getMediaItemAt(it).queueOccurrence
-        } ?: return@playerCommand
+        } ?: return
         autoplay.cancelRefill()
         autoplay.markManualQueueItem(removal.item)
         addMediaItem(index, removal.item)
@@ -568,7 +665,7 @@ internal class YonsoundPlayback(
         afterQueueEdit()
     }
 
-    fun clearQueue() = playerCommand {
+    fun clearQueue() = playerCommand(supersedeSelection = true) {
         pendingQueueRemoval = null
         autoplay.reset()
         autoplay.playlistContextTracks = emptyList()
@@ -740,10 +837,14 @@ internal class YonsoundPlayback(
         effects.readPreferredAudioDevice(this, deviceId, apply = true)
     }
 
-    private fun playerCommand(action: MediaController.() -> Unit) {
+    private fun playerCommand(action: MediaController.() -> Unit) =
+        playerCommand(supersedeSelection = false, action)
+
+    private fun playerCommand(supersedeSelection: Boolean, action: MediaController.() -> Unit) {
         scope.launch {
             if (isReleased()) return@launch
             try {
+                if (supersedeSelection) selection.cancel()
                 val player = connectedPlayer()
                 player.action()
                 updateFromPlayer(player)
@@ -762,7 +863,11 @@ internal class YonsoundPlayback(
         sessionTracker.flush()
         effects.release()
         val cleanup = Runnable {
-            persistSessionAsync(controller, force = true)
+            selection.cancel()
+            controller?.takeIf { it.isConnected }?.let { player ->
+                syncPlaybackSnapshot(player)
+                persistSessionAsync(player, force = true)
+            }
             detachController()
             failedPositionMs = null
             _playbackState.value = PlaybackState()
@@ -773,6 +878,7 @@ internal class YonsoundPlayback(
     private fun detachController() {
         pendingQueueRemoval = null
         autoplay.cancelRefill()
+        sourceProvider.retainStreamPrefetches(emptySet())
         autoplay.pendingNext = null
         trackedQueueItem = null
         sessionTracker.flush()
@@ -845,12 +951,19 @@ internal class YonsoundPlayback(
                     }
                     library.recordPlayed(it)
                 }
-                prefetchNextTrack(snapshot.queue, snapshot.currentIndex)
+                retainPlaybackWindow(player)
+                if (!player.shuffleModeEnabled) prefetchNextTrack(snapshot.queue, snapshot.currentIndex)
                 prefetchUpcomingFromPlayer(player)
                 persistSessionAsync(player, force = true)
                 _events.tryEmit(EngineEvent.TrackChanged(snapshot.currentTrack))
             }
-            autoplay.maybeExtendQueue(player, rewindSoundtrackToken, forceRefresh = forceSkipRefresh)
+            if (player.playbackState == Player.STATE_ENDED || player.playerError != null ||
+                (!player.playWhenReady && events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED))
+            ) {
+                autoplay.cancelRefill()
+            } else {
+                autoplay.maybeExtendQueue(player, rewindSoundtrackToken, forceRefresh = forceSkipRefresh)
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -926,9 +1039,13 @@ internal class YonsoundPlayback(
         }
         val queue = if (player.currentTimeline === snapshotTimeline) snapshotQueue else {
             autoplay.forgetMissingPromotions(player)
+            val occurrences = ArrayList<String?>(player.mediaItemCount)
             (0 until player.mediaItemCount).map {
-                PlaybackMediaMapper.toTrackItemFallback(player.getMediaItemAt(it))
+                val item = player.getMediaItemAt(it)
+                occurrences.add(item.queueOccurrence)
+                PlaybackMediaMapper.toTrackItemFallback(item)
             }.also {
+                snapshotOccurrences = occurrences
                 snapshotTimeline = player.currentTimeline
                 snapshotQueue = it
             }
@@ -961,6 +1078,7 @@ internal class YonsoundPlayback(
             status = status,
             currentTrack = currentTrack,
             queue = queue,
+            queueOccurrenceIds = snapshotOccurrences,
             currentIndex = currentIdx,
             positionMs = posMs,
             bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L),

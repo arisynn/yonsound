@@ -8,6 +8,8 @@ import com.yonsound.engine.core.StreamSignInRequiredException
 import com.yonsound.engine.core.YonsoundDiagnostics
 import com.yonsound.engine.network.ClientProfileConfigs
 import com.yonsound.engine.session.YonsoundSession
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,6 +20,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class YonsoundStreamCoordinatorTest {
 
@@ -42,6 +47,135 @@ class YonsoundStreamCoordinatorTest {
                     )
                 )
             )
+
+    @Test
+    fun `late result cannot repopulate an invalidated stream or displace a fresh URL`() = runBlocking {
+        val calls = AtomicInteger()
+        val firstStarted = CountDownLatch(1)
+        val finishFirst = CountDownLatch(1)
+        val coordinator = YonsoundStreamCoordinator(
+            resolver = YonsoundStreamResolver(cipher = fakeCipher, playerFetcher = { _, _, _ ->
+                val call = calls.incrementAndGet()
+                if (call == 1) {
+                    firstStarted.countDown()
+                    check(finishFirst.await(5, TimeUnit.SECONDS))
+                }
+                okJson("https://cdn.example.test/$call")
+            })
+        )
+        val id = "stream12345"
+        val first = async(start = CoroutineStart.UNDISPATCHED) { coordinator.resolveStream(id, AudioQuality.HIGH) }
+        try {
+            assertTrue(firstStarted.await(5, TimeUnit.SECONDS))
+            coordinator.invalidateTrack(id)
+            assertEquals("https://cdn.example.test/2", coordinator.resolveStream(id, AudioQuality.HIGH).url)
+        } finally {
+            finishFirst.countDown()
+        }
+        assertEquals("https://cdn.example.test/1", first.await().url)
+        assertEquals("https://cdn.example.test/2", coordinator.resolveStream(id, AudioQuality.HIGH).url)
+        assertEquals(2, calls.get())
+    }
+
+    @Test
+    fun `interactive timeout leaves shared prefetch alive for another listener`() = runBlocking {
+        val calls = AtomicInteger()
+        val release = CountDownLatch(1)
+        val coordinator = YonsoundStreamCoordinator(
+            interactiveBudgetMs = 100L,
+            resolver = YonsoundStreamResolver(cipher = fakeCipher, playerFetcher = { _, _, _ ->
+                calls.incrementAndGet()
+                check(release.await(5, TimeUnit.SECONDS))
+                okJson("https://cdn.example.test/audio")
+            })
+        )
+        val id = "stream12345"
+        coordinator.prefetchStream(id, AudioQuality.HIGH)
+        val listener = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.resolveStream(id, AudioQuality.HIGH, interactive = false)
+        }
+        try {
+            val result = runCatching { coordinator.resolveStream(id, AudioQuality.HIGH) }
+            assertTrue(result.exceptionOrNull() is SocketTimeoutException)
+        } finally {
+            release.countDown()
+        }
+        assertEquals("https://cdn.example.test/audio", listener.await().url)
+        assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun `interrupted speculative probe can be retried without marking a provider failure`() {
+        var now = 0L
+        val circuit = ClientCircuitBreaker(failureThreshold = 1, openDurationMs = 10L, clockMs = { now })
+        circuit.recordFailure("client")
+        now = 10L
+        assertTrue(circuit.allowAttempt("client"))
+        assertThrows(InterruptedException::class.java) {
+            circuit.rethrowCancellation("client", InterruptedException())
+        }
+        assertEquals(0L to 1L, circuit.totals("client"))
+        assertTrue(circuit.allowAttempt("client"))
+    }
+
+    @Test
+    fun `replacing the queue cancels only unclaimed speculative work`() = runBlocking {
+        val started = CountDownLatch(2)
+        val cancelled = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val coordinator = YonsoundStreamCoordinator(
+            resolver = YonsoundStreamResolver(cipher = fakeCipher, playerFetcher = { _, id, _ ->
+                started.countDown()
+                try {
+                    check(release.await(5, TimeUnit.SECONDS))
+                } catch (error: InterruptedException) {
+                    if (id == "obsolete") cancelled.countDown()
+                    throw error
+                }
+                okJson("https://cdn.example.test/$id")
+            })
+        )
+        coordinator.prefetchStream("obsolete", AudioQuality.HIGH)
+        coordinator.prefetchStream("shared", AudioQuality.HIGH)
+        val listener = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.resolveStream("shared", AudioQuality.HIGH)
+        }
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            coordinator.retainPrefetches(emptySet())
+            assertTrue(cancelled.await(5, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+        }
+        assertEquals("shared", listener.await().trackId)
+        assertEquals("obsolete", coordinator.resolveStream("obsolete", AudioQuality.HIGH).trackId)
+    }
+
+    @Test
+    fun `speculation is bounded without blocking explicit play`() = runBlocking {
+        val calls = AtomicInteger()
+        val started = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        val coordinator = YonsoundStreamCoordinator(
+            resolver = YonsoundStreamResolver(cipher = fakeCipher, playerFetcher = { _, id, _ ->
+                calls.incrementAndGet()
+                if (id.startsWith("queued")) {
+                    started.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+                okJson("https://cdn.example.test/$id")
+            })
+        )
+        try {
+            repeat(20) { coordinator.prefetchStream("queued$it", AudioQuality.HIGH) }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            assertEquals("playing", coordinator.resolveStream("playing", AudioQuality.HIGH).trackId)
+        } finally {
+            release.countDown()
+        }
+        repeat(2) { coordinator.resolveStream("queued$it", AudioQuality.HIGH) }
+        assertEquals(3, calls.get())
+    }
 
     @Test
     fun `excluded client recovers automatically after TTL expires`() = runBlocking {

@@ -143,9 +143,9 @@ internal fun VinylNowPlayingScreen(
     onAddToPlaylist: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenAudioControls: () -> Unit,
-    onPlayQueueIndex: (Int) -> Unit,
-    onMoveQueueIndex: (Int, Int) -> Unit = { _, _ -> },
-    onRemoveQueueIndex: (Int) -> Unit,
+    onPlayQueueRow: (String) -> Unit,
+    onMoveQueueRow: (String, String) -> Unit = { _, _ -> },
+    onRemoveQueueRow: (String) -> Unit,
     onPlayNextInQueue: (TrackItem) -> Unit = {},
     onAddToPlaylistTrack: (TrackItem) -> Unit = { onAddToPlaylist() },
     onOpenArtist: (String, String?) -> Unit = { _, _ -> },
@@ -154,7 +154,7 @@ internal fun VinylNowPlayingScreen(
     onSelectQueueMoodChip: (QueueMoodChip) -> Unit = {},
     onClearQueue: () -> Unit,
     onShowTrackInfo: ((TrackItem) -> Unit)? = null,
-    onUndoRemoveFromQueue: ((TrackItem, Int) -> Unit)? = null
+    onUndoRemoveFromQueue: (String) -> Unit = {}
 ) {
     val strings = LocalYonsoundStrings.current
     val haptics = LocalHapticFeedback.current
@@ -812,9 +812,9 @@ internal fun VinylNowPlayingScreen(
                                             onClearQueue = onClearQueue,
                                             onSelectMood = onSelectMood,
                                             onSelectQueueMoodChip = onSelectQueueMoodChip,
-                                            onPlayQueueIndex = onPlayQueueIndex,
-                                            onMoveQueueIndex = onMoveQueueIndex,
-                                            onRemoveQueueIndex = onRemoveQueueIndex,
+                                            onPlayQueueRow = onPlayQueueRow,
+                                            onMoveQueueRow = onMoveQueueRow,
+                                            onRemoveQueueRow = onRemoveQueueRow,
                                             onPlayNextInQueue = onPlayNextInQueue,
                                             onAddToPlaylistTrack = onAddToPlaylistTrack,
                                             onOpenArtist = onOpenArtist,

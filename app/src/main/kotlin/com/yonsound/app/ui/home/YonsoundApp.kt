@@ -31,11 +31,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import com.yonsound.app.state.SearchTab
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -101,15 +100,13 @@ internal fun YonsoundApp(
     val albumCatalog by viewModel.albumCatalog.collectAsStateWithLifecycle()
 
     val exploreListState = rememberLazyListState()
-    val searchResultsListState = rememberLazyListState()
-    val searchTerm = query.trim()
-    var previousSearchTerm by rememberSaveable { mutableStateOf(searchTerm) }
-    LaunchedEffect(searchTerm, searchTab) {
-        if (previousSearchTerm != searchTerm) {
-            searchResultsListState.scrollToItem(0)
-            previousSearchTerm = searchTerm
-        }
+    // The two lists coexist during the discovery/results transition. Keep scroll per filter
+    // for the current query only, even while a detail page is covering Search.
+    val discoverListState = rememberLazyListState()
+    val searchLists = key(query.trim()) {
+        SearchTab.entries.map { rememberLazyListState() }
     }
+    val searchResultsListState = searchLists[searchTab.ordinal]
 
     val homeRecs by viewModel.homeRecs.collectAsStateWithLifecycle()
     val homeLoading by viewModel.homeLoading.collectAsStateWithLifecycle()
@@ -270,6 +267,20 @@ internal fun YonsoundApp(
             artistCatalog = artistCatalog,
             albumCatalog = albumCatalog
         )
+        val selectTab: (YonsoundTab) -> Unit = { tab ->
+            // A second tap at the root scrolls up. Returning from details preserves the old position.
+            if (tab == uiState.currentTab && !uiState.activeRoute(artistCatalog, albumCatalog).isDetail) {
+                when (tab) {
+                    YonsoundTab.HOME -> exploreListState.requestScrollToItem(0)
+                    YonsoundTab.SEARCH -> {
+                        val list = if (query.isBlank()) discoverListState else searchResultsListState
+                        list.requestScrollToItem(0)
+                    }
+                    YonsoundTab.LIBRARY -> Unit
+                }
+            }
+            uiState.selectTab(tab)
+        }
         val openRewindStory: () -> Unit = {
             uiState.selectedRewindPeriod = when {
                 !rewindMonthSummary.isEmpty -> RewindPeriod.THIS_MONTH
@@ -295,11 +306,9 @@ internal fun YonsoundApp(
                     YonsoundNavigationRail(
                         currentTab = uiState.currentTab,
                         showSettingsPage = uiState.showSettingsPage,
-                        onSelectTab = uiState::selectTab,
+                        onSelectTab = selectTab,
                         onSelectSettings = {
-                            viewModel.closeAlbum()
-                            viewModel.closeArtist()
-                            uiState.currentTab = YonsoundTab.HOME
+                            uiState.selectTab(YonsoundTab.HOME)
                             uiState.showSettingsPage = true
                         }
                     )
@@ -332,7 +341,7 @@ internal fun YonsoundApp(
                             sideNavigation = sideNavigation,
                             currentTab = uiState.currentTab,
                             dockState = dockState,
-                            onSelectTab = uiState::selectTab,
+                            onSelectTab = selectTab,
                             onOpenPlayer = { uiState.showNowPlaying = true },
                             onPrevious = viewModel::skipPrevious,
                             onTogglePlay = viewModel::togglePlayPause,
@@ -354,6 +363,7 @@ internal fun YonsoundApp(
                         listeningHistory = listeningHistory,
                         exploreListState = exploreListState,
                         searchResultsListState = searchResultsListState,
+                        discoverListState = discoverListState,
                         query = query,
                         searchTab = searchTab,
                         results = results,

@@ -106,7 +106,8 @@ object QueueSafetyFilter {
         seed: QueueTrack,
         candidates: List<QueueTrack>,
         excludedTracks: List<QueueTrack> = emptyList(),
-        excludedIds: Set<String> = emptySet()
+        excludedIds: Set<String> = emptySet(),
+        excludedFingerprints: Set<Pair<String, String>> = emptySet()
     ): List<QueueTrack> {
         val seedText = normalize("${seed.title} ${seed.artist}")
         val seedAllowsKids = kidsPattern.containsMatchIn(seedText)
@@ -121,6 +122,7 @@ object QueueSafetyFilter {
             excludedTracks.forEach { add(it.id) }
         }
         val blockedFingerprints = HashSet<Pair<String, String>>(excludedTracks.size + 1).apply {
+            addAll(excludedFingerprints)
             add(songFingerprint(seed))
             excludedTracks.forEach { add(songFingerprint(it)) }
         }

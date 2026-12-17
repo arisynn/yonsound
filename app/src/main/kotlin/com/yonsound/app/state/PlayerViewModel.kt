@@ -257,6 +257,10 @@ internal class PlayerViewModel(
         contextType: PlaybackContextType = PlaybackContextType.RADIO,
         contextTitle: String? = track.title
     ) = playbackController.play(track, queue, contextType, contextTitle)
+    // A search result is a single selection, independent of the visible sort and filter.
+    fun playSearchResult(track: TrackItem) =
+        playbackController.play(track, listOf(track), PlaybackContextType.SEARCH, track.title)
+
     fun playRewindSoundtrack(track: TrackItem) = playbackController.playRewindSoundtrack(track)
     fun stopRewindSoundtrack() = playbackController.stopRewindSoundtrack()
 
@@ -284,6 +288,7 @@ internal class PlayerViewModel(
     ) = playbackController.playQueue(queue, startIndex, shuffle, artistOnly, contextType, contextTitle)
     fun togglePlayPause() = playbackController.togglePlayPause()
     fun seekTo(positionMs: Long) = playbackController.seekTo(positionMs)
+    fun playQueueItem(index: Int, expectedTrackId: String) = playbackController.playQueueItem(index, expectedTrackId)
     fun skipNext() = playbackController.skipNext()
     fun skipPrevious() = playbackController.skipPrevious()
     fun addToQueue(track: TrackItem) = playbackController.addToQueue(track)
@@ -293,6 +298,11 @@ internal class PlayerViewModel(
     fun removeFromQueue(index: Int) = playbackController.removeFromQueue(index)
     fun undoRemoveFromQueue(track: TrackItem, originalIndex: Int) =
         playbackController.undoRemoveFromQueue(track, originalIndex)
+    fun playQueueItem(occurrenceId: String) = playbackController.playQueueItem(occurrenceId)
+    fun moveQueueItem(occurrenceId: String, targetOccurrenceId: String) =
+        playbackController.moveQueueItem(occurrenceId, targetOccurrenceId)
+    fun removeFromQueue(occurrenceId: String) = playbackController.removeFromQueue(occurrenceId)
+    fun restoreQueueItem(occurrenceId: String) = playbackController.restoreQueueItem(occurrenceId)
     fun clearQueue() = playbackController.clearQueue()
     fun toggleShuffle() = playbackController.toggleShuffle()
     fun cycleRepeatMode() = playbackController.cycleRepeatMode()

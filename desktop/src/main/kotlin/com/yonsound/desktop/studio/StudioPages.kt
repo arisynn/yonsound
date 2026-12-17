@@ -237,7 +237,7 @@ internal fun StudioSearch(query: String, result: StudioResults, ran: Boolean, bu
                 val tracks = if (filter == "Semua") result.tracks.take(8) else result.tracks
                 if (filter in listOf("Semua", "Lagu") && tracks.isNotEmpty()) {
                     if (filter == "Semua") item { Text("Lagu", style = MaterialTheme.typography.titleMedium) }
-                    items(tracks.size) { i -> StudioSong(tracks[i], i, { play(result.tracks, i) }, { queue(tracks[i]) }, { like(tracks[i]) }) }
+                    items(tracks.size) { i -> StudioSong(tracks[i], i, { play(listOf(tracks[i]), 0) }, { queue(tracks[i]) }, { like(tracks[i]) }) }
                 }
                 if (filter in listOf("Semua", "Artis") && result.artists.isNotEmpty()) {
                     if (filter == "Semua") item { Text("Artis", style = MaterialTheme.typography.titleMedium) }

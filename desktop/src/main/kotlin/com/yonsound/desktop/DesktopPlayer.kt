@@ -27,8 +27,10 @@ import javafx.scene.media.MediaPlayer
 import javafx.util.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal class DesktopPlayer(
     private val scope: CoroutineScope,
@@ -153,6 +155,8 @@ internal class DesktopPlayer(
                     } else {
                         ended = true
                         position.set(duration.get())
+                        // One last chance if the earlier refill ended during an outage.
+                        extendQueue(current, index)
                     }
                 }
                 player.setOnError {
@@ -236,18 +240,23 @@ internal class DesktopPlayer(
 
     fun move(from: Int, to: Int) {
         if (from !in queue.indices || to !in queue.indices || from == to) return
+        autoplayJob?.cancel()
         val updated = queue.toMutableList()
         autoplayIds.remove(queue[from].id)
         updated.add(to, updated.removeAt(from))
         index = queueIndexAfterMove(index, from, to)
         queue.setAll(updated)
+        track.value?.let { extendQueue(it, index) }
     }
 
     fun remove(at: Int) {
         if (at !in queue.indices || at == index) return
-        if (at > index && autoplayIds.remove(queue[at].id)) queueEngine.recordDismiss(queue[at].toQueueTrack())
+        autoplayJob?.cancel()
+        autoplayIds.remove(queue[at].id)
+        if (at > index) queueEngine.recordDismiss(queue[at].toQueueTrack())
         if (at < index) index--
         queue.removeAt(at)
+        track.value?.let { extendQueue(it, index) }
     }
 
     fun changeRadio() {
@@ -264,27 +273,34 @@ internal class DesktopPlayer(
         val seed = autoplaySeed?.takeIf { current.id in autoplayIds } ?: current
         autoplaySeed = seed
         val lib = library.state.value
-        val tasteProfile = YonsoundQueueAdapter.buildTasteProfile(lib, historyStore.events.value)
-        val context = QueueContext(
-            seedTrack = seed.toQueueTrack(),
-            currentTrack = current.toQueueTrack(),
-            sessionHistory = lib.recentTracks.take(20).map { it.toQueueTrack() },
-            currentQueue = queue.toList().map { it.toQueueTrack() },
-            activeMoodMode = QueueMoodMode.valueOf(mood.name),
-            continuationToken = autoplayContinuation,
-            automixPlaylistId = autoplayAutomixId,
-            tasteProfile = tasteProfile,
-            desiredCount = 8
-        )
+        val history = historyStore.events.value
+        val timeline = queue.toList()
+        val mode = QueueMoodMode.valueOf(mood.name)
+        val cursor = autoplayContinuation
+        val mixId = autoplayAutomixId
         autoplayJob = scope.launch {
-            val batch = queueEngine.nextBatch(context)
-            autoplayContinuation = batch.continuationToken
-            batch.automixPlaylistId?.let { autoplayAutomixId = it }
-            val existingIds = queue.mapTo(HashSet()) { it.id }
-            val recommendations = batch.tracks.map { it.toTrackItem() }.filter { it.id !in existingIds }
-            if (recommendations.isEmpty() || index != at || track.get()?.id != current.id) {
-                return@launch
+            // Keep JavaFX mutations on its application thread, and scoring off it.
+            val batch = withContext(Dispatchers.Default) {
+                val recent = lib.recentTracks.take(20)
+                val anchors = setOf(seed.id, current.id) + recent.take(3).map { it.id }
+                queueEngine.nextBatch(QueueContext(
+                    seedTrack = seed.toQueueTrack(),
+                    currentTrack = current.toQueueTrack(),
+                    sessionHistory = recent.asReversed().map { it.toQueueTrack() },
+                    currentQueue = timeline.map { it.toQueueTrack() },
+                    activeMoodMode = mode,
+                    continuationToken = cursor,
+                    automixPlaylistId = mixId,
+                    tasteProfile = YonsoundQueueAdapter.buildTasteProfile(lib, history, anchors = anchors),
+                    desiredCount = 8
+                ))
             }
+            if (!autoplay || index != at || track.get()?.id != current.id) return@launch
+            autoplayContinuation = batch.continuationToken
+            autoplayAutomixId = batch.automixPlaylistId
+            val existingIds = queue.mapTo(HashSet()) { it.id }
+            val recommendations = batch.tracks.map { it.toTrackItem() }.filter { existingIds.add(it.id) }
+            if (recommendations.isEmpty()) return@launch
             queue.addAll(recommendations)
             autoplayIds.addAll(recommendations.map { it.id })
             if (ended) playAt(index + 1)

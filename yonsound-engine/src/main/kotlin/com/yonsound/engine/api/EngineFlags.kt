@@ -55,7 +55,8 @@ data class EngineFlags(
     val activePlaybackBitrateKbps: Int? = null,
     val activePlaybackSampleRateHz: Int? = null,
     /** True if preferredQuality follows the network rather than a saved manual override. */
-    val automaticAudioQuality: Boolean = true
+    val automaticAudioQuality: Boolean = true,
+    val radioRefillFailed: Boolean = false
 ) {
     val isRadioActive: Boolean get() = autoplayEnabled
 }
@@ -111,7 +112,9 @@ data class PlaybackState(
     val currentIndex: Int = -1,
     val positionMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    /** Session-local row identities, aligned with queue. Never persisted or sent to providers. */
+    val queueOccurrenceIds: List<String?> = emptyList()
 )
 
 /**

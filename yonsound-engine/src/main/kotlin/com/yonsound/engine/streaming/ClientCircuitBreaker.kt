@@ -53,6 +53,17 @@ internal class ClientCircuitBreaker(
         }
     }
 
+    /** A cancelled prefetch is not evidence about the provider. Free its probe for real playback. */
+    fun rethrowCancellation(key: String, error: Throwable) {
+        if (error is InterruptedException || error is java.util.concurrent.CancellationException ||
+            Thread.currentThread().isInterrupted
+        ) {
+            synchronized(lock) { entries[key]?.halfOpenProbeInFlight = false }
+            if (error is InterruptedException || error is java.util.concurrent.CancellationException) throw error
+            throw InterruptedException("Stream lookup interrupted").apply { initCause(error) }
+        }
+    }
+
     fun recordSuccess(key: String) = synchronized(lock) {
         val entry = entries.getOrPut(key) { Entry() }
         entry.state = State.CLOSED

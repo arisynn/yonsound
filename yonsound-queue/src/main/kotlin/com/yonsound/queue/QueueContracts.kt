@@ -101,10 +101,12 @@ data class QueueContext(
     val hasPlaybackTrail: Boolean = false
 )
 
+internal fun QueueTrack.providerAnchor(): QueueTrack = copy(localUri = null, thumbnailUrl = null)
+
 /** Only the anchors, previous opt-outs and continuation hints are needed by catalog sources. */
 internal fun QueueContext.forProvider(): QueueContext = copy(
-    seedTrack = seedTrack.copy(localUri = null),
-    currentTrack = currentTrack.copy(localUri = null),
+    seedTrack = seedTrack.providerAnchor(),
+    currentTrack = currentTrack.providerAnchor(),
     sessionHistory = emptyList(),
     currentQueue = emptyList(),
     playlistContextTracks = emptyList(),

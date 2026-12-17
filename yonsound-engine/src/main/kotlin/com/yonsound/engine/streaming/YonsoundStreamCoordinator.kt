@@ -13,13 +13,16 @@ import com.yonsound.engine.network.Route
 import com.yonsound.engine.network.VisitorDataStore
 import com.yonsound.engine.session.YonsoundSession
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -31,7 +34,7 @@ import java.net.SocketTimeoutException
  * - Batas waktu total resolve: [interactiveBudgetMs] untuk jalur interaktif & [prefetchBudgetMs] untuk prefetch (F1).
  * - Exclusion klien dengan TTL [clientExclusionTtlMs] (default 15 menit) agar kegagalan sementara pulih otomatis (F2).
  * - Cooldown `preferAuth` dipersempit per lagu, bukan global, sehingga lagu lain tetap memakai klien anonim dulu (F4).
- * - Deduplikasi request in-flight & generasi cache saat config berubah.
+ * - Deduplikasi request in-flight dan pembatasan prefetch saat lagu sering dilewati.
  */
 internal class YonsoundStreamCoordinator(
     private val identities: IdentityRotator = IdentityRotator(),
@@ -61,7 +64,8 @@ internal class YonsoundStreamCoordinator(
     /** F4: trackId -> preferAuthUntilEpochMs (per-lagu, bukan global). */
     private val authPreferredByTrack = LinkedHashMap<String, Long>(32, 0.75f, true)
     private var streamCacheConfig: YouTubeClientConfig? = null
-    private var streamCacheGeneration = 0L
+    private var activePrefetches = 0
+    private val speculative = mutableSetOf<Deferred<ResolvedStream>>()
 
     /** Hanya menunda background prefetch sementara saat baru kena bot-check, tidak memaksa preferAuth global. */
     @Volatile
@@ -72,25 +76,52 @@ internal class YonsoundStreamCoordinator(
         quality: AudioQuality,
         interactive: Boolean = true
     ): ResolvedStream {
-        val key = trackId to quality
         val budgetMs = if (interactive) interactiveBudgetMs else prefetchBudgetMs
-        val pending = synchronized(inFlight) {
-            val config = ClientProfileConfigs.current
-            if (streamCacheConfig !== config) {
-                if (streamCacheConfig != null) {
-                    cache.clear()
-                    inFlight.clear()
-                    synchronized(failedClientsByTrack) { failedClientsByTrack.clear() }
-                    synchronized(authPreferredByTrack) { authPreferredByTrack.clear() }
-                }
-                streamCacheConfig = config
-                streamCacheGeneration++
+        val pending = checkNotNull(requestStream(trackId, quality, budgetMs, prefetchOnly = false))
+        // The shared job may be a longer-running prefetch. Each listener has its own
+        // budget and timing out one listener must not cancel another listener's work.
+        if (budgetMs <= 0L) return pending.await()
+        return withTimeoutOrNull(budgetMs) { pending.await() }
+            ?: throw SocketTimeoutException("Stream resolution budget exceeded")
+    }
+
+    fun prefetchStream(trackId: String, quality: AudioQuality) {
+        if (clockMs() < prefetchCooldownUntilMs) return
+        requestStream(trackId, quality, prefetchBudgetMs, prefetchOnly = true)
+    }
+
+    private fun requestStream(
+        trackId: String,
+        quality: AudioQuality,
+        budgetMs: Long,
+        prefetchOnly: Boolean
+    ): Deferred<ResolvedStream>? = synchronized(inFlight) {
+        val key = trackId to quality
+        val config = ClientProfileConfigs.current
+        if (streamCacheConfig !== config) {
+            if (streamCacheConfig != null) {
+                cache.clear()
+                inFlight.clear()
+                synchronized(failedClientsByTrack) { failedClientsByTrack.clear() }
+                synchronized(authPreferredByTrack) { authPreferredByTrack.clear() }
             }
-            val generation = streamCacheGeneration
-            cache.get(trackId, quality)?.let { return it }
-            inFlight[key]?.takeUnless { it.isCompleted } ?: resolutionScope.async(start = CoroutineStart.LAZY) {
-                val deadlineMs = computeDeadline(clockMs(), budgetMs)
-                val stream = if (sourceChain != null) {
+            streamCacheConfig = config
+        }
+        cache.get(trackId, quality)?.let { return CompletableDeferred(it) }
+        inFlight[key]?.takeUnless { it.isCompleted }?.let {
+            if (!prefetchOnly) speculative.remove(it)
+            return it
+        }
+
+        // Drop excess speculative work during rapid skips. Never queue a play command behind it.
+        if (prefetchOnly) {
+            if (activePrefetches >= MAX_PREFETCHES) return null
+            activePrefetches++
+        }
+        val request = resolutionScope.async(start = CoroutineStart.LAZY) {
+            val deadlineMs = computeDeadline(clockMs(), budgetMs)
+            val stream = runInterruptible {
+                if (sourceChain != null) {
                     sourceChain.resolveStream(
                         trackId = trackId,
                         quality = quality,
@@ -101,34 +132,47 @@ internal class YonsoundStreamCoordinator(
                 } else {
                     resolvePrimaryUncached(trackId, quality, config, deadlineMs)
                 }
-                stream.also { resolved ->
-                    synchronized(inFlight) {
-                        if (streamCacheGeneration == generation) cache.put(quality, resolved)
-                    }
+            }
+            synchronized(inFlight) {
+                // An invalidated request may finish after a new one for the same key.
+                // Local paths have no URL expiry and must be checked again after file deletion.
+                if (inFlight[key] === coroutineContext.job &&
+                    stream.sourceClient != LocalFallbackStreamSource.OFFLINE_DOWNLOAD_SOURCE_ID &&
+                    stream.sourceClient != LocalFallbackStreamSource.SOURCE_ID
+                ) cache.put(quality, stream)
+            }
+            stream
+        }
+        inFlight[key] = request
+        if (prefetchOnly) speculative.add(request)
+        request.invokeOnCompletion {
+            synchronized(inFlight) {
+                if (prefetchOnly) {
+                    activePrefetches--
+                    speculative.remove(request)
                 }
-            }.also { request ->
-                inFlight[key] = request
-                request.invokeOnCompletion {
-                    synchronized(inFlight) {
-                        if (inFlight[key] === request) inFlight.remove(key)
-                    }
-                }
-                request.start()
+                if (inFlight[key] === request) inFlight.remove(key)
             }
         }
-        return pending.await()
+        request.start()
+        request
     }
 
-    fun prefetchStream(trackId: String, quality: AudioQuality) {
-        if (clockMs() < prefetchCooldownUntilMs) return
-        if (cache.get(trackId, quality) != null) return
-        resolutionScope.launch {
-            runCatching { resolveStream(trackId, quality, interactive = false) }
+    internal fun retainPrefetches(trackIds: Set<String>) {
+        // Detach before cancelling. A new interactive request must never inherit the cancelled job.
+        val obsolete = synchronized(inFlight) {
+            val removed = inFlight.filter { (key, job) -> key.first !in trackIds && job in speculative }
+            removed.keys.forEach(inFlight::remove)
+            removed.values
         }
+        obsolete.forEach { it.cancel() }
     }
 
     internal fun invalidateTrack(trackId: String) {
-        cache.invalidate(trackId)
+        synchronized(inFlight) {
+            inFlight.keys.removeAll { it.first == trackId }
+            cache.invalidate(trackId)
+        }
     }
 
     internal fun invalidate(quality: AudioQuality, expired: ResolvedStream) {
@@ -250,7 +294,7 @@ internal class YonsoundStreamCoordinator(
         return try {
             attempt(session)
         } catch (error: Exception) {
-            val handledAbove = error is CancellationException || error is IOException ||
+            val handledAbove = error is CancellationException || error is InterruptedException || error is IOException ||
                 error is StreamRateLimitedException || error is StreamSignInRequiredException
             if (session == null || handledAbove || clockMs() >= deadlineMs) throw error
             try {
@@ -287,6 +331,7 @@ internal class YonsoundStreamCoordinator(
         internal const val PREFETCH_BUDGET_MS = 20_000L
         internal const val CLIENT_EXCLUSION_TTL_MS = 15L * 60L * 1000L
 
+        private const val MAX_PREFETCHES = 2
         private const val DEFAULT_STREAM_TTL_MS = 15L * 60L * 1000L
         private const val EXPIRY_MARGIN_MS = 30_000L
         private const val BOT_CHECK_COOLDOWN_MS = 5L * 60L * 1000L

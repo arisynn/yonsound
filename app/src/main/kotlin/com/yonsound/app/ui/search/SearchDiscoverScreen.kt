@@ -26,6 +26,7 @@ import com.yonsound.app.ui.theme.liquidGlass
 import com.yonsound.app.ui.theme.pressBounceClickable
 import com.yonsound.app.ui.theme.pressBounceScale
 import com.yonsound.app.ui.theme.rememberGlassPalette
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -165,6 +166,8 @@ internal fun SearchDiscoverScreen(
     discoverLoading: Boolean,
     layout: YonsoundLayoutSpec,
     listState: LazyListState,
+    discoverListState: LazyListState,
+    handleBack: Boolean,
     activeTrackId: String?,
     likedIds: Set<String>,
     onQueryChange: (String) -> Unit,
@@ -174,7 +177,9 @@ internal fun SearchDiscoverScreen(
     onOpenArtist: (ArtistItem) -> Unit,
     onOpenAlbum: (AlbumItem) -> Unit,
     onPlayMix: (SmartMix) -> Unit,
-    onPlayTrack: (TrackItem, List<TrackItem>) -> Unit,
+    onPlaySearchResult: (TrackItem) -> Unit,
+    onPlayHotSong: (TrackItem) -> Unit,
+    onPlayChartTrack: (TrackItem, ChartPlaylist) -> Unit,
     onToggleLike: (TrackItem) -> Unit,
     onAddToQueue: (TrackItem) -> Unit,
     onPlayNext: (TrackItem) -> Unit,
@@ -192,7 +197,6 @@ internal fun SearchDiscoverScreen(
     loadingChartId: String? = null,
     onSelectChart: (String) -> Unit = {},
     onOpenChartDetail: (ChartPlaylist) -> Unit = {},
-    onPlayChartTrack: (TrackItem, ChartPlaylist) -> Unit = { track, chart -> onPlayTrack(track, chart.tracks) },
     onTrackInfo: ((TrackItem) -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
@@ -206,6 +210,12 @@ internal fun SearchDiscoverScreen(
     var localInfoTrack by remember { mutableStateOf<TrackItem?>(null) }
     val handleTrackInfo: (TrackItem) -> Unit = { track ->
         if (onTrackInfo != null) onTrackInfo(track) else localInfoTrack = track
+    }
+    val playResult: (TrackItem) -> Unit = { track ->
+        suggestionsDismissed = true
+        focusManager.clearFocus()
+        keyboard?.hide()
+        onPlaySearchResult(track)
     }
     val isSearchingMode = query.isNotBlank()
     val trimmedQuery = query.trim()
@@ -280,6 +290,12 @@ internal fun SearchDiscoverScreen(
     val showAutocompleteCard = searchFocused &&
         !suggestionsDismissed &&
         (matchingHistory.isNotEmpty() || filteredSuggestions.isNotEmpty())
+
+    BackHandler(enabled = handleBack && searchFocused) {
+        suggestionsDismissed = true
+        keyboard?.hide()
+        focusManager.clearFocus()
+    }
 
     val addMode = LocalPlaylistAddMode.current
 
@@ -485,7 +501,7 @@ internal fun SearchDiscoverScreen(
                     discoverFeed.moodsAndGenres.isNotEmpty()
 
                 LazyColumn(
-                    state = listState,
+                    state = discoverListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -667,7 +683,7 @@ internal fun SearchDiscoverScreen(
                                                     track = track,
                                                     isPlaying = track.id == activeTrackId,
                                                     isLiked = track.id in likedIds,
-                                                    onClick = { onPlayTrack(track, discoverFeed.hotSongs) },
+                                                    onClick = { onPlayHotSong(track) },
                                                     onToggleLike = { onToggleLike(track) },
                                                     onAddToQueue = { onAddToQueue(track) },
                                                     onPlayNext = { onPlayNext(track) },
@@ -863,13 +879,7 @@ internal fun SearchDiscoverScreen(
                                         SearchTopResultCard(
                                             topResult = topResult,
                                             palette = palette,
-                                            onPlayTrack = { track ->
-                                                suggestionsDismissed = true
-                                                focusManager.clearFocus()
-                                                keyboard?.hide()
-                                                val queue = listOf(track) + sortedResultTracks.filterNot { it.id == track.id }
-                                                onPlayTrack(track, queue)
-                                            },
+                                            onPlayTrack = playResult,
                                             onOpenArtist = { artist ->
                                                 suggestionsDismissed = true
                                                 focusManager.clearFocus()
@@ -914,12 +924,7 @@ internal fun SearchDiscoverScreen(
                                                     track = track,
                                                     isPlaying = track.id == activeTrackId,
                                                     isLiked = track.id in likedIds,
-                                                    onClick = {
-                                                        suggestionsDismissed = true
-                                                        focusManager.clearFocus()
-                                                        keyboard?.hide()
-                                                        onPlayTrack(track, localFuzzyTracks)
-                                                    },
+                                                    onClick = { playResult(track) },
                                                     onToggleLike = { onToggleLike(track) },
                                                     onAddToQueue = { onAddToQueue(track) },
                                                     onPlayNext = { onPlayNext(track) },
@@ -1005,7 +1010,7 @@ internal fun SearchDiscoverScreen(
                                                     track = track,
                                                     isPlaying = track.id == activeTrackId,
                                                     isLiked = track.id in likedIds,
-                                                    onClick = { onPlayTrack(track, sortedResultTracks) },
+                                                    onClick = { playResult(track) },
                                                     onToggleLike = { onToggleLike(track) },
                                                     onAddToQueue = { onAddToQueue(track) },
                                                     onPlayNext = { onPlayNext(track) },
@@ -1079,7 +1084,7 @@ internal fun SearchDiscoverScreen(
                                                 track = track,
                                                 isPlaying = track.id == activeTrackId,
                                                 isLiked = track.id in likedIds,
-                                                onClick = { onPlayTrack(track, sortedResultTracks) },
+                                                onClick = { playResult(track) },
                                                 onToggleLike = { onToggleLike(track) },
                                                 onAddToQueue = { onAddToQueue(track) },
                                                 onPlayNext = { onPlayNext(track) },

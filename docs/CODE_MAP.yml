@@ -25,7 +25,7 @@ modules:
           YonsoundApp.kt: "Top-level Compose shell wiring state collections, launchers, scaffold, overlays"
           AppNavigationState.kt: "YonsoundTab, YonsoundRouteKey, LIKED_PLAYLIST_ID, YonsoundUiState, BackHandler"
           BottomDockCoordinator.kt: "YonsoundNavigationRail, scroll-reactive dock collapse/expand, YonsoundBottomDockBar"
-          AppRouteContentHost.kt: "AnimatedContent route host for tabs + detail screens"
+          AppRouteContentHost.kt: "AnimatedContent route host with saved Library and Search tab state"
           AppOverlaysAndDialogs.kt: "NowPlaying overlay, queue/audio/playlist/folder sheets, text/sleep/login dialogs, Splash"
           HomeScreen.kt: "Home feed (Mix For You, Recent, Quick Picks, Albums, Pinned)"
           PlaylistDetailScreen.kt: "Playlist, Mix, Chart, and Liked tracklist detail view"
@@ -35,7 +35,7 @@ modules:
           VinylPlayerScreen.kt: "VinylNowPlayingScreen orchestrator (190ms touchdown trigger, AOD dim, nested-scroll morph)"
           VinylPlayerThemeAndHelpers.kt: "BlueMistPlayerColors, NowPlayingPanel, resolvePlaybackContextLabel, AmbientWindowEffect"
           VinylPlayerHeaderAndControls.kt: "Morphing top header, action pills row, wavy seek bar & transport controls"
-          VinylQueuePanel.kt: "Autoplay switch, radio mood chips, drag-reorder queue, swipe-to-remove + Undo banner"
+          VinylQueuePanel.kt: "Autoplay progress and mood chips, per-occurrence drag, swipe-to-remove and undo"
           VinylLyricShareOverlays.kt: "Contiguous lyric-line picker & 12-swatch share card overlay"
           VinylTurntableHero.kt: "Spinning vinyl platter, tonearm, swipe track navigation"
           TurntableControls.kt: "Hardware-synced STREAM_MUSIC TurntableVolumeFader & ActionPillButton"
@@ -58,7 +58,7 @@ modules:
       ui/search:
         description: "Search bar, suggestions, global charts & discover sections"
         files:
-          SearchDiscoverScreen.kt: "Search input, filter tabs, sort options, top result"
+          SearchDiscoverScreen.kt: "Search input, filters, sorting and single-track selection for local and online results"
           GlobalChartsSection.kt: "Country/Global charts carousel"
           SearchCards.kt: "Search result tiles"
       ui/detail:
@@ -146,11 +146,13 @@ modules:
         - "YonsoundDataSource.kt: Custom Media3 DataSource resolving/refreshing expired stream URLs"
         - "MediaSessionCallbackHandler.kt: MediaLibrarySession custom commands & Browse tree"
         - "MediaServiceAudioEffects.kt: AudioEffect/LoudnessEnhancer/Equalizer hardware binding"
-        - "YonsoundPlayback.kt: ExoPlayer lifecycle, state emission, skip/seek/shuffle/repeat"
-        - "AutoplayQueueCoordinator.kt: Queue & smart radio continuation orchestration"
+        - "YonsoundPlayback.kt: Media3 lifecycle, in-place queue selection, batch append and transport controls"
+        - "LatestPlaybackSelection.kt: Cancel superseded play requests while preserving shared controller initialization"
+        - "AutoplayQueueCoordinator.kt: Smart radio refill, search seeds, last-song retry and removal of generated items"
+        - "RefillRecovery.kt: One retry after validated network recovery for an interrupted refill"
         - "PlaybackEffectsController.kt: Quality, speed, crossfade, skip-silence, EQ state control"
         - "PlaybackMediaMapper.kt: TrackItem <-> MediaItem mapping"
-        - "PlaybackSessionPersistence.kt: Playback session save/restore coordinator"
+        - "PlaybackSessionPersistence.kt: Bounded session save/restore, per-row origins and standalone autoplay preference"
       catalog_and_radio:
         - "YonsoundCatalogClient.kt: InnerTube search, artist/album/playlist HTTP calls + Companion test delegators"
         - "DiscoveryRanking.kt: Pure-JVM bridge delegating discovery ranking to yonsound-queue"
@@ -188,13 +190,15 @@ modules:
       studio/StudioRender.kt: "Offscreen ImageComposeScene preview/smoke renderer"
 
   yonsound-queue:
-    role: "Pure-JVM queue recommendation & multi-provider reranking engine (runtime behavior unchanged)"
+    role: "Pure-JVM queue recommendations, multi-provider reranking and timeline decisions"
     package_root: "com.yonsound.queue"
     additional_files:
+      - "DefaultQueueRecommendationEngine.kt: Bounded provider requests, continuation recovery and session exclusions"
+      - "QueueSafetyFilter.kt: Candidate validation and song fingerprints"
       - "CancellableCatalogCall.kt: Cancellable OkHttp enqueue helper for catalog calls"
       - "LocalAffinity.kt: Saturated session/history affinity scoring & discovery reranking"
       - "PlaybackPreferenceModel.kt: Unified listening preference signal decay & scoring model"
-      - "QueueDecision.kt: Per-occurrence queue origin (AUTOPLAY/MANUAL/CONTEXT) & refresh decisions"
+      - "QueueDecision.kt: Per-occurrence queue origin, retained manual search tail, undo and refresh decisions"
 
 invariants:
   android_manifest_fqcns:

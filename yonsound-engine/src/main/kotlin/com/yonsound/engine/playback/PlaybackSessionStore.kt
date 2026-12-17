@@ -2,6 +2,7 @@ package com.yonsound.engine.playback
 
 import com.yonsound.engine.api.DiagnosticOperation
 import com.yonsound.engine.api.PlaybackContextType
+import com.yonsound.engine.api.RadioMood
 import com.yonsound.engine.api.RepeatMode
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.core.YonsoundDiagnostics
@@ -29,7 +30,9 @@ data class PlaybackSessionSnapshot(
     /** Optional version-1 extension. Legacy queues have no proven automatic ownership. */
     val autoplayIds: Set<String> = emptySet(),
     /** Optional version-1 provenance by queue occurrence, rather than song ID. */
-    val queueOrigins: List<QueueOrigin> = emptyList()
+    val queueOrigins: List<QueueOrigin> = emptyList(),
+    val standaloneAutoplay: Boolean? = null,
+    val radioMood: RadioMood = RadioMood.MATCH
 )
 
 /**
@@ -47,13 +50,8 @@ internal class PlaybackSessionStore(
             return
         }
         val safeCenter = snapshot.currentIndex.coerceIn(0, snapshot.queue.lastIndex)
-        val start = if (snapshot.queue.size > MAX_PERSISTED_QUEUE) {
-            (safeCenter - MAX_PERSISTED_QUEUE / 4).coerceAtLeast(0)
-        } else {
-            0
-        }
-        val end = (start + MAX_PERSISTED_QUEUE).coerceAtMost(snapshot.queue.size)
-        val adjustedIndex = safeCenter - start
+        val window = queueWindow(snapshot.queue.size, safeCenter)
+        val adjustedIndex = safeCenter - window.first
 
         runCatching {
             file.parentFile?.mkdirs()
@@ -71,9 +69,11 @@ internal class PlaybackSessionStore(
                 put("repeatMode", snapshot.repeatMode.name)
                 put("shuffleEnabled", snapshot.shuffleEnabled)
                 put("autoplayEnabled", snapshot.autoplayEnabled)
+                snapshot.standaloneAutoplay?.let { put("standaloneAutoplay", it) }
+                put("radioMood", snapshot.radioMood.name)
                 put("savedAtEpochMs", snapshot.savedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis())
                 put("queue", JSONArray().apply {
-                    for (index in start until end) {
+                    for (index in window) {
                         val track = snapshot.queue[index]
                         val origin = snapshot.queueOrigins.getOrNull(index) ?: if (track.id in snapshot.autoplayIds) {
                             QueueOrigin.AUTOPLAY
@@ -144,7 +144,9 @@ internal class PlaybackSessionStore(
                 savedAtEpochMs = root.optLong("savedAtEpochMs", 0L),
                 autoplayIds = queue.indices.filter { queueOrigins[it] == QueueOrigin.AUTOPLAY }
                     .mapTo(HashSet()) { queue[it].id },
-                queueOrigins = queueOrigins
+                queueOrigins = queueOrigins,
+                standaloneAutoplay = root.opt("standaloneAutoplay") as? Boolean,
+                radioMood = RadioMood.entries.firstOrNull { it.name == root.optString("radioMood") } ?: RadioMood.MATCH
             )
         }.onFailure {
             YonsoundDiagnostics.failure(DiagnosticOperation.LOCAL_LIBRARY, it)
@@ -197,5 +199,12 @@ internal class PlaybackSessionStore(
         const val DEFAULT_FILE_NAME = "last_playback_session.json"
         const val SCHEMA_VERSION = 1
         const val MAX_PERSISTED_QUEUE = 300
+
+        /** Prefer upcoming songs. Near the end, use the spare capacity for playback history. */
+        fun queueWindow(size: Int, current: Int): IntRange {
+            if (size <= MAX_PERSISTED_QUEUE) return 0 until size
+            val start = (current - MAX_PERSISTED_QUEUE / 4).coerceIn(0, size - MAX_PERSISTED_QUEUE)
+            return start until start + MAX_PERSISTED_QUEUE
+        }
     }
 }

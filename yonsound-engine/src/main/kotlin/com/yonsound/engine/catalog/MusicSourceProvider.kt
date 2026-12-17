@@ -49,6 +49,8 @@ interface MusicSourceProvider {
         throw UnsupportedOperationException("Public playlist import not supported")
 
     fun prefetchStream(trackId: String, quality: AudioQuality) = Unit
+    /** Cancel speculative URL lookups that left the playback window. Never cancel a listener. */
+    fun retainStreamPrefetches(trackIds: Set<String>) = Unit
     fun invalidateStream(quality: AudioQuality, expired: ResolvedStream) = Unit
     fun invalidateTrackStream(trackId: String) = Unit
     fun streamSourceHealth(): List<StreamSourceHealth> = emptyList()

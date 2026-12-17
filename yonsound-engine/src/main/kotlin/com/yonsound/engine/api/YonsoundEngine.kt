@@ -85,11 +85,19 @@ interface YonsoundEngine {
 
     fun skipNext()
     fun skipPrevious()
+    /** Seek within the existing timeline. Ignore taps whose row has since changed. */
+    fun playQueueItem(index: Int, expectedTrackId: String)
     fun addToQueue(track: TrackItem)
+    fun addTracksToQueue(tracks: List<TrackItem>) = tracks.forEach(::addToQueue)
     fun playNextInQueue(track: TrackItem) = addToQueue(track)
     fun moveQueueItem(fromIndex: Int, toIndex: Int) = Unit
     fun removeFromQueue(index: Int)
     fun restoreQueueItem(track: TrackItem, originalIndex: Int) = Unit
+    /** Resolve the exact occurrence against the current timeline. Stale IDs are ignored. */
+    fun playQueueItem(occurrenceId: String) = Unit
+    fun moveQueueItem(occurrenceId: String, targetOccurrenceId: String) = Unit
+    fun removeFromQueue(occurrenceId: String) = Unit
+    fun restoreQueueItem(occurrenceId: String) = Unit
     fun clearQueue()
 
     fun setShuffle(enabled: Boolean)

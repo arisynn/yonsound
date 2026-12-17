@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import coil.imageLoader
@@ -79,6 +80,7 @@ internal fun AppRouteContentHost(
     listeningHistory: List<ListeningEvent>,
     exploreListState: LazyListState,
     searchResultsListState: LazyListState,
+    discoverListState: LazyListState,
     query: String,
     searchTab: SearchTab,
     results: CatalogState,
@@ -118,6 +120,7 @@ internal fun AppRouteContentHost(
     val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
 
+    val tabState = rememberSaveableStateHolder()
     Box(Modifier.fillMaxSize().padding(innerPadding)) {
         AnimatedContent(
             targetState = activeRoute,
@@ -246,87 +249,75 @@ internal fun AppRouteContentHost(
                     )
                 }
 
-                YonsoundRouteKey.Library -> LibraryRouteContent(
-                    library = library,
-                    auth = auth,
-                    listeningHistory = listeningHistory,
-                    layout = layout,
-                    activeTrackId = playback.currentTrack?.id,
-                    likedIds = likedIds,
-                    localAudio = localAudio,
-                    offlineDownloads = offlineDownloads,
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    openRewindStory = openRewindStory,
-                    onLaunchImportPlaylistFile = onLaunchImportPlaylistFile,
-                    onLaunchExportBackup = onLaunchExportBackup,
-                    onLaunchRestoreBackup = onLaunchRestoreBackup
-                )
+                YonsoundRouteKey.Library -> tabState.SaveableStateProvider("Library") {
+                    LibraryRouteContent(
+                        library = library,
+                        auth = auth,
+                        listeningHistory = listeningHistory,
+                        layout = layout,
+                        activeTrackId = playback.currentTrack?.id,
+                        likedIds = likedIds,
+                        localAudio = localAudio,
+                        offlineDownloads = offlineDownloads,
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        openRewindStory = openRewindStory,
+                        onLaunchImportPlaylistFile = onLaunchImportPlaylistFile,
+                        onLaunchExportBackup = onLaunchExportBackup,
+                        onLaunchRestoreBackup = onLaunchRestoreBackup
+                    )
+                }
 
-                YonsoundRouteKey.Search -> SearchDiscoverScreen(
-                    query = query,
-                    searchTab = searchTab,
-                    results = results,
-                    discoverFeed = discoverFeed,
-                    discoverLoading = discoverLoading,
-                    layout = layout,
-                    listState = searchResultsListState,
-                    activeTrackId = playback.currentTrack?.id,
-                    likedIds = likedIds,
-                    onQueryChange = viewModel::changeQuery,
-                    onSelectSearchTab = viewModel::selectSearchTab,
-                    onRetrySearch = viewModel::retrySearch,
-                    onRefreshDiscover = { viewModel.refreshDiscoverFeed(force = true) },
-                    onOpenArtist = viewModel::openArtist,
-                    onOpenAlbum = viewModel::openAlbum,
-                    onPlayMix = { mix -> uiState.openedMixId = mix.id },
-                    onPlayTrack = { track, queue ->
-                        val chartMatch = discoverFeed.globalCharts.firstOrNull {
-                            it.tracks === queue || (it.tracks.isNotEmpty() && it.tracks == queue)
-                        }
-                        if (chartMatch != null) {
+                YonsoundRouteKey.Search -> tabState.SaveableStateProvider("Search") {
+                    SearchDiscoverScreen(
+                        query = query,
+                        searchTab = searchTab,
+                        results = results,
+                        discoverFeed = discoverFeed,
+                        discoverLoading = discoverLoading,
+                        layout = layout,
+                        listState = searchResultsListState,
+                        discoverListState = discoverListState,
+                        handleBack = route == activeRoute && !uiState.hasModalBlurOverlay(playback.currentTrack != null),
+                        activeTrackId = playback.currentTrack?.id,
+                        likedIds = likedIds,
+                        onQueryChange = viewModel::changeQuery,
+                        onSelectSearchTab = viewModel::selectSearchTab,
+                        onRetrySearch = viewModel::retrySearch,
+                        onRefreshDiscover = { viewModel.refreshDiscoverFeed(force = true) },
+                        onOpenArtist = viewModel::openArtist,
+                        onOpenAlbum = viewModel::openAlbum,
+                        onPlayMix = { mix -> uiState.openedMixId = mix.id },
+                        onPlaySearchResult = viewModel::playSearchResult,
+                        onPlayHotSong = { track -> viewModel.play(track, discoverFeed.hotSongs) },
+                        onToggleLike = viewModel::toggleLike,
+                        onAddToQueue = viewModel::addToQueue,
+                        onPlayNext = viewModel::playNextInQueue,
+                        onAddToPlaylist = { uiState.trackToAddToPlaylist = it },
+                        chartCatalog = viewModel.chartCatalog,
+                        loadedCharts = loadedCharts,
+                        loadingChartId = loadingChartId,
+                        onSelectChart = { chartId -> viewModel.selectChart(chartId) },
+                        onOpenChartDetail = { chart -> uiState.openedChartId = chart.id },
+                        onPlayChartTrack = { track, chart ->
                             viewModel.play(
                                 track = track,
-                                queue = queue,
+                                queue = chart.tracks,
                                 contextType = PlaybackContextType.CHART,
-                                contextTitle = chartMatch.title
+                                contextTitle = chart.title
                             )
-                        } else {
-                            viewModel.play(
-                                track = track,
-                                queue = queue,
-                                contextType = PlaybackContextType.RADIO,
-                                contextTitle = track.title
-                            )
-                        }
-                    },
-                    onToggleLike = viewModel::toggleLike,
-                    onAddToQueue = viewModel::addToQueue,
-                    onPlayNext = viewModel::playNextInQueue,
-                    onAddToPlaylist = { uiState.trackToAddToPlaylist = it },
-                    chartCatalog = viewModel.chartCatalog,
-                    loadedCharts = loadedCharts,
-                    loadingChartId = loadingChartId,
-                    onSelectChart = { chartId -> viewModel.selectChart(chartId) },
-                    onOpenChartDetail = { chart -> uiState.openedChartId = chart.id },
-                    onPlayChartTrack = { track, chart ->
-                        viewModel.play(
-                            track = track,
-                            queue = chart.tracks,
-                            contextType = PlaybackContextType.CHART,
-                            contextTitle = chart.title
-                        )
-                    },
-                    onTrackInfo = { uiState.trackInfoTarget = it },
-                    searchSuggestions = searchSuggestions,
-                    searchHistory = searchHistory,
-                    topResult = topResult,
-                    localFuzzyTracks = localFuzzyTracks,
-                    onSubmitSearch = viewModel::submitSearch,
-                    onSelectSuggestion = viewModel::submitSearch,
-                    onRemoveSearchHistory = viewModel::removeSearchHistoryItem,
-                    onClearSearchHistory = viewModel::clearSearchHistory
-                )
+                        },
+                        onTrackInfo = { uiState.trackInfoTarget = it },
+                        searchSuggestions = searchSuggestions,
+                        searchHistory = searchHistory,
+                        topResult = topResult,
+                        localFuzzyTracks = localFuzzyTracks,
+                        onSubmitSearch = viewModel::submitSearch,
+                        onSelectSuggestion = viewModel::submitSearch,
+                        onRemoveSearchHistory = viewModel::removeSearchHistoryItem,
+                        onClearSearchHistory = viewModel::clearSearchHistory
+                    )
+                }
 
                 YonsoundRouteKey.Settings -> {
                     LaunchedEffect(Unit) {

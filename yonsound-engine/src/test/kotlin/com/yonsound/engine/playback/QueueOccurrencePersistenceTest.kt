@@ -1,5 +1,7 @@
 package com.yonsound.engine.playback
 
+import com.yonsound.engine.api.PlaybackContextType
+import com.yonsound.engine.api.RadioMood
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.queue.QueueDecision
 import com.yonsound.queue.QueueOrigin
@@ -13,6 +15,51 @@ class QueueOccurrencePersistenceTest {
     @get:Rule val folder = TemporaryFolder()
 
     private fun track(id: String) = TrackItem(id = id, title = id, artist = "artist", durationMs = 0L)
+
+    @Test
+    fun aNewSearchAfterRestartConsumesOneMatchingManualRowAndDropsOldRadio() {
+        val file = File(folder.root, "session.json")
+        val songs = listOf("selected", "manual1", "manual2", "manual1", "radio01").map(::track)
+        PlaybackSessionStore(file).save(PlaybackSessionSnapshot(
+            queue = songs,
+            queueOrigins = listOf(
+                QueueOrigin.DISPOSABLE, QueueOrigin.MANUAL, QueueOrigin.MANUAL,
+                QueueOrigin.MANUAL, QueueOrigin.AUTOPLAY
+            ),
+            playbackContextType = PlaybackContextType.SEARCH,
+            playbackContextTitle = "selected",
+            currentIndex = 0,
+            positionMs = 17_000L,
+            autoplayEnabled = true
+        ))
+        val restored = requireNotNull(PlaybackSessionStore(file).load())
+        assertEquals(PlaybackContextType.SEARCH, restored.playbackContextType)
+        assertEquals("selected", restored.playbackContextTitle)
+        assertEquals(17_000L, restored.positionMs)
+        assertEquals(true, restored.autoplayEnabled)
+        val tail = QueueDecision.searchTail(
+            restored.queue.size, restored.currentIndex, "manual1",
+            restored.queueOrigins::get, { restored.queue[it].id }
+        )
+        assertEquals(listOf(2, 3), tail)
+    }
+
+    @Test
+    fun endOfLongPlaylistRetainsHistoryAndIndependentRadioPreference() {
+        val store = PlaybackSessionStore(File(folder.root, "session.json"))
+        val queue = List(2_000) { track("song$it") }
+        store.save(PlaybackSessionSnapshot(
+            queue = queue, currentIndex = queue.lastIndex, positionMs = 22_000,
+            isPlaylistQueue = true, autoplayEnabled = false, standaloneAutoplay = true, radioMood = RadioMood.CHILL
+        ))
+        val saved = requireNotNull(store.load())
+        assertEquals(queue.takeLast(PlaybackSessionStore.MAX_PERSISTED_QUEUE), saved.queue)
+        assertEquals(saved.queue.lastIndex, saved.currentIndex)
+        assertEquals(22_000L, saved.positionMs)
+        assertEquals(false, saved.autoplayEnabled)
+        assertEquals(true, saved.standaloneAutoplay)
+        assertEquals(RadioMood.CHILL, saved.radioMood)
+    }
 
     @Test
     fun cropKeepsDuplicateOriginsAlignedWithPlayheadAndSupportsTheMoodFixAfterRestore() {

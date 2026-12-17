@@ -1,5 +1,23 @@
 # Catatan rilis YonSound
 
+## Belum dirilis
+
+### Android beta · Antrean dan pemutaran
+
+- Lagu dari pencarian diputar langsung. Pilihan manual yang belum diputar tetap antre sesuai urutan. Jika lagu tersebut sudah diantrekan, hanya salinan terdekat yang dipakai.
+- Putar, pindah, hapus, dan urungkan sekarang mengikuti masing-masing baris, termasuk saat lagu yang sama muncul berkali-kali.
+- Pilihan terbaru membatalkan pemuatan sebelumnya. Pemutar menghentikan persiapan lagu yang keluar dari antrean tanpa mengganggu permintaan audio yang sedang dipakai.
+- Autoplay mencoba kembali satu kali saat koneksi pulih. Panel antrean menampilkan progres dan memberi tahu jika rekomendasi belum tersedia. Sesi yang sudah berakhir tetap berhenti sampai tombol Putar ditekan.
+- Posisi gulir Cari tersimpan per filter dan terpisah dari halaman penemuan. Tombol Kembali menutup saran pencarian lebih dulu.
+
+### Perubahan sebelumnya
+
+- Di Android dan Desktop Studio, mengetuk satu hasil pencarian hanya memutar lagu yang dipilih. Autoplay bisa menambahkan rekomendasi setelahnya jika aktif.
+- Di Android, memilih lagu di antrean mempertahankan urutan, konteks playlist, dan pilihan manual. Menonaktifkan autoplay menghapus sisa rekomendasi otomatis tanpa menghentikan lagu yang sedang diputar.
+- Radio menghindari unggahan lain dari lagu yang baru dilewati atau dihapus, serta mempertahankan filter suasana saat sumber rekomendasi lambat atau kosong.
+- Pemutar membatasi persiapan audio di latar belakang. Sesi Android menyimpan mode radio dan pilihan autoplay di luar playlist.
+- Ketuk lagi tab Beranda atau Cari untuk kembali ke atas. Tombol Kembali dari halaman utama Cari dan Pustaka kembali ke Beranda.
+
 ## [1.0.0](https://github.com/arisynn/yonsound/releases/tag/v1.0.0) · Android (Desktop Segera Hadir)
 
 Rilis publik perdana **YonSound v1.0.0** — 100% berlisensi **MPL-2.0** (kode sumber), **OFL-1.1** (`YonSound Sans`), dan bebas dependensi GPLv3 (`NewPipeExtractor` diganti sepenuhnya dengan engine modular internal + `Rhino 1.8.1`).

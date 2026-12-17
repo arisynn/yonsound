@@ -12,15 +12,12 @@ import com.yonsound.queue.DefaultQueueRecommendationEngine
 import com.yonsound.queue.ListenBrainzProvider
 import com.yonsound.queue.ListeningSignal
 import com.yonsound.queue.MetrolistAutomixProvider
-import com.yonsound.queue.MetrolistNextGateway
 import com.yonsound.queue.NavidromeTasteReranker
-import com.yonsound.queue.NextPanelResponse
 import com.yonsound.queue.QueueMoodMode
 import com.yonsound.queue.QueueMoodOption
 import com.yonsound.queue.QueueRecommendationEngine
 import com.yonsound.queue.QueueTrack
 import com.yonsound.queue.UserTasteProfile
-import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import java.time.ZoneId
 
@@ -153,7 +150,7 @@ internal object YonsoundQueueAdapter {
      * Wires the default `:yonsound-queue` engine:
      * 1. [MetrolistAutomixProvider] backed by [YonsoundNextFeed] (primary, priority 100)
      * 2. [ListenBrainzProvider] backed by [MusicSourceProvider.searchTracks] (discovery, priority 50)
-     * 3. Fallback [MusicSourceProvider.getRadioTracks] provider (priority 10) for graceful resilience
+     * 3. Mood-aware [MusicSourceProvider.getRadioTracks] fallback if native radio is exhausted
      * 4. [NavidromeTasteReranker] local post-ranking layer
      */
     fun createQueueEngine(
@@ -165,38 +162,10 @@ internal object YonsoundQueueAdapter {
             onResponseCookies = onResponseCookies
         )
     ): QueueRecommendationEngine {
-        val resilientGateway = object : MetrolistNextGateway {
-            override suspend fun fetchNext(
-                videoId: String?,
-                playlistId: String?,
-                continuation: String?,
-                params: String?,
-                tunerSetting: String?
-            ): NextPanelResponse {
-                val primary = try {
-                    nextClient.fetchNext(videoId, playlistId, continuation, params, tunerSetting)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    NextPanelResponse()
-                }
-                if (primary.tracks.isNotEmpty() || !primary.automixPlaylistId.isNullOrBlank() || videoId.isNullOrBlank()) {
-                    return primary
-                }
-                // Only fall back to sourceProvider.getRadioTracks when primary InnerTube `next` yields nothing
-                val fallbackTracks = try {
-                    sourceProvider.getRadioTracks(videoId, limit = 24)
-                        .map { it.toQueueTrack("source_radio_fallback") }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                return primary.copy(tracks = fallbackTracks)
-            }
+        val metrolistProvider = MetrolistAutomixProvider(nextClient) { videoId, mode ->
+            sourceProvider.getRadioTracks(videoId, limit = 24, mood = mode.toRadioMood())
+                .map { it.toQueueTrack("source_radio_fallback") }
         }
-
-        val metrolistProvider = MetrolistAutomixProvider(resilientGateway)
 
         val listenBrainzProvider = ListenBrainzProvider(
             trackResolver = { query, limit ->

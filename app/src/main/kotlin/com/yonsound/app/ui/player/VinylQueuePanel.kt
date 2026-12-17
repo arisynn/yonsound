@@ -117,14 +117,14 @@ internal fun VinylQueuePanel(
     onClearQueue: () -> Unit,
     onSelectMood: (RadioMood) -> Unit,
     onSelectQueueMoodChip: (QueueMoodChip) -> Unit,
-    onPlayQueueIndex: (Int) -> Unit,
-    onMoveQueueIndex: (Int, Int) -> Unit,
-    onRemoveQueueIndex: (Int) -> Unit,
+    onPlayQueueRow: (String) -> Unit,
+    onMoveQueueRow: (String, String) -> Unit,
+    onRemoveQueueRow: (String) -> Unit,
     onPlayNextInQueue: (TrackItem) -> Unit,
     onAddToPlaylistTrack: (TrackItem) -> Unit,
     onOpenArtist: (String, String?) -> Unit,
     onShowTrackInfo: (TrackItem) -> Unit,
-    onUndoRemoveFromQueue: ((TrackItem, Int) -> Unit)?
+    onUndoRemoveFromQueue: (String) -> Unit
 ) {
     val strings = LocalYonsoundStrings.current
     val haptics = LocalHapticFeedback.current
@@ -290,13 +290,22 @@ internal fun VinylQueuePanel(
             )
         }
 
+        if (flags.radioRefillFailed) {
+            Text(
+                text = strings.t("Rekomendasi belum tersedia", "Recommendations unavailable"),
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+            )
+        }
+
         var draggingKey by remember { mutableStateOf<String?>(null) }
         var draggingQueueIdx by remember { mutableStateOf<Int?>(null) }
         var dragOffsetY by remember { mutableFloatStateOf(0f) }
         var activeDragRootY by remember { mutableStateOf<Float?>(null) }
         var listTopRootY by remember { mutableFloatStateOf(0f) }
         var listBottomRootY by remember { mutableFloatStateOf(0f) }
-        var pendingUndoRemoval by remember { mutableStateOf<Pair<TrackItem, Int>?>(null) }
+        var pendingUndoRemoval by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(pendingUndoRemoval) {
             if (pendingUndoRemoval != null) {
                 delay(4000L)
@@ -309,13 +318,21 @@ internal fun VinylQueuePanel(
         val autoScrollMaxPxPerSec = with(density) { 420.dp.toPx() }
         val latestQueue by rememberUpdatedState(playback.queue)
         val latestCurrentIndex by rememberUpdatedState(playback.currentIndex)
-        val queueRowKeys = remember(playback.queue) {
-            val counts = HashMap<String, Int>(playback.queue.size)
-            playback.queue.map { track ->
-                val occ = counts[track.id] ?: 0
-                counts[track.id] = occ + 1
-                "q_${track.id}#$occ"
+        val queueRowKeys = remember(playback.queue, playback.queueOccurrenceIds) {
+            playback.queue.mapIndexed { index, song ->
+                playback.queueOccurrenceIds.getOrNull(index) ?: "legacy_${index}_${song.id}"
             }
+        }
+        val latestKeys by rememberUpdatedState(queueRowKeys)
+        LaunchedEffect(queueRowKeys) {
+            val moving = draggingKey ?: return@LaunchedEffect
+            val position = queueRowKeys.indexOf(moving)
+            if (position < 0) {
+                draggingKey = null
+                draggingQueueIdx = null
+                dragOffsetY = 0f
+                activeDragRootY = null
+            } else draggingQueueIdx = position
         }
 
         fun currentRowStridePx(): Float {
@@ -327,27 +344,25 @@ internal fun VinylQueuePanel(
         }
 
         fun handleVerticalReorderDrag(dragDeltaY: Float) {
-            if (draggingQueueIdx == null || latestQueue.size <= 1) return
+            val moving = draggingKey ?: return
+            if (draggingQueueIdx == null || latestKeys.size <= 1) return
             val stepPx = currentRowStridePx()
             dragOffsetY += dragDeltaY
             val swapThreshold = stepPx * 0.52f
-            while (dragOffsetY >= swapThreshold) {
-                val cur = draggingQueueIdx ?: return
-                if (cur >= latestQueue.lastIndex) break
-                val next = cur + 1
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onMoveQueueIndex(cur, next)
-                draggingQueueIdx = next
-                dragOffsetY -= stepPx
-            }
-            while (dragOffsetY <= -swapThreshold) {
-                val cur = draggingQueueIdx ?: return
-                if (cur <= 0) break
-                val prev = cur - 1
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onMoveQueueIndex(cur, prev)
-                draggingQueueIdx = prev
-                dragOffsetY += stepPx
+            // A single frame can cross several rows before Compose publishes the next snapshot.
+            // Neighbours stay in the same order when the moving row is taken out.
+            if (kotlin.math.abs(dragOffsetY) >= swapThreshold) {
+                val neighbours = latestKeys.filterNot { it == moving }
+                if (neighbours.size == latestKeys.size) return
+                while (kotlin.math.abs(dragOffsetY) >= swapThreshold) {
+                    val cur = draggingQueueIdx ?: return
+                    val down = dragOffsetY > 0
+                    val target = neighbours.getOrNull(if (down) cur else cur - 1) ?: break
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onMoveQueueRow(moving, target)
+                    draggingQueueIdx = if (down) cur + 1 else cur - 1
+                    dragOffsetY += if (down) -stepPx else stepPx
+                }
             }
             val curAfter = draggingQueueIdx ?: 0
             val minOff = if (curAfter <= 0) -stepPx * 0.25f else -stepPx * 2f
@@ -474,7 +489,7 @@ internal fun VinylQueuePanel(
                                     )
                                 }
                                 .pressBounceClickable(pressedScale = 0.98f) {
-                                    onPlayQueueIndex(latestIdx)
+                                    onPlayQueueRow(rowKey)
                                 }
                                 .liquidGlass(
                                     shape = rowShape,
@@ -605,7 +620,7 @@ internal fun VinylQueuePanel(
                                                     (playingIdx + 1).coerceAtMost(latestQueue.lastIndex)
                                                 }
                                                 if (playingIdx >= 0 && target != curIdx) {
-                                                    onMoveQueueIndex(curIdx, target)
+                                                    latestKeys.getOrNull(target)?.let { onMoveQueueRow(rowKey, it) }
                                                 } else {
                                                     onPlayNextInQueue(latestItem)
                                                 }
@@ -649,9 +664,8 @@ internal fun VinylQueuePanel(
                                             },
                                             onClick = {
                                                 menuExpanded = false
-                                                val curIdx = latestIdx
-                                                pendingUndoRemoval = latestItem to curIdx
-                                                onRemoveQueueIndex(curIdx)
+                                                pendingUndoRemoval = rowKey
+                                                onRemoveQueueRow(rowKey)
                                             }
                                         )
                                     }
@@ -669,9 +683,8 @@ internal fun VinylQueuePanel(
                             confirmValueChange = { target ->
                                 if (target == SwipeToDismissBoxValue.EndToStart) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    val curIdx = latestIdx
-                                    pendingUndoRemoval = latestItem to curIdx
-                                    onRemoveQueueIndex(curIdx)
+                                    pendingUndoRemoval = rowKey
+                                    onRemoveQueueRow(rowKey)
                                     true
                                 } else {
                                     false
@@ -773,14 +786,9 @@ internal fun VinylQueuePanel(
                         )
                         TextButton(
                             onClick = {
-                                val (restoredTrack, restoredIdx) = removed
                                 pendingUndoRemoval = null
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (onUndoRemoveFromQueue != null) {
-                                    onUndoRemoveFromQueue(restoredTrack, restoredIdx)
-                                } else {
-                                    onPlayNextInQueue(restoredTrack)
-                                }
+                                onUndoRemoveFromQueue(removed)
                             },
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                         ) {

@@ -211,6 +211,7 @@ internal class YonsoundStreamResolver(
                     DiagnosticOperation.RESOLVE_AUDIO, DiagnosticReason.NO_PLAYABLE_AUDIO, profile.name, identityStage
                 )
             } catch (error: Throwable) {
+                circuitBreaker.rethrowCancellation(profile.name, error)
                 if (shouldTripCircuit(error)) {
                     circuitBreaker.recordFailure(profile.name)
                 }
@@ -290,7 +291,7 @@ internal class YonsoundStreamResolver(
         val response = try {
             http.newCall(requestBuilder.build()).execute()
         } catch (error: IOException) {
-            if (proxy != null) identities?.reportProxyFailure(proxy)
+            if (proxy != null && !Thread.currentThread().isInterrupted) identities?.reportProxyFailure(proxy)
             throw error
         }
         response.use {
@@ -427,7 +428,11 @@ internal class YonsoundStreamResolver(
             val finalUrl = if (cipher == null) {
                 selected.url
             } else {
-                val plain = if (selected.isCiphered) decipher(cipher, trackId, selected.url) else selected.url
+                val plain = if (selected.isCiphered) {
+                    decipher(cipher, trackId, selected.url)
+                } else {
+                    selected.url
+                }
                 cipher.throttlingSafeUrl(trackId, plain)
             }
             val parsedUrl = finalUrl.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return null

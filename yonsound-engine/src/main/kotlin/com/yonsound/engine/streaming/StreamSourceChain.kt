@@ -49,6 +49,7 @@ internal class StreamSourceChain(
                     primaryCircuit.recordSuccess(PRIMARY_SOURCE_ID)
                     return resolved
                 } catch (error: Throwable) {
+                    primaryCircuit.rethrowCancellation(PRIMARY_SOURCE_ID, error)
                     primaryError = error
                     if (error !is StreamUnavailableException || error is com.yonsound.engine.core.StreamSignInRequiredException) {
                         primaryCircuit.recordFailure(PRIMARY_SOURCE_ID)

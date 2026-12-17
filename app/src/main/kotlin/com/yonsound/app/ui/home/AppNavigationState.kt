@@ -281,7 +281,8 @@ internal fun YonsoundNavigationBackHandler(
             uiState.showSupportScreen || isAlbumOpen || isArtistOpen ||
             uiState.openedMixId != null || uiState.openedChartId != null ||
             uiState.openedPlaylistId != null || uiState.openedFolderId != null ||
-            uiState.selectedLibraryCategory != null || uiState.showSettingsPage
+            uiState.selectedLibraryCategory != null || uiState.showSettingsPage ||
+            uiState.currentTab != YonsoundTab.HOME
     ) {
         when {
             uiState.showRewind -> uiState.closeRewind()
@@ -296,6 +297,7 @@ internal fun YonsoundNavigationBackHandler(
             uiState.openedFolderId != null -> uiState.openedFolderId = null
             uiState.selectedLibraryCategory != null -> uiState.selectedLibraryCategory = null
             uiState.showSettingsPage -> uiState.showSettingsPage = false
+            else -> uiState.selectTab(YonsoundTab.HOME)
         }
     }
 }

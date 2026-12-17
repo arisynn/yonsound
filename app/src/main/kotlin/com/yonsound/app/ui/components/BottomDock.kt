@@ -44,6 +44,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -177,6 +178,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -300,7 +303,7 @@ internal fun FloatingGlassNavigationBar(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(spacing),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -332,6 +335,7 @@ internal fun FloatingGlassNavigationBar(
                         pressedScale = 0.94f,
                         role = androidx.compose.ui.semantics.Role.Tab,
                         modifier = Modifier
+                            .semantics { this.selected = selected }
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
@@ -344,7 +348,7 @@ internal fun FloatingGlassNavigationBar(
                                 icon = tab.dualIcon,
                                 active = selected,
                                 interactionSource = interactionSource,
-                                contentDescription = tabLabel,
+                                contentDescription = null,
                                 tint = contentColor,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -419,7 +423,7 @@ internal fun CompactUnifiedBottomDock(
                 icon = currentTab.dualIcon,
                 active = true,
                 interactionSource = leftDockInteraction,
-                contentDescription = currentTab.label(strings),
+                contentDescription = strings.t("Buka navigasi", "Expand navigation"),
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp)
             )

@@ -36,16 +36,18 @@ class DefaultQueueRecommendationEngine(
     private val lock = Any()
     private var activeRequest: Job? = null
     private var discardCursor = false
-    private val sessionSkippedTrackIds = LinkedHashSet<String>()
-    private val sessionDismissedTrackIds = LinkedHashSet<String>()
+    private val skipped = LinkedHashMap<String, Pair<String, String>>()
+    private val dismissed = LinkedHashMap<String, Pair<String, String>>()
     private var undoableDismissal: String? = null
     private val votes = ArrayDeque<SessionVote>()
 
-    private fun LinkedHashSet<String>.remember(id: String) {
-        if (id.isBlank()) return
-        remove(id)
-        add(id)
-        if (size > 512) remove(first())
+    // Store only identifiers and normalized song keys. A re-upload with a different ID
+    // should not restore a song the listener just removed, including via local fallback.
+    private fun LinkedHashMap<String, Pair<String, String>>.remember(track: QueueTrack) {
+        if (track.id.isBlank()) return
+        remove(track.id)
+        put(track.id, safetyFilter.songFingerprint(track))
+        if (size > 512) remove(keys.first())
     }
 
     private fun vote(track: QueueTrack, reward: Double) {
@@ -72,7 +74,7 @@ class DefaultQueueRecommendationEngine(
             if (listenedMs in 0L until fastSkipThresholdMs) {
                 // The explicit command suppresses this track immediately. A rapid double tap
                 // is not enough evidence about the artist, even if a refill is needed.
-                sessionSkippedTrackIds.remember(track.id)
+                skipped.remember(track)
                 if (listenedMs >= 2_000L) vote(track, 0.0)
                 consecutiveFastSkips++
                 if (consecutiveFastSkips >= consecutiveSkipsToShift) {
@@ -97,15 +99,15 @@ class DefaultQueueRecommendationEngine(
     override fun recordDismiss(track: QueueTrack) {
         synchronized(lock) {
             // Editing the order is not a negative vote for every song by this artist.
-            undoableDismissal = track.id.takeUnless { it in sessionDismissedTrackIds }
-            sessionDismissedTrackIds.remember(track.id)
+            undoableDismissal = track.id.takeUnless { it in dismissed }
+            dismissed.remember(track)
         }
     }
 
     override fun undoDismiss(trackId: String) {
         synchronized(lock) {
             if (trackId == undoableDismissal) {
-                sessionDismissedTrackIds.remove(trackId)
+                dismissed.remove(trackId)
                 undoableDismissal = null
             }
         }
@@ -138,8 +140,8 @@ class DefaultQueueRecommendationEngine(
 
     override fun resetSession() {
         val previous = synchronized(lock) {
-            sessionSkippedTrackIds.clear()
-            sessionDismissedTrackIds.clear()
+            skipped.clear()
+            dismissed.clear()
             votes.clear()
             undoableDismissal = null
             consecutiveFastSkips = 0
@@ -174,7 +176,7 @@ class DefaultQueueRecommendationEngine(
     private suspend fun loadBatch(context: QueueContext, request: Job): QueueBatch {
         val moodSig = "${context.activeMoodMode.name}:${context.activeMoodChip?.id.orEmpty()}:${context.activeMoodChip?.playlistId.orEmpty()}:${context.activeMoodChip?.params.orEmpty()}"
 
-        val (effectiveContext, feedback) = synchronized(lock) {
+        val (effectiveContext, feedback, rejectedSongs) = synchronized(lock) {
             if (activeRequest !== request) throw CancellationException("Superseded queue")
             val moodChanged = lastMoodSignature != null && lastMoodSignature != moodSig
             val manualNewSeed = lastRequestedSeedId != null &&
@@ -197,8 +199,8 @@ class DefaultQueueRecommendationEngine(
 
             // Merge caller taste profile with live session feedback
             val mergedTaste = context.tasteProfile.copy(
-                skippedTrackIds = context.tasteProfile.skippedTrackIds + sessionSkippedTrackIds,
-                dismissedTrackIds = context.tasteProfile.dismissedTrackIds + sessionDismissedTrackIds
+                skippedTrackIds = context.tasteProfile.skippedTrackIds + skipped.keys,
+                dismissedTrackIds = context.tasteProfile.dismissedTrackIds + dismissed.keys
             )
 
             val startFresh = moodChanged || manualNewSeed || discardCursor
@@ -206,12 +208,13 @@ class DefaultQueueRecommendationEngine(
             val useContinuation = if (startFresh) null else context.continuationToken ?: storedContinuationToken
             val useAutomix = if (startFresh) null else context.automixPlaylistId ?: storedAutomixPlaylistId
 
-            context.copy(
+            val effective = context.copy(
                 seedTrack = effectiveSeed,
                 continuationToken = useContinuation,
                 automixPlaylistId = useAutomix,
                 tasteProfile = mergedTaste
-            ) to votes.toList()
+            )
+            Triple(effective, votes.toList(), (skipped.values + dismissed.values).toSet())
         }
 
         // Do not pass listening history, library artwork/URIs, likes or model state to
@@ -219,13 +222,14 @@ class DefaultQueueRecommendationEngine(
         val sourceContext = effectiveContext.forProvider()
         val sortedProviders = providers
             .sortedByDescending { it.priority }
-            .filter { it.supports(sourceContext) }
+            .filter { it.canServe(sourceContext) }
 
         // Query supporting providers concurrently with graceful error isolation.
         // When continuing from a playlist context without an active continuation token,
         // also fan out across up to 2 additional distinct-artist playlist seeds so the
         // recommendation pool reflects the whole playlist vibe.
         val secondaryPlaylistSeeds = if (
+            effectiveContext.activeMoodChip == null &&
             effectiveContext.playlistContextTracks.size >= 2 &&
             effectiveContext.continuationToken.isNullOrBlank()
         ) {
@@ -238,29 +242,55 @@ class DefaultQueueRecommendationEngine(
             emptyList()
         }
 
+        // Normalize a long timeline just once, even when checking a second page or
+        // combining several sources. Only the local filter sees these song keys.
+        currentCoroutineContext().ensureActive()
+        val taste = effectiveContext.tasteProfile
+        val blocked = (taste.dismissedTrackIds + taste.skippedTrackIds).toMutableSet()
+        val fingerprints = rejectedSongs.toMutableSet()
+        val excluded = sequenceOf(context.seedTrack, context.currentTrack) +
+            context.sessionHistory + context.currentQueue + context.playlistContextTracks
+        for (track in excluded) {
+            blocked.add(track.id)
+            fingerprints.add(safetyFilter.songFingerprint(track))
+        }
+        fun filter(pool: List<QueueTrack>) = safetyFilter.filterCandidates(
+            seed = effectiveContext.seedTrack,
+            candidates = pool,
+            excludedIds = blocked,
+            excludedFingerprints = fingerprints
+        )
+
         val (batches, secondaryBatches) = coroutineScope {
-            val primaryDeferred = sortedProviders.map { provider ->
+            val primary = sortedProviders.mapIndexed { index, provider ->
                 async {
-                    provider to fetchBounded(provider, sourceContext)
+                    fetchBounded(provider, sourceContext, if (index == 0) ::filter else null)
                 }
             }
             val topProvider = sortedProviders.firstOrNull()
-            val secondaryDeferred = if (topProvider != null && secondaryPlaylistSeeds.isNotEmpty()) {
-                secondaryPlaylistSeeds.map { extraSeed ->
-                    async {
-                        val extraCtx = sourceContext.copy(
-                            seedTrack = extraSeed.copy(localUri = null),
-                            currentTrack = extraSeed.copy(localUri = null),
-                            continuationToken = null,
-                            automixPlaylistId = null
-                        )
-                        if (topProvider.supports(extraCtx)) fetchBounded(topProvider, extraCtx) else QueueBatch()
-                    }
+            val secondary = if (topProvider == null) emptyList() else secondaryPlaylistSeeds.map { extraSeed ->
+                async {
+                    val anchor = extraSeed.providerAnchor()
+                    val extraCtx = sourceContext.copy(
+                        seedTrack = anchor,
+                        currentTrack = anchor,
+                        continuationToken = null,
+                        automixPlaylistId = null
+                    )
+                    if (topProvider.canServe(extraCtx)) fetchBounded(topProvider, extraCtx) else QueueBatch()
                 }
-            } else {
-                emptyList()
             }
-            primaryDeferred.awaitAll() to secondaryDeferred.awaitAll()
+            // A full primary page should not be held up by one slow discovery request.
+            // Give other sources a chance to contribute, preserving provider order.
+            val extras = primary.drop(1) + secondary
+            if (extras.isNotEmpty()) {
+                val first = primary.first().await()
+                if (first.tracks.size >= effectiveContext.desiredCount) {
+                    withTimeoutOrNull(500L) { extras.awaitAll() }
+                    extras.filterNot { it.isCompleted }.forEach { it.cancel() }
+                }
+            }
+            primary.filterNot { it.isCancelled }.awaitAll() to secondary.filterNot { it.isCancelled }.awaitAll()
         }
 
         // Merge candidates in priority order, interleaving multi-seed playlist continuations
@@ -270,7 +300,7 @@ class DefaultQueueRecommendationEngine(
         var nextMoodChips: List<QueueMoodOption> = emptyList()
 
         val primaryPools = mutableListOf<List<QueueTrack>>()
-        for ((_, batch) in batches) {
+        for (batch in batches) {
             if (batch.tracks.isNotEmpty()) primaryPools += batch.tracks
             if (nextContinuation == null && !batch.continuationToken.isNullOrBlank()) {
                 nextContinuation = batch.continuationToken
@@ -298,24 +328,11 @@ class DefaultQueueRecommendationEngine(
             }
         }
 
-        // Safety filter: reject kids/non-music/unwanted remixes/covers/duplicates
-        val excludedTracks = buildList {
-            add(context.seedTrack)
-            add(context.currentTrack)
-            addAll(context.sessionHistory)
-            addAll(context.currentQueue)
-            addAll(context.playlistContextTracks)
-        }
         currentCoroutineContext().ensureActive()
-        val taste = effectiveContext.tasteProfile
-        val blocked = taste.dismissedTrackIds + taste.skippedTrackIds
-        fun filter(pool: List<QueueTrack>) = safetyFilter.filterCandidates(
-            seed = effectiveContext.seedTrack,
-            candidates = pool,
-            excludedTracks = excludedTracks,
-            excludedIds = blocked
-        )
-        val fromProviders = filter(combinedTracks)
+        // The primary pool was already filtered when checking page exhaustion.
+        val fromProviders = if (batches.size == 1 && secondaryBatches.isEmpty()) {
+            batches.single().tracks
+        } else filter(combinedTracks)
         val filtered = fromProviders.ifEmpty {
             // One bounded, offline ranking pass, not another network retry. Never substitute
             // unrelated music for a user-selected mood/chip, nor replay a just-skipped track.
@@ -357,16 +374,46 @@ class DefaultQueueRecommendationEngine(
         }
     }
 
-    private suspend fun fetchBounded(provider: QueueProvider, context: QueueContext): QueueBatch =
-        try {
-            withTimeoutOrNull(8_000L) {
-                provider.fetch(context)
-            } ?: QueueBatch()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            QueueBatch()
-        }
+    private fun QueueProvider.canServe(context: QueueContext): Boolean = try {
+        supports(context)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
+    private suspend fun fetchBounded(
+        provider: QueueProvider,
+        context: QueueContext,
+        filter: ((List<QueueTrack>) -> List<QueueTrack>)? = null
+    ): QueueBatch = try {
+        withTimeoutOrNull(8_000L) {
+            val first = provider.fetch(context)
+            if (filter == null) return@withTimeoutOrNull first
+            val accepted = filter(first.tracks)
+            val cursor = first.continuationToken
+            // A page can contain only the seed, old songs or rejected versions.
+            // Follow one fresh cursor within the same deadline. Never loop on a repeated token.
+            if (accepted.isNotEmpty() || cursor.isNullOrBlank() || cursor == context.continuationToken) {
+                return@withTimeoutOrNull first.copy(tracks = accepted)
+            }
+
+            val next = provider.fetch(context.copy(
+                continuationToken = cursor,
+                automixPlaylistId = first.automixPlaylistId ?: context.automixPlaylistId
+            ))
+            next.copy(
+                tracks = filter(next.tracks),
+                continuationToken = next.continuationToken?.takeUnless { it == cursor },
+                automixPlaylistId = next.automixPlaylistId ?: first.automixPlaylistId,
+                availableMoodChips = next.availableMoodChips.ifEmpty { first.availableMoodChips }
+            )
+        } ?: QueueBatch()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        QueueBatch()
+    }
 
     private fun selectSecondaryPlaylistSeeds(
         primarySeed: QueueTrack,

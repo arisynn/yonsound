@@ -13,7 +13,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.yonsound.engine.api.PlaybackContextType
 import com.yonsound.engine.api.ResolvedStream
+import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.api.YonsoundEngineProvider
 import com.yonsound.engine.playback.YonsoundDataSource
 import java.nio.ByteBuffer
@@ -63,6 +65,54 @@ class EngineIntegrationTest {
                     reopened.release()
                 }
             }
+        }
+    }
+
+    @Test
+    fun searchKeepsManualCopiesAndEditsOnlyTheAddressedOccurrence() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture = java.io.File.createTempFile("queue-test", ".wav", context.cacheDir)
+        fixture.writeBytes(threeSecondWave())
+        val tracks = List(50) { i ->
+            TrackItem("local_fixture$i", "Song $i", "Artist", durationMs = 3000L, localUri = Uri.fromFile(fixture).toString())
+        }
+        val engine = YonsoundEngineProvider.get(context)
+        try {
+            runBlocking {
+                withTimeout(20_000L) {
+                    engine.initialize()
+                    withContext(Dispatchers.Main) {
+                        engine.setAutoplayEnabled(false)
+                        engine.playTrack(tracks[0], tracks.take(2))
+                        engine.pause()
+                        engine.addTracksToQueue(listOf(tracks[2], tracks[3], tracks[2], tracks[3]))
+                        val before = engine.playbackState.value.queueOccurrenceIds.map { requireNotNull(it) }
+                        assertEquals(6, before.distinct().size)
+                        engine.playTrack(tracks[3], tracks, PlaybackContextType.SEARCH)
+                        engine.pause()
+                        val after = engine.playbackState.value
+                        assertEquals(listOf(3, 2, 2, 3).map { tracks[it].id }, after.queue.map { it.id })
+                        val retained = listOf(before[2], before[4], before[5])
+                        assertEquals(retained, after.queueOccurrenceIds.drop(1))
+                        engine.moveQueueItem(before[4], before[2])
+                        engine.removeFromQueue(before[2])
+                        engine.removeFromQueue(before[2])
+                        assertEquals(listOf(before[4], before[5]), engine.playbackState.value.queueOccurrenceIds.drop(1))
+                        engine.restoreQueueItem(before[2])
+                        assertEquals(listOf(before[4], before[2], before[5]), engine.playbackState.value.queueOccurrenceIds.drop(1))
+                        engine.playQueueItem(before[4])
+                        engine.pause()
+                        assertEquals(1, engine.playbackState.value.currentIndex)
+                        engine.playPlaylistQueue(tracks.take(5))
+                        engine.pause()
+                        assertEquals(tracks.take(5).map { it.id }, engine.playbackState.value.queue.map { it.id })
+                        engine.stop()
+                    }
+                }
+            }
+        } finally {
+            engine.release()
+            fixture.delete()
         }
     }
 

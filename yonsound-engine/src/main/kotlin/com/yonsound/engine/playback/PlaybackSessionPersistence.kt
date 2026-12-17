@@ -23,7 +23,6 @@ import java.util.concurrent.atomic.AtomicLong
  */
 internal class PlaybackSessionPersistence(
     private val sessionStore: PlaybackSessionStore?,
-    private val scope: CoroutineScope,
     private val flags: MutableStateFlow<EngineFlags>
 ) {
     private var sessionRestored = false
@@ -34,11 +33,9 @@ internal class PlaybackSessionPersistence(
     // older snapshot must not resurrect dismissed items or overwrite a new playhead.
     private fun persistLatest(store: PlaybackSessionStore, snapshot: PlaybackSessionSnapshot?) {
         val ticket = revision.incrementAndGet()
-        scope.launch(Dispatchers.IO) {
-            synchronized(store) {
-                if (ticket == revision.get()) {
-                    if (snapshot == null) store.clear() else store.save(snapshot)
-                }
+        writes.launch {
+            if (ticket == revision.get()) {
+                if (snapshot == null) store.clear() else store.save(snapshot)
             }
         }
     }
@@ -53,7 +50,7 @@ internal class PlaybackSessionPersistence(
         sessionRestored = true
         if (player.mediaItemCount > 0 || player.playbackState != Player.STATE_IDLE) return
         val store = sessionStore ?: return
-        val saved = withContext(Dispatchers.IO) { store.load() } ?: return
+        val saved = withContext(sessionIo) { store.load() } ?: return
         // A new request may have arrived during disk I/O. Never overwrite live playback.
         if (player.mediaItemCount > 0 || player.playbackState != Player.STATE_IDLE) return
         val valid = saved.queue.mapIndexedNotNull { index, track ->
@@ -76,7 +73,9 @@ internal class PlaybackSessionPersistence(
         } else {
             emptyList()
         }
-        onRestoredContext(restoredPlaylistContext, if (!saved.isPlaylistQueue) saved.autoplayEnabled else null)
+        val standalone = saved.standaloneAutoplay
+            ?: saved.autoplayEnabled.takeUnless { saved.isPlaylistQueue || saved.isArtistQueue }
+        onRestoredContext(restoredPlaylistContext, standalone)
         flags.update {
             it.copy(
                 isPlaylistQueue = saved.isPlaylistQueue,
@@ -85,6 +84,7 @@ internal class PlaybackSessionPersistence(
                 playbackContextTitle = saved.playbackContextTitle,
                 isRadioContinuation = saved.isRadioContinuation,
                 autoplayEnabled = saved.autoplayEnabled,
+                radioMood = saved.radioMood,
                 repeatMode = saved.repeatMode,
                 isShuffleEnabled = saved.shuffleEnabled
             )
@@ -102,6 +102,7 @@ internal class PlaybackSessionPersistence(
         playbackState: PlaybackState,
         currentFlags: EngineFlags,
         originOf: (MediaItem) -> QueueOrigin,
+        standaloneAutoplay: Boolean,
         rewindSoundtrackToken: String?,
         force: Boolean = false
     ) {
@@ -122,17 +123,21 @@ internal class PlaybackSessionPersistence(
             }
             return
         }
-        val queueOrigins = if (player.mediaItemCount == playbackState.queue.size) {
-            playbackState.queue.mapIndexed { index, track ->
-                val item = player.getMediaItemAt(index)
-                if (track.id == item.mediaId) originOf(item) else QueueOrigin.UNKNOWN
-            }
-        } else {
-            emptyList()
+        // Bound MediaController reads on the main thread to the rows actually saved.
+        val queue = playbackState.queue
+        val current = playbackState.currentIndex.coerceIn(0, queue.lastIndex)
+        if (player.mediaItemCount != queue.size || player.currentMediaItemIndex != current) return
+        val window = PlaybackSessionStore.queueWindow(queue.size, current)
+        val queueOrigins = window.map { index ->
+            val item = player.getMediaItemAt(index)
+            if (queue[index].id != item.mediaId) return
+            val occurrence = playbackState.queueOccurrenceIds.getOrNull(index)
+            if (occurrence != null && occurrence != item.queueOccurrence) return
+            originOf(item)
         }
         val sessionSnapshot = PlaybackSessionSnapshot(
-            queue = playbackState.queue,
-            currentIndex = playbackState.currentIndex.coerceIn(0, playbackState.queue.lastIndex),
+            queue = queue.slice(window),
+            currentIndex = current - window.first,
             positionMs = playbackState.positionMs.coerceAtLeast(0L),
             playbackContextType = currentFlags.playbackContextType,
             playbackContextTitle = currentFlags.playbackContextTitle,
@@ -142,6 +147,8 @@ internal class PlaybackSessionPersistence(
             repeatMode = currentFlags.repeatMode,
             shuffleEnabled = currentFlags.isShuffleEnabled,
             autoplayEnabled = currentFlags.autoplayEnabled,
+            standaloneAutoplay = standaloneAutoplay,
+            radioMood = currentFlags.radioMood,
             savedAtEpochMs = now,
             queueOrigins = queueOrigins
         )
@@ -151,5 +158,9 @@ internal class PlaybackSessionPersistence(
 
     private companion object {
         const val SESSION_SAVE_INTERVAL_MS = 5_000L
+        // Release cancels the player scope before capturing its last snapshot. Serialize
+        // that final write and subsequent restores independently of the player lifetime.
+        val sessionIo = Dispatchers.IO.limitedParallelism(1)
+        val writes = CoroutineScope(sessionIo)
     }
 }

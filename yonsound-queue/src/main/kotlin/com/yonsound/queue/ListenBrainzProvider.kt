@@ -46,6 +46,8 @@ class ListenBrainzProvider(
     private val similarCache = ConcurrentHashMap<String, List<SimilarArtistCandidate>>()
 
     override fun supports(context: QueueContext): Boolean {
+        // Similar-artist search cannot apply a native playlist filter.
+        if (context.activeMoodChip != null) return false
         val artist = cleanArtistName(context.currentTrack.artist.ifBlank { context.seedTrack.artist })
         if (artist.isBlank() || artist.equals("YouTube Music", ignoreCase = true)) return false
         return enableInAllModes ||

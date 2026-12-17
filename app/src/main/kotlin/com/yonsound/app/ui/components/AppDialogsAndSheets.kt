@@ -245,8 +245,8 @@ import com.yonsound.app.ui.theme.rememberGlassPalette
 internal fun QueueSheetContent(
     playback: PlaybackState,
     flags: EngineFlags,
-    onPlayIndex: (Int) -> Unit,
-    onRemoveIndex: (Int) -> Unit,
+    onPlayRow: (String) -> Unit,
+    onRemoveRow: (String) -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
     onSelectMood: (RadioMood) -> Unit,
     onSelectQueueMoodChip: (QueueMoodChip) -> Unit = {},
@@ -315,20 +315,32 @@ internal fun QueueSheetContent(
             }
         }
 
+        if (flags.isRadioRefreshing) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp))
+        } else if (flags.radioRefillFailed) {
+            Text(
+                LocalYonsoundStrings.current.t("Rekomendasi belum tersedia", "Recommendations unavailable"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Spacer(Modifier.height(10.dp))
 
         LazyColumn(
             modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            itemsIndexed(playback.queue, key = { idx, item -> "sheet_q_${idx}_${item.id}" }) { idx, item ->
+            itemsIndexed(playback.queue, key = { idx, item ->
+                playback.queueOccurrenceIds.getOrNull(idx) ?: "sheet_q_${idx}_${item.id}"
+            }) { idx, item ->
+                val rowKey = playback.queueOccurrenceIds.getOrNull(idx)
                 val isCurrent = idx == playback.currentIndex
                 val queueItemShape = RoundedCornerShape(15.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .animateItem()
-                        .pressBounceClickable(pressedScale = 0.978f) { onPlayIndex(idx) }
+                        .pressBounceClickable(pressedScale = 0.978f) { rowKey?.let(onPlayRow) }
                         .liquidGlass(
                             shape = queueItemShape,
                             emphasized = isCurrent,
@@ -354,7 +366,7 @@ internal fun QueueSheetContent(
                         }
                         Text(item.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
-                    IconButton(onClick = { onRemoveIndex(idx) }) {
+                    IconButton(onClick = { rowKey?.let(onRemoveRow) }) {
                         Icon(YonsoundIcons.Delete, contentDescription = "Hapus dari antrean")
                     }
                 }

@@ -12,6 +12,41 @@ class QueueDecisionTest {
     private data class Row(val key: String, val song: String, val origin: QueueOrigin)
 
     @Test
+    fun searchConsumesOnlyTheNearestManualMatchAndPreservesDuplicates() {
+        val queue = listOf(
+            Row("history", "X", QueueOrigin.MANUAL),
+            Row("playing", "A", QueueOrigin.MANUAL),
+            Row("radio", "D", QueueOrigin.AUTOPLAY),
+            Row("1", "B", QueueOrigin.MANUAL),
+            Row("2", "D", QueueOrigin.MANUAL),
+            Row("playlist", "C", QueueOrigin.COLLECTION),
+            Row("old", "Y", QueueOrigin.UNKNOWN),
+            Row("shelf", "S", QueueOrigin.DISPOSABLE),
+            Row("3", "B", QueueOrigin.MANUAL),
+            Row("4", "D", QueueOrigin.MANUAL)
+        )
+        fun tail(id: String, current: Int = 1) = QueueDecision.searchTail(
+            queue.size, current, id, { queue[it].origin }, { queue[it].song }
+        ).map { queue[it].key }
+        assertEquals(listOf("1", "3", "4"), tail("D"))
+        assertEquals(listOf("2", "3", "4"), tail("B"))
+        assertEquals(listOf("1", "2", "3", "4"), tail("Z"))
+        assertTrue(tail("B", -1).isEmpty())
+        assertTrue(tail("D", queue.lastIndex).isEmpty())
+    }
+
+    @Test
+    fun staleCommandsFindTheSameOccurrenceOrDoNothing() {
+        val keys = mutableListOf("a", "dup1", "dup2")
+        fun find(key: String) = QueueDecision.occurrenceIndex(keys.size, key, keys::get)
+        keys.add(0, "before")
+        assertEquals(3, find("dup2"))
+        keys.remove("dup1")
+        assertNull(find("dup1"))
+        assertEquals(2, find("dup2"))
+    }
+
+    @Test
     fun moodRefreshKeepsCurrentAndOnlyTheManualCopyOfTheSameSong() {
         val queue = listOf(
             Row("history", "same", QueueOrigin.DISPOSABLE),
