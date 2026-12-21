@@ -126,7 +126,6 @@ internal fun AppRouteContentHost(
 ) {
     val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
-    val shareScope = rememberCoroutineScope()
 
     val tabState = rememberSaveableStateHolder()
     Box(Modifier.fillMaxSize().padding(innerPadding)) {
@@ -545,7 +544,9 @@ private fun PlaylistRouteContent(
     uiState: YonsoundUiState,
     viewModel: PlayerViewModel
 ) {
+    val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
+    val shareScope = rememberCoroutineScope()
     val isLikedView = routeId == LIKED_PLAYLIST_ID
     val playlist = if (isLikedView) {
         PlaylistItem(

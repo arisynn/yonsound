@@ -63,7 +63,7 @@ import com.yonsound.app.ui.components.PlaybackDiagnosticInfo
 import com.yonsound.app.ui.components.QueueSheetContent
 import com.yonsound.app.ui.components.SleepTimerDialog
 import com.yonsound.app.ui.components.TextInputDialog
-import com.yonsound.app.ui.components.YonsoundGlassDialog
+import com.yonsound.app.ui.theme.YonsoundGlassDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton

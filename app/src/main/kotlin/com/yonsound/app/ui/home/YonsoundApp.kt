@@ -255,7 +255,7 @@ internal fun YonsoundApp(
                 val localMatch = library.playlists.asSequence().flatMap { it.tracks.asSequence() }
                     .firstOrNull { it.id == link.id }
                     ?: library.likedTracks.firstOrNull { it.id == link.id }
-                val target = localMatch ?: TrackItem(id = link.id, title = "YonSound", artist = "")
+                val target = localMatch ?: TrackItem(id = link.id, title = "YonSound", artist = "", durationMs = 0L)
                 viewModel.play(target, listOf(target), PlaybackContextType.SEARCH, target.title)
                 uiState.showNowPlaying = true
             }

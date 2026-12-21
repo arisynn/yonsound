@@ -38,7 +38,7 @@ class ShuffleAndDiagnosticsTest {
 
     @Test
     fun togglingShuffleOnAndOffWhilePlayingNeverStopsPlayback() {
-        val target = FakeShuffleTarget(itemCount = 6, currentIndex = 2, initiallyPlaying = true)
+        val target = FakeShuffleTarget(mediaItemCount = 6, currentMediaItemIndex = 2, initiallyPlaying = true)
 
         executeShuffleToggle(enabled = true, currentEffectiveShuffle = false, target = target)
         assertTrue(target.playWhenReady)
@@ -58,8 +58,8 @@ class ShuffleAndDiagnosticsTest {
     @Test
     fun shuffleToggleRestoresPlaybackIntentIfPlayerDropsItAndHandlesSingleItemQueue() {
         val droppingTarget = FakeShuffleTarget(
-            itemCount = 4,
-            currentIndex = 1,
+            mediaItemCount = 4,
+            currentMediaItemIndex = 1,
             initiallyPlaying = true,
             dropPlayWhenReadyOnShuffle = true
         )
@@ -67,7 +67,7 @@ class ShuffleAndDiagnosticsTest {
         assertTrue(droppingTarget.playWhenReady)
         assertEquals(1, droppingTarget.restoreCount)
 
-        val singleItemTarget = FakeShuffleTarget(itemCount = 1, currentIndex = 0, initiallyPlaying = true)
+        val singleItemTarget = FakeShuffleTarget(mediaItemCount = 1, currentMediaItemIndex = 0, initiallyPlaying = true)
         executeShuffleToggle(enabled = true, currentEffectiveShuffle = false, target = singleItemTarget)
         assertTrue(singleItemTarget.playWhenReady)
         assertEquals(listOf(true), singleItemTarget.directModes)

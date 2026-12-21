@@ -393,7 +393,7 @@ internal class SesiClient(
                 val body = JSONObject().apply {
                     put("action", if (isHost) "close" else "leave")
                     put("memberToken", token)
-                    if (myId.isNotBlank()) put("participantId", myId)
+                    if (current.myParticipantId.isNotBlank()) put("participantId", current.myParticipantId)
                 }
                 runCatching {
                     postJson("$SESSION_API_BASE/${Uri.encode(code)}", body, connectTimeoutMs = 5_000, readTimeoutMs = 5_000)
