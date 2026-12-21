@@ -44,7 +44,7 @@ internal object YonsoundClientVersions {
         YouTubeClient.IOS -> IOS_VERSION
         YouTubeClient.WEB_EMBEDDED -> WEB_EMBEDDED_VERSION
         YouTubeClient.MWEB -> MWEB_VERSION
-        YouTubeClient.TV_AUTH -> TV_AUTH_VERSION
+        YouTubeClient.TV_AUTH, YouTubeClient.TV_ANON -> TV_AUTH_VERSION
         YouTubeClient.WEB_REMIX -> WEB_REMIX_VERSION
         YouTubeClient.WEB -> WEB_VERSION
     }

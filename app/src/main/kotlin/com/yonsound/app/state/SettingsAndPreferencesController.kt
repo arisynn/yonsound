@@ -197,7 +197,7 @@ internal class SettingsAndPreferencesController(
                 appendLine("source=${s.sourceId} enabled=${s.enabled} open=${s.circuitOpen} ok=${s.successCount} fail=${s.failureCount}")
             }
             m.clients.forEach { (k, c) ->
-                appendLine("client=$k ok=${c.successCount} fail=${c.failureCount} skip=${c.circuitSkipCount} avg=${c.avgLatencyMs}ms p95=${c.p95LatencyMs}ms")
+                appendLine("client=$k ok=${c.successCount} fail=${c.failureCount} skip=${c.circuitSkipCount} avg=${c.avgLatencyMs}ms p95=${c.p95LatencyMs}ms reasons=${c.failuresByReason}")
             }
         }.trim()
     }

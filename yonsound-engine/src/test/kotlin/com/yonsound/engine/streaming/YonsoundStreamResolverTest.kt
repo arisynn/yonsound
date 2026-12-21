@@ -59,6 +59,7 @@ class YonsoundStreamResolverTest {
             listOf(
                 YonsoundStreamClient.VISIONOS,
                 YonsoundStreamClient.ANDROID_VR,
+                YonsoundStreamClient.TV_ANON,
                 YonsoundStreamClient.IOS,
                 YonsoundStreamClient.WEB_EMBEDDED,
                 YonsoundStreamClient.MWEB,
@@ -82,6 +83,7 @@ class YonsoundStreamResolverTest {
         )
         assertEquals(
             listOf(
+                YonsoundStreamClient.TV_ANON,
                 YonsoundStreamClient.IOS,
                 YonsoundStreamClient.WEB_EMBEDDED,
                 YonsoundStreamClient.MWEB,
@@ -345,5 +347,19 @@ class YonsoundStreamResolverTest {
             profile = YonsoundStreamClient.IOS,
             nowMs = 1_000_000L
         )
+    }
+
+    @Test
+    fun `progressive format is used when adaptive formats have no audio`() {
+        val json = org.json.JSONObject(
+            """{"playabilityStatus":{"status":"OK"},"streamingData":{"formats":[
+            {"mimeType":"video/mp4; codecs=\"avc1, mp4a\"","audioQuality":"AUDIO_QUALITY_LOW",
+             "bitrate":500000,"url":"https://a.googlevideo.com/v?expire=3000"}]}}"""
+        )
+        val stream = YonsoundStreamResolver.parsePlayerResponse(
+            json, "dQw4w9WgXcQ", AudioQuality.HIGH, YonsoundStreamClient.IOS, 1_000_000L
+        )
+        assertEquals("video/mp4", stream!!.mimeType)
+        assertEquals(0, stream.bitrateKbps)
     }
 }

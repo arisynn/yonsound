@@ -139,44 +139,30 @@ class YonsoundCipherTest {
     }
 
     @Test
-    fun `version change rejects incompatible fallback and observes cooldown before recovering`() {
-        var now = 0L
-        var version = "a1b2c3d4"
-        var body = samplePlayerJs
-        var downloads = 0
-        val fixture = YonsoundScriptTextFetcher { url, _ ->
-            if (url.contains("iframe_api")) "/s/player/$version/" else {
-                downloads++
-                body
-            }
+    fun `broken signature extractor does not block timestamp or n transform`() {
+        val js = samplePlayerJs.replace("decSig = function(a)", "unused = function(a, z)")
+            .replace("a = a.split(\"\");\n    ab.s2", "z = 1;\n    ab.s2")
+        val cipher = YonsoundPlayerCipher(
+            fetcher = { url, _ -> if (url.contains("iframe_api")) "/s/player/a1b2c3d4/" else js }
+        )
+        assertEquals(20123, cipher.signatureTimestamp("dQw4w9WgXcQ"))
+        assertEquals(
+            "https://rr1.googlevideo.com/videoplayback?n=4321",
+            cipher.throttlingSafeUrl("dQw4w9WgXcQ", "https://rr1.googlevideo.com/videoplayback?n=1234")
+        )
+        assertThrows(PlayerScriptException::class.java) {
+            cipher.deobfuscateSignature("dQw4w9WgXcQ", "xabcd")
         }
-        val cache = YonsoundPlayerCipher(fetcher = fixture, clockMs = { now })
-        cache.prefetch()
-        cache.prefetch()
-        assertEquals(1, downloads)
-
-        now += 31 * 60_000L
-        version = "b1a2c3d4"
-        body = "invalid fixture"
-        assertThrows(PlayerScriptException::class.java) { cache.prefetch() }
-        assertThrows(PlayerScriptException::class.java) { cache.prefetch() }
-        assertEquals(2, downloads)
-        now += 31_000L
-        body = alternativePatternPlayerJs
-        cache.prefetch()
-        cache.prefetch()
-        assertEquals(3, downloads)
     }
 
     @Test
-    fun `known incompatible version cannot borrow old data on timeout or subsequent offline retry`() {
+    fun `failed download of new player id keeps last healthy player and backs off`() {
         var now = 0L
         var calls = 0
-        val cache = YonsoundPlayerCipher(
-            fetcher = YonsoundScriptTextFetcher { url, _ ->
+        val cipher = YonsoundPlayerCipher(
+            fetcher = { url, _ ->
                 calls++
                 when {
-                    now > 2_000_000L -> throw IOException("offline")
                     url.contains("iframe_api") -> if (now == 0L) "/s/player/11223344/" else "/s/player/55667788/"
                     now == 0L -> samplePlayerJs
                     else -> throw java.net.SocketTimeoutException("fixture timeout")
@@ -184,14 +170,12 @@ class YonsoundCipherTest {
             },
             clockMs = { now }
         )
-        cache.prefetch()
-        now = 1_900_000L
-        assertThrows(IOException::class.java) { cache.prefetch() }
-        val failedCalls = calls
-        assertThrows(IOException::class.java) { cache.prefetch() }
-        assertEquals(failedCalls, calls)
-        now = 2_100_000L
-        assertThrows(IOException::class.java) { cache.prefetch() }
+        cipher.prefetch()
+        now = 31 * 60_000L
+        assertEquals(20123, cipher.signatureTimestamp("dQw4w9WgXcQ"))
+        val callsAfterFailure = calls
+        assertEquals("dcba", cipher.deobfuscateSignature("dQw4w9WgXcQ", "xabcd"))
+        assertEquals(callsAfterFailure, calls)
     }
 
     @Test

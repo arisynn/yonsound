@@ -2,7 +2,6 @@ package com.yonsound.engine.streaming
 
 import com.yonsound.engine.api.AudioQuality
 import com.yonsound.engine.api.DiagnosticOperation
-import com.yonsound.engine.api.DiagnosticReason
 import com.yonsound.engine.api.IdentityStage
 import com.yonsound.engine.api.ResolvedStream
 import com.yonsound.engine.api.YouTubeClient
@@ -25,6 +24,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -34,7 +34,7 @@ import kotlin.math.abs
 /**
  * Profil klien player bawaan YonSound.
  *
- * Urutan enum (F7): semua klien anonim (`VISIONOS` → `ANDROID_VR` → `IOS` → `WEB_EMBEDDED` → `MWEB`)
+ * Urutan enum (F7): semua klien anonim (`VISIONOS` → `ANDROID_VR` → `TV_ANON` → `IOS` → `WEB_EMBEDDED` → `MWEB`)
  * dicoba lebih dulu sebelum klien akun (`TV_AUTH`) agar sesi akun hanya dipakai sebagai cadangan terakhir.
  * Semua versi dan User-Agent diambil dari sumber tunggal [YonsoundClientVersions] (F5).
  */
@@ -81,6 +81,16 @@ internal enum class YonsoundStreamClient(
         osName = "Android",
         osVersion = "12L",
         androidSdkVersion = 32
+    ),
+    /** TVHTML5 tanpa cookie: cadangan anonim setelah dua klien non-cipher pertama. */
+    TV_ANON(
+        configKey = YouTubeClient.TV_ANON,
+        clientName = "TVHTML5",
+        clientVersion = YonsoundClientVersions.TV_AUTH_VERSION,
+        userAgent = YonsoundClientVersions.TV_AUTH_USER_AGENT,
+        endpointHost = "https://www.youtube.com",
+        clientNameId = 7,
+        usesCipher = true
     ),
     IOS(
         configKey = YouTubeClient.IOS,
@@ -207,8 +217,9 @@ internal class YonsoundStreamResolver(
                     return stream.copy(identityId = if (profile.requiresAuth) null else identity?.id)
                 }
                 circuitBreaker.recordFailure(profile.name)
-                YonsoundDiagnostics.report(
-                    DiagnosticOperation.RESOLVE_AUDIO, DiagnosticReason.NO_PLAYABLE_AUDIO, profile.name, identityStage
+                YonsoundDiagnostics.failure(
+                    DiagnosticOperation.RESOLVE_AUDIO, StreamUnavailableException("No playable audio"),
+                    profile.name, identityStage
                 )
             } catch (error: Throwable) {
                 circuitBreaker.rethrowCancellation(profile.name, error)
@@ -323,7 +334,7 @@ internal class YonsoundStreamResolver(
             preferAuth: Boolean = false,
             clientConfig: YouTubeClientConfig = YouTubeClientConfig()
         ): List<YonsoundStreamClient> {
-            // F7: semua klien anonim dulu (VISIONOS -> ANDROID_VR -> IOS), baru klien akun (TV_AUTH)
+            // F7: semua klien anonim dulu (VISIONOS -> ANDROID_VR -> TV_ANON -> IOS), baru klien akun (TV_AUTH)
             // kecuali preferAuth=true untuk lagu yang sedang gagal di jalur anonim.
             val ordered = if (preferAuth) {
                 YonsoundStreamClient.entries.sortedByDescending { it.requiresAuth }
@@ -396,7 +407,7 @@ internal class YonsoundStreamResolver(
             }
 
             val streamingData = root.optJSONObject("streamingData") ?: return null
-            val adaptive = streamingData.optJSONArray("adaptiveFormats") ?: return null
+            val adaptive = streamingData.optJSONArray("adaptiveFormats") ?: JSONArray()
             val candidates = mutableListOf<AudioFormatCandidate>()
 
             for (i in 0 until adaptive.length()) {
@@ -424,7 +435,9 @@ internal class YonsoundStreamResolver(
                 )
             }
 
-            val selected = selectAudioFormat(candidates, quality) ?: return null
+            val selected = selectAudioFormat(candidates, quality)
+                ?: progressiveFallback(streamingData, allowsMimeType)
+                ?: return null
             val finalUrl = if (cipher == null) {
                 selected.url
             } else {
@@ -446,6 +459,36 @@ internal class YonsoundStreamResolver(
                 sourceClient = profile.name,
                 requestHeaders = mapOf("User-Agent" to userAgent)
             )
+        }
+
+        /**
+         * Cadangan bila `adaptiveFormats` tidak punya audio: entri `formats` (audio saja, atau
+         * progresif video+audio) yang punya URL langsung. Dipilih yang terkecil agar hemat data;
+         * bitrate 0 karena angka dari server mencakup video.
+         */
+        private fun progressiveFallback(
+            streamingData: JSONObject,
+            allowsMimeType: (String) -> Boolean
+        ): AudioFormatCandidate? {
+            val formats = streamingData.optJSONArray("formats") ?: return null
+            return (0 until formats.length())
+                .mapNotNull { formats.optJSONObject(it) }
+                .filter { fmt ->
+                    val mime = fmt.optString("mimeType")
+                    val hasAudio = mime.startsWith("audio/", ignoreCase = true) ||
+                        fmt.has("audioQuality") || fmt.has("audioChannels")
+                    hasAudio && !fmt.has("drmFamilies") &&
+                        fmt.optString("url").toHttpUrlOrNull()?.isHttps == true &&
+                        allowsMimeType(mime.substringBefore(";").trim())
+                }
+                .minByOrNull { it.optInt("bitrate", Int.MAX_VALUE) }
+                ?.let {
+                    AudioFormatCandidate(
+                        url = it.optString("url"),
+                        mimeType = it.optString("mimeType").substringBefore(";").trim(),
+                        bitrateKbps = 0
+                    )
+                }
         }
 
         private fun decipher(cipher: YonsoundCipher, videoId: String, signatureCipher: String): String {
