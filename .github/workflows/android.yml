@@ -84,9 +84,9 @@ jobs:
           script: |
             gradle --no-daemon :yonsound-engine:connectedDebugAndroidTest
             adb install "$(find app-verification -name '*.apk' -print -quit)"
-            adb shell am start -W -n com.yonsound.app/.MainActivity
             adb shell input keyevent 224
             adb shell wm dismiss-keyguard
+            adb shell am start -W -n com.yonsound.app/.MainActivity
             adb shell uiautomator dump /sdcard/yonsound-window.xml
             adb exec-out cat /sdcard/yonsound-window.xml > yonsound-window.xml
             adb exec-out screencap -p > yonsound-screen.png
