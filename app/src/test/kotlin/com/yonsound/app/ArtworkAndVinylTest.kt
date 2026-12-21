@@ -73,27 +73,20 @@ class ArtworkAndVinylTest {
     }
 
     @Test
-    fun cleansUpInstalledAndPartialUpdateApksWhileKeepingNewerVersions() {
+    fun cleansUpLeftoverAndPartialUpdateApksOnly() {
         val dir = createTempDirectory(prefix = "yonsound_upd_test_").toFile()
         try {
             val oldApk = File(dir, "Yonsound-v0.4.2.apk").apply { writeText("old") }
             val currentApk = File(dir, "Yonsound-v0.4.4.apk").apply { writeText("cur") }
-            val newerApk = File(dir, "Yonsound-v0.4.5.apk").apply { writeText("new") }
             val partial = File(dir, "Yonsound-v0.4.4.apk.part").apply { writeText("part") }
+            val keepOther = File(dir, "notes.txt").apply { writeText("keep") }
 
-            val removed = cleanupObsoleteUpdateFiles(dir, installedVersionCode = 22) { file ->
-                when (file.name) {
-                    "Yonsound-v0.4.2.apk" -> 20L
-                    "Yonsound-v0.4.4.apk" -> 22L
-                    "Yonsound-v0.4.5.apk" -> 23L
-                    else -> null
-                }
-            }
+            val removed = cleanupObsoleteUpdateFiles(dir)
             assertEquals(3, removed)
             assertFalse(oldApk.exists())
             assertFalse(currentApk.exists())
             assertFalse(partial.exists())
-            assertTrue(newerApk.exists())
+            assertTrue(keepOther.exists())
         } finally {
             dir.deleteRecursively()
         }

@@ -14,9 +14,8 @@ import com.yonsound.app.ui.theme.isYonsoundDarkTheme
 import com.yonsound.app.ui.theme.yonsoundStringsFor
 import com.yonsound.app.update.RequiredUpdate
 import com.yonsound.app.update.RequiredUpdateScreen
-import com.yonsound.app.update.UpdateDownloader
 import com.yonsound.app.update.checkRequiredUpdate
-import com.yonsound.app.update.cleanupInstalledUpdateApks
+import com.yonsound.app.update.cleanupLeftoverUpdateApks
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Color
@@ -50,8 +49,6 @@ import java.io.IOException
 class MainActivity : ComponentActivity() {
     private var requiredUpdate by mutableStateOf<RequiredUpdate?>(null)
     private var lastUpdateCheckMs: Long? = null
-
-    private val updateDownloader: UpdateDownloader by viewModels()
 
     private val playerViewModel: PlayerViewModel by viewModels {
         viewModelFactory {
@@ -105,7 +102,7 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         lifecycleScope.launch(Dispatchers.IO) {
-            cleanupInstalledUpdateApks(applicationContext, BuildConfig.VERSION_CODE)
+            cleanupLeftoverUpdateApks(applicationContext)
         }
         lifecycleScope.launch {
             AnonymousPulseClient.sendDailyPulseIfDue(applicationContext, BuildConfig.VERSION_NAME)
@@ -132,7 +129,7 @@ class MainActivity : ComponentActivity() {
                 YonsoundTheme(themeMode = themeMode, fontPreference = fontPreference) {
                     val update = requiredUpdate
                     if (update != null) {
-                        RequiredUpdateScreen(update, updateDownloader)
+                        RequiredUpdateScreen(update)
                     } else {
                         YonsoundApp(
                             viewModel = playerViewModel,
@@ -157,7 +154,7 @@ class MainActivity : ComponentActivity() {
                 requiredUpdate = update
                 if (update == null) {
                     withContext(Dispatchers.IO) {
-                        cleanupInstalledUpdateApks(applicationContext, BuildConfig.VERSION_CODE)
+                        cleanupLeftoverUpdateApks(applicationContext)
                     }
                 }
             } catch (_: IOException) {

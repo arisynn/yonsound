@@ -154,7 +154,8 @@ internal fun VinylNowPlayingScreen(
     onSelectQueueMoodChip: (QueueMoodChip) -> Unit = {},
     onClearQueue: () -> Unit,
     onShowTrackInfo: ((TrackItem) -> Unit)? = null,
-    onUndoRemoveFromQueue: (String) -> Unit = {}
+    onUndoRemoveFromQueue: (String) -> Unit = {},
+    onSaveQueueToPlaylist: (() -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
     val haptics = LocalHapticFeedback.current
@@ -819,7 +820,8 @@ internal fun VinylNowPlayingScreen(
                                             onAddToPlaylistTrack = onAddToPlaylistTrack,
                                             onOpenArtist = onOpenArtist,
                                             onShowTrackInfo = handleShowTrackInfo,
-                                            onUndoRemoveFromQueue = onUndoRemoveFromQueue
+                                            onUndoRemoveFromQueue = onUndoRemoveFromQueue,
+                                            onSaveQueueToPlaylist = onSaveQueueToPlaylist
                                         )
                                     }
                                     NowPlayingPanel.LYRICS -> {

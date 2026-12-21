@@ -137,6 +137,8 @@ class ClientProfileConfigTest {
         // F5: single-source versions match enum defaults.
         assertEquals(YonsoundClientVersions.VISIONOS_VERSION, YonsoundStreamClient.VISIONOS.clientVersion)
         assertEquals(YonsoundClientVersions.ANDROID_VR_VERSION, YonsoundStreamClient.ANDROID_VR.clientVersion)
+        assertEquals(YonsoundClientVersions.ANDROID_KIDS_VERSION, YonsoundStreamClient.ANDROID_KIDS.clientVersion)
+        assertEquals(YonsoundClientVersions.IOS_KIDS_VERSION, YonsoundStreamClient.IOS_KIDS.clientVersion)
         assertEquals(YonsoundClientVersions.IOS_VERSION, YonsoundStreamClient.IOS.clientVersion)
         assertEquals(YonsoundClientVersions.TV_AUTH_VERSION, YonsoundStreamClient.TV_AUTH.clientVersion)
     }

@@ -22,6 +22,14 @@ internal object YonsoundClientVersions {
     const val ANDROID_VR_USER_AGENT =
         "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 
+    const val ANDROID_KIDS_VERSION = "9.34.2"
+    const val ANDROID_KIDS_USER_AGENT =
+        "com.google.android.apps.youtube.kids/9.34.2 (Linux; U; Android 14) gzip"
+
+    const val IOS_KIDS_VERSION = "9.34.2"
+    const val IOS_KIDS_USER_AGENT =
+        "com.google.ios.youtubekids/9.34.2 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+
     const val IOS_VERSION = "21.26.4"
     const val IOS_USER_AGENT =
         "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
@@ -41,6 +49,8 @@ internal object YonsoundClientVersions {
     fun defaultVersion(client: YouTubeClient): String = when (client) {
         YouTubeClient.VISIONOS -> VISIONOS_VERSION
         YouTubeClient.ANDROID_VR -> ANDROID_VR_VERSION
+        YouTubeClient.ANDROID_KIDS -> ANDROID_KIDS_VERSION
+        YouTubeClient.IOS_KIDS -> IOS_KIDS_VERSION
         YouTubeClient.IOS -> IOS_VERSION
         YouTubeClient.WEB_EMBEDDED -> WEB_EMBEDDED_VERSION
         YouTubeClient.MWEB -> MWEB_VERSION

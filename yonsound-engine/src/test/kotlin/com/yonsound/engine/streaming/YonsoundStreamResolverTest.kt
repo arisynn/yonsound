@@ -59,6 +59,8 @@ class YonsoundStreamResolverTest {
             listOf(
                 YonsoundStreamClient.VISIONOS,
                 YonsoundStreamClient.ANDROID_VR,
+                YonsoundStreamClient.ANDROID_KIDS,
+                YonsoundStreamClient.IOS_KIDS,
                 YonsoundStreamClient.TV_ANON,
                 YonsoundStreamClient.IOS,
                 YonsoundStreamClient.WEB_EMBEDDED,
@@ -83,6 +85,8 @@ class YonsoundStreamResolverTest {
         )
         assertEquals(
             listOf(
+                YonsoundStreamClient.ANDROID_KIDS,
+                YonsoundStreamClient.IOS_KIDS,
                 YonsoundStreamClient.TV_ANON,
                 YonsoundStreamClient.IOS,
                 YonsoundStreamClient.WEB_EMBEDDED,
@@ -361,5 +365,49 @@ class YonsoundStreamResolverTest {
         )
         assertEquals("video/mp4", stream!!.mimeType)
         assertEquals(0, stream.bitrateKbps)
+    }
+
+    @Test
+    fun `made for kids fallback resolves via ANDROID_KIDS without hitting TV_ANON`() {
+        val tried = mutableListOf<YonsoundStreamClient>()
+        val resolver = YonsoundStreamResolver(
+            cipher = fakeCipher,
+            clockMs = { 1_000_000L },
+            playerFetcher = { profile, _, _ ->
+                tried += profile
+                when (profile) {
+                    YonsoundStreamClient.VISIONOS,
+                    YonsoundStreamClient.ANDROID_VR -> samplePlayerJson(status = "UNPLAYABLE")
+                    YonsoundStreamClient.ANDROID_KIDS -> samplePlayerJson(audioFormat(averageBitrate = 129_000))
+                    else -> samplePlayerJson(status = "LOGIN_REQUIRED")
+                }
+            }
+        )
+        val stream = resolver.resolveAudioStream("XqZsoesa55w", AudioQuality.HIGH, session = null)
+        assertEquals(YonsoundStreamClient.ANDROID_KIDS.name, stream.sourceClient)
+        assertFalse(YonsoundStreamClient.ANDROID_KIDS.usesCipher)
+        assertFalse(YonsoundStreamClient.TV_ANON in tried)
+        assertEquals(
+            listOf(YonsoundStreamClient.VISIONOS, YonsoundStreamClient.ANDROID_VR, YonsoundStreamClient.ANDROID_KIDS),
+            tried
+        )
+    }
+
+    @Test
+    fun `falls back to IOS_KIDS when ANDROID_KIDS is unavailable`() {
+        val tried = mutableListOf<YonsoundStreamClient>()
+        val resolver = YonsoundStreamResolver(
+            cipher = fakeCipher,
+            clockMs = { 1_000_000L },
+            playerFetcher = { profile, _, _ ->
+                tried += profile
+                if (profile == YonsoundStreamClient.IOS_KIDS) samplePlayerJson(audioFormat(averageBitrate = 129_000))
+                else samplePlayerJson(status = "UNPLAYABLE")
+            }
+        )
+        val stream = resolver.resolveAudioStream("e_04ZrNroTo", AudioQuality.HIGH, session = null)
+        assertEquals(YonsoundStreamClient.IOS_KIDS.name, stream.sourceClient)
+        assertFalse(YonsoundStreamClient.IOS_KIDS.usesCipher)
+        assertFalse(YonsoundStreamClient.TV_ANON in tried)
     }
 }

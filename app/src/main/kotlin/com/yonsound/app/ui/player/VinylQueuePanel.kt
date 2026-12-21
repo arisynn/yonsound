@@ -124,7 +124,8 @@ internal fun VinylQueuePanel(
     onAddToPlaylistTrack: (TrackItem) -> Unit,
     onOpenArtist: (String, String?) -> Unit,
     onShowTrackInfo: (TrackItem) -> Unit,
-    onUndoRemoveFromQueue: (String) -> Unit
+    onUndoRemoveFromQueue: (String) -> Unit,
+    onSaveQueueToPlaylist: (() -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
     val haptics = LocalHapticFeedback.current
@@ -158,6 +159,25 @@ internal fun VinylQueuePanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                if (playback.queue.isNotEmpty() && onSaveQueueToPlaylist != null) {
+                    val saveInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = onSaveQueueToPlaylist,
+                        interactionSource = saveInteraction,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(colors.accent.copy(alpha = if (isDark) 0.18f else 0.12f))
+                            .pressBounceScale(saveInteraction, pressedScale = 0.88f)
+                    ) {
+                        Icon(
+                            imageVector = YonsoundIcons.PlaylistAdd,
+                            contentDescription = strings.t("Simpan antrean ke playlist", "Save queue to playlist"),
+                            tint = colors.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 Switch(checked = flags.isRadioActive, onCheckedChange = onToggleAutoplay)
                 if (playback.queue.isNotEmpty()) {
                     TextButton(onClick = onClearQueue) {

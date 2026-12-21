@@ -107,8 +107,7 @@ modules:
           MainActivity.kt: "Single-activity host, deeplinks, SharedPreferences `yonsound_ui_prefs`"
           YonsoundWidgetProvider.kt: "AppWidgetProvider + `com.yonsound.app.WIDGET_STATE_CHANGED`"
           audio/AudioOutputMonitor.kt: "Playback audio output device monitor"
-          update/GitHubUpdate.kt: "GitHub release update check"
-          update/UpdateDownloader.kt: "APK download + FileProvider `${applicationId}.updates` installer"
+          update/GitHubUpdate.kt: "Release update check, structured changelog UI redirecting to yonsound.my.id, leftover APK cleanup"
 
   yonsound-engine:
     role: "Core audio playback, Media3 service, InnerTube catalog/streaming/cipher, local library/audio, smart radio"

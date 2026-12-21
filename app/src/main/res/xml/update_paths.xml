@@ -1,5 +1,4 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <files-path name="updates" path="updates/" />
     <cache-path name="shared_lyrics" path="shared_lyrics/" />
     <cache-path name="shared_rewind" path="shared_rewind/" />
 </paths>

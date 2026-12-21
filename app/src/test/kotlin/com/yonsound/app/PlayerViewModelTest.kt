@@ -12,6 +12,7 @@ import com.yonsound.app.ui.theme.YonsoundSansFontFamily
 import com.yonsound.app.ui.theme.yonsoundTypographyFor
 import com.yonsound.app.update.ReleaseAssetMeta
 import com.yonsound.app.update.parseReleaseChangelog
+import com.yonsound.app.update.parseReleaseSections
 import com.yonsound.app.update.parseRequiredUpdateFromFields
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -531,6 +532,24 @@ class PlayerViewModelTest {
                 installedVersionCode = 18
             )
         )
+        val richBody = """
+            <!-- yonsound-min-version-code: 32 -->
+            ### Fitur Baru
+            - Simpan radio ke playlist
+            ### Perbaikan
+            - Dukungan lagu Made for Kids
+            ### Unduhan
+            - Android — Yonsound-v1.0.2.apk
+            Full Changelog: https://github.com/arisynn/yonsound/compare/v1.0.1...v1.0.2
+            ### SHA-256
+            abc123
+        """.trimIndent()
+        val sections = parseReleaseSections(richBody)
+        assertEquals(2, sections.size)
+        assertEquals("Fitur Baru", sections[0].title)
+        assertEquals(listOf("Simpan radio ke playlist"), sections[0].items)
+        assertEquals("Perbaikan", sections[1].title)
+        assertEquals(listOf("Dukungan lagu Made for Kids"), sections[1].items)
     }
 
     @Test

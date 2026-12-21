@@ -34,7 +34,7 @@ import kotlin.math.abs
 /**
  * Profil klien player bawaan YonSound.
  *
- * Urutan enum (F7): semua klien anonim (`VISIONOS` → `ANDROID_VR` → `TV_ANON` → `IOS` → `WEB_EMBEDDED` → `MWEB`)
+ * Urutan enum (F7): semua klien anonim (`VISIONOS` → `ANDROID_VR` → `ANDROID_KIDS` → `IOS_KIDS` → `TV_ANON` → `IOS` → `WEB_EMBEDDED` → `MWEB`)
  * dicoba lebih dulu sebelum klien akun (`TV_AUTH`) agar sesi akun hanya dipakai sebagai cadangan terakhir.
  * Semua versi dan User-Agent diambil dari sumber tunggal [YonsoundClientVersions] (F5).
  */
@@ -82,7 +82,32 @@ internal enum class YonsoundStreamClient(
         osVersion = "12L",
         androidSdkVersion = 32
     ),
-    /** TVHTML5 tanpa cookie: cadangan anonim setelah dua klien non-cipher pertama. */
+    /** Klien YouTube Kids Android tanpa cookie & non-cipher (memutar lagu Made for Kids tanpa 403/PO-token). */
+    ANDROID_KIDS(
+        configKey = YouTubeClient.ANDROID_KIDS,
+        clientName = "ANDROID_KIDS",
+        clientVersion = YonsoundClientVersions.ANDROID_KIDS_VERSION,
+        userAgent = YonsoundClientVersions.ANDROID_KIDS_USER_AGENT,
+        endpointHost = "https://youtubei.googleapis.com",
+        clientNameId = 18,
+        osName = "Android",
+        osVersion = "14",
+        androidSdkVersion = 34
+    ),
+    /** Cadangan YouTube Kids iOS tanpa cookie & non-cipher. */
+    IOS_KIDS(
+        configKey = YouTubeClient.IOS_KIDS,
+        clientName = "IOS_KIDS",
+        clientVersion = YonsoundClientVersions.IOS_KIDS_VERSION,
+        userAgent = YonsoundClientVersions.IOS_KIDS_USER_AGENT,
+        endpointHost = "https://youtubei.googleapis.com",
+        clientNameId = 19,
+        deviceMake = "Apple",
+        deviceModel = "iPhone16,2",
+        osName = "iPhone",
+        osVersion = "18.3.2.22D82"
+    ),
+    /** TVHTML5 tanpa cookie: cadangan anonim setelah klien non-cipher. */
     TV_ANON(
         configKey = YouTubeClient.TV_ANON,
         clientName = "TVHTML5",
@@ -334,7 +359,7 @@ internal class YonsoundStreamResolver(
             preferAuth: Boolean = false,
             clientConfig: YouTubeClientConfig = YouTubeClientConfig()
         ): List<YonsoundStreamClient> {
-            // F7: semua klien anonim dulu (VISIONOS -> ANDROID_VR -> TV_ANON -> IOS), baru klien akun (TV_AUTH)
+            // F7: semua klien anonim dulu (VISIONOS -> ANDROID_VR -> ANDROID_KIDS -> IOS_KIDS -> TV_ANON -> IOS), baru klien akun (TV_AUTH)
             // kecuali preferAuth=true untuk lagu yang sedang gagal di jalur anonim.
             val ordered = if (preferAuth) {
                 YonsoundStreamClient.entries.sortedByDescending { it.requiresAuth }

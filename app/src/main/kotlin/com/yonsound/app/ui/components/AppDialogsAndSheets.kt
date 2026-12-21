@@ -250,15 +250,17 @@ internal fun QueueSheetContent(
     onToggleAutoplay: (Boolean) -> Unit,
     onSelectMood: (RadioMood) -> Unit,
     onSelectQueueMoodChip: (QueueMoodChip) -> Unit = {},
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    onSaveQueueToPlaylist: (() -> Unit)? = null
 ) {
+    val strings = LocalYonsoundStrings.current
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text("Antrean & Radio", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 val activeNativeLabel = flags.activeMoodChipId?.let { id ->
                     flags.availableMoodChips.firstOrNull { it.id == id }?.label
@@ -269,7 +271,21 @@ internal fun QueueSheetContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (playback.queue.isNotEmpty() && onSaveQueueToPlaylist != null) {
+                    val saveInteraction = remember { MutableInteractionSource() }
+                    IconButton(
+                        onClick = onSaveQueueToPlaylist,
+                        interactionSource = saveInteraction,
+                        modifier = Modifier.pressBounceScale(saveInteraction, pressedScale = 0.88f)
+                    ) {
+                        Icon(
+                            imageVector = YonsoundIcons.PlaylistAdd,
+                            contentDescription = strings.t("Simpan ke playlist", "Save to playlist"),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
                 Switch(checked = flags.isRadioActive, onCheckedChange = onToggleAutoplay)
                 if (playback.queue.isNotEmpty()) {
                     TextButton(onClick = onClear) { Text("Bersihkan") }
@@ -695,6 +711,7 @@ internal fun TextInputDialog(
     label: String,
     initialValue: String = "",
     confirmText: String,
+    subtitle: String? = null,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -707,6 +724,13 @@ internal fun TextInputDialog(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },

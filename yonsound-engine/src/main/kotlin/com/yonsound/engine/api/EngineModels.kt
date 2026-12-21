@@ -369,7 +369,7 @@ data class RewindSummary(
 }
 
 /** Request profiles owned by the engine. Each profile keeps its own defaults. */
-enum class YouTubeClient { VISIONOS, ANDROID_VR, IOS, WEB_EMBEDDED, MWEB, TV_AUTH, WEB_REMIX, WEB, TV_ANON }
+enum class YouTubeClient { VISIONOS, ANDROID_VR, ANDROID_KIDS, IOS_KIDS, IOS, WEB_EMBEDDED, MWEB, TV_AUTH, WEB_REMIX, WEB, TV_ANON }
 
 data class YouTubeClientOverride(
     val clientVersion: String? = null,

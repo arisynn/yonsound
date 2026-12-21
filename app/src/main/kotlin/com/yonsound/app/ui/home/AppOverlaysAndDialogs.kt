@@ -34,7 +34,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -88,6 +92,22 @@ internal fun YonsoundAppOverlays(
     val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
 
+    var saveQueueRequest by remember { mutableStateOf<Pair<String, List<TrackItem>>?>(null) }
+    val requestSaveCurrentQueue: () -> Unit = {
+        val snapshot = playback.queue.distinctBy { it.id }
+        if (snapshot.isNotEmpty()) {
+            val activeChipLabel = flags.activeMoodChipId?.let { id ->
+                flags.availableMoodChips.firstOrNull { it.id == id }?.label
+            }
+            val suggestedTitle = when {
+                !activeChipLabel.isNullOrBlank() -> "Radio · $activeChipLabel"
+                flags.isRadioActive -> "Radio · ${flags.radioMood.label}"
+                else -> strings.t("Antrean tersimpan", "Saved Queue")
+            }
+            saveQueueRequest = suggestedTitle to snapshot
+        }
+    }
+
     // Full-screen Now Playing Overlay
     AnimatedVisibility(
         visible = uiState.showNowPlaying && playback.currentTrack != null,
@@ -103,7 +123,8 @@ internal fun YonsoundAppOverlays(
                 isLiked = track.id in likedIds,
                 allowAmbient = aodEnabled && uiState.showNowPlaying && !uiState.showQueueSheet &&
                     !uiState.showAudioControlsSheet && !uiState.showSleepTimerDialog &&
-                    !uiState.showYtLoginDialog && uiState.trackToAddToPlaylist == null,
+                    !uiState.showYtLoginDialog && uiState.trackToAddToPlaylist == null &&
+                    saveQueueRequest == null,
                 isAudioControlsOpen = uiState.showAudioControlsSheet,
                 onClose = { uiState.showNowPlaying = false },
                 onTogglePlay = viewModel::togglePlayPause,
@@ -130,7 +151,8 @@ internal fun YonsoundAppOverlays(
                 onSelectMood = viewModel::setRadioMood,
                 onSelectQueueMoodChip = viewModel::selectQueueMoodChip,
                 onClearQueue = viewModel::clearQueue,
-                onShowTrackInfo = { uiState.trackInfoTarget = it }
+                onShowTrackInfo = { uiState.trackInfoTarget = it },
+                onSaveQueueToPlaylist = requestSaveCurrentQueue
             )
         }
     }
@@ -160,6 +182,10 @@ internal fun YonsoundAppOverlays(
                     onClear = {
                         viewModel.clearQueue()
                         uiState.showQueueSheet = false
+                    },
+                    onSaveQueueToPlaylist = {
+                        uiState.showQueueSheet = false
+                        requestSaveCurrentQueue()
                     }
                 )
             }
@@ -348,6 +374,25 @@ internal fun YonsoundAppOverlays(
                 uiState.showCreateFolderForPicker = false
             },
             onDismiss = { uiState.showCreateFolderForPicker = false }
+        )
+    }
+
+    // Save Radio / Queue as Playlist Dialog
+    saveQueueRequest?.let { (suggestedTitle, snapshotTracks) ->
+        TextInputDialog(
+            title = strings.t("Simpan radio ke playlist", "Save radio to playlist"),
+            subtitle = strings.t(
+                "${snapshotTracks.size} lagu dari antrean saat ini akan disimpan ke playlist baru.",
+                "${snapshotTracks.size} songs from the current queue will be saved to a new playlist."
+            ),
+            label = strings.t("Nama playlist", "Playlist name"),
+            initialValue = suggestedTitle,
+            confirmText = strings.save,
+            onConfirm = { name ->
+                viewModel.saveTracksAsPlaylist(name, snapshotTracks)
+                saveQueueRequest = null
+            },
+            onDismiss = { saveQueueRequest = null }
         )
     }
 

@@ -51,6 +51,35 @@ internal class LibraryAndFoldersController(
         }
     }
 
+    fun saveTracksAsPlaylist(title: String, tracks: List<TrackItem>) {
+        val uniqueTracks = tracks.distinctBy { it.id }
+        if (uniqueTracks.isEmpty()) {
+            tryEmitMessage(s("Antrean masih kosong", "Queue is empty"))
+            return
+        }
+        scope.launch {
+            engine.createPlaylist(title).fold(
+                onSuccess = { playlist ->
+                    var savedCount = 0
+                    for (track in uniqueTracks) {
+                        if (engine.addTrackToPlaylist(playlist.id, track).isSuccess) {
+                            savedCount++
+                        }
+                    }
+                    emitMessage(
+                        s(
+                            "\"${playlist.title}\" disimpan ($savedCount lagu)",
+                            "\"${playlist.title}\" saved ($savedCount songs)"
+                        )
+                    )
+                },
+                onFailure = {
+                    emitMessage(s("Gagal menyimpan antrean ke playlist", "Failed to save queue to playlist"))
+                }
+            )
+        }
+    }
+
     fun renamePlaylist(playlistId: String, newTitle: String) {
         scope.launch {
             engine.renamePlaylist(playlistId, newTitle).fold(

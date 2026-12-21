@@ -324,6 +324,8 @@ internal class PlayerViewModel(
     fun setEqBandLevel(bandIndex: Int, levelMb: Int) = playbackController.setEqBandLevel(bandIndex, levelMb)
 
     fun createPlaylist(title: String) = libraryController.createPlaylist(title)
+    fun saveTracksAsPlaylist(title: String, tracks: List<TrackItem>) =
+        libraryController.saveTracksAsPlaylist(title, tracks)
     fun renamePlaylist(playlistId: String, newTitle: String) = libraryController.renamePlaylist(playlistId, newTitle)
     fun deletePlaylist(playlistId: String) = libraryController.deletePlaylist(playlistId)
     fun addTrackToPlaylist(playlistId: String, track: TrackItem) = libraryController.addTrackToPlaylist(playlistId, track)

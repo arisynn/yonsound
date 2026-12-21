@@ -1,14 +1,7 @@
 package com.yonsound.app.update
 
-import com.yonsound.app.ui.theme.YonsoundIcons
-import com.yonsound.app.ui.theme.YonsoundMotion
-import com.yonsound.app.ui.theme.YonsoundWordmark
-import com.yonsound.app.ui.theme.liquidGlass
-import com.yonsound.app.ui.theme.pressBounceScale
+import android.content.Context
 import android.text.format.Formatter
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -35,16 +29,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,33 +44,146 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.unit.sp
+import com.yonsound.app.ui.theme.LocalYonsoundStrings
+import com.yonsound.app.ui.theme.YonsoundIcons
+import com.yonsound.app.ui.theme.YonsoundWordmark
+import com.yonsound.app.ui.theme.liquidGlass
+import com.yonsound.app.ui.theme.pressBounceScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
-internal const val GITHUB_RELEASES_URL = "https://github.com/arisynn/yonsound/releases"
+internal const val OFFICIAL_DOWNLOAD_URL = "https://yonsound.my.id/#unduh"
 private const val LATEST_RELEASE_API = "https://api.github.com/repos/arisynn/yonsound/releases/latest"
 private val releaseTagPattern = Regex("v[0-9]+\\.[0-9]+\\.[0-9]+")
 private val minimumVersionPattern = Regex("<!-- yonsound-min-version-code: ([1-9][0-9]*) -->")
 private val htmlCommentPattern = Regex("<!--.*?-->", setOf(RegexOption.DOT_MATCHES_ALL))
 private val checksumHeaderPattern = Regex("^#+\\s*(sha-?256|checksums?)\\b.*$", RegexOption.IGNORE_CASE)
+private val downloadsHeaderPattern = Regex("^#+\\s*(unduhan|downloads?|assets?)\\b.*$", RegexOption.IGNORE_CASE)
 private val sha256Pattern = Regex("sha256:([0-9a-f]{64})")
+private val markdownLinkPattern = Regex("\\[([^\\]]+)]\\([^)]+\\)")
+private val boldOnlyLinePattern = Regex("^\\*\\*([^*]+)\\*\\*:?$")
+private val fullChangelogLinePattern = Regex("^(full changelog|source code for\\b|new contributors).*$", RegexOption.IGNORE_CASE)
+
+internal data class ReleaseChangelogSection(
+    val title: String?,
+    val items: List<String>,
+    val isBulletList: Boolean = true
+)
 
 internal data class RequiredUpdate(
     val tag: String,
     val minimumVersionCode: Int,
     val apkSize: Long,
     val apkSha256: String?,
-    val releaseNotes: String? = null
+    val releaseNotes: String? = null,
+    val releaseSections: List<ReleaseChangelogSection> = emptyList(),
+    val publishedAtIso: String? = null,
+    val releaseTitle: String? = null
 ) {
     val apkName: String get() = "Yonsound-$tag.apk"
-    val downloadUrl: String get() = "$GITHUB_RELEASES_URL/download/$tag/$apkName"
-    val releaseUrl: String get() = "$GITHUB_RELEASES_URL/tag/$tag"
+}
+
+private fun cleanInlineMarkdown(raw: String): String {
+    return markdownLinkPattern.replace(raw) { it.groupValues[1].trim() }
+        .replace("**", "")
+        .replace("`", "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+}
+
+private fun isNoisyReleaseLine(trimmed: String): Boolean {
+    if (trimmed.equals("sha256sums.txt", ignoreCase = true)) return true
+    if (fullChangelogLinePattern.matches(trimmed)) return true
+    if (trimmed.startsWith("https://github.com/") || trimmed.startsWith("http://github.com/")) return true
+    return false
+}
+
+/**
+ * Parses GitHub Release markdown into structured sections so the update screen can render
+ * rich, categorized changelog notes without HTML comments, checksums, or GitHub URLs.
+ */
+internal fun parseReleaseSections(rawBody: String): List<ReleaseChangelogSection> {
+    if (rawBody.isBlank()) return emptyList()
+    val withoutComments = htmlCommentPattern.replace(rawBody, "").replace("\r\n", "\n")
+    val sections = mutableListOf<ReleaseChangelogSection>()
+    var currentTitle: String? = null
+    val currentItems = mutableListOf<String>()
+    var currentIsBullet = true
+    var inCodeBlock = false
+    var skippingSection = false
+
+    fun flush() {
+        if (currentItems.isNotEmpty()) {
+            sections += ReleaseChangelogSection(
+                title = currentTitle,
+                items = currentItems.toList(),
+                isBulletList = currentIsBullet
+            )
+            currentItems.clear()
+        }
+    }
+
+    for (rawLine in withoutComments.lines()) {
+        val trimmed = rawLine.trim()
+        if (trimmed.startsWith("```")) {
+            inCodeBlock = !inCodeBlock
+            continue
+        }
+        if (inCodeBlock) continue
+        if (checksumHeaderPattern.matches(trimmed)) break
+        if (downloadsHeaderPattern.matches(trimmed)) {
+            flush()
+            skippingSection = true
+            continue
+        }
+        if (trimmed.startsWith("#")) {
+            flush()
+            skippingSection = false
+            val heading = cleanInlineMarkdown(trimmed.trimStart('#').trim())
+            currentTitle = heading.takeIf { it.isNotBlank() }
+            currentIsBullet = true
+            continue
+        }
+        if (skippingSection || trimmed.isEmpty()) continue
+
+        val boldHeading = boldOnlyLinePattern.matchEntire(trimmed)?.groupValues?.get(1)?.trim()
+        if (boldHeading != null && boldHeading.isNotBlank()) {
+            flush()
+            currentTitle = boldHeading
+            currentIsBullet = true
+            continue
+        }
+
+        val cleanedText = cleanInlineMarkdown(
+            when {
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> trimmed.drop(2)
+                else -> trimmed
+            }
+        )
+        if (cleanedText.isBlank() || isNoisyReleaseLine(cleanedText)) continue
+        if (cleanedText.contains("github.com", ignoreCase = true) && trimmed.startsWith("[")) continue
+
+        val isBullet = trimmed.startsWith("- ") || trimmed.startsWith("* ")
+        if (currentItems.isNotEmpty() && currentIsBullet != isBullet) {
+            flush()
+        }
+        currentIsBullet = isBullet
+        currentItems += cleanedText
+    }
+    flush()
+    return sections
 }
 
 /**
@@ -105,17 +207,25 @@ internal fun parseReleaseChangelog(rawBody: String): String? {
 
         val formatted = when {
             trimmed.isEmpty() -> ""
-            trimmed.startsWith("#") -> trimmed.trimStart('#').trim()
-            trimmed.startsWith("- ") || trimmed.startsWith("* ") -> "• ${trimmed.drop(2).trim()}"
-            else -> trimmed
+            trimmed.startsWith("#") -> cleanInlineMarkdown(trimmed.trimStart('#').trim())
+            trimmed.startsWith("- ") || trimmed.startsWith("* ") -> "• ${cleanInlineMarkdown(trimmed.drop(2).trim())}"
+            else -> cleanInlineMarkdown(trimmed)
         }
-            .replace("**", "")
-            .replace("`", "")
-
+        if (formatted.isNotEmpty() && isNoisyReleaseLine(formatted.removePrefix("• ").trim())) continue
         if (formatted.isEmpty() && cleanedLines.lastOrNull().isNullOrEmpty()) continue
         cleanedLines += formatted
     }
     return cleanedLines.joinToString("\n").trim().takeIf { it.isNotBlank() }
+}
+
+private fun formatPublishedDate(iso: String?): String? {
+    if (iso.isNullOrBlank()) return null
+    return runCatching {
+        val instant = Instant.parse(iso)
+        val formatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())
+            .withZone(ZoneId.systemDefault())
+        formatter.format(instant)
+    }.getOrNull()
 }
 
 internal suspend fun checkRequiredUpdate(installedVersionCode: Int): RequiredUpdate? =
@@ -128,7 +238,7 @@ internal suspend fun checkRequiredUpdate(installedVersionCode: Int): RequiredUpd
         }
         try {
             val code = connection.responseCode
-            if (code != HttpURLConnection.HTTP_OK) throw IOException("GitHub Releases HTTP $code")
+            if (code != HttpURLConnection.HTTP_OK) throw IOException("Release check HTTP $code")
             val response = connection.inputStream.bufferedReader().use { it.readText() }
             parseRequiredUpdate(JSONObject(response), installedVersionCode)
         } finally {
@@ -164,7 +274,9 @@ internal fun parseRequiredUpdate(release: JSONObject, installedVersionCode: Int)
         draft = release.optBoolean("draft"),
         prerelease = release.optBoolean("prerelease"),
         assets = assets,
-        installedVersionCode = installedVersionCode
+        installedVersionCode = installedVersionCode,
+        publishedAtIso = release.optString("published_at").takeIf { it.isNotBlank() },
+        releaseTitle = release.optString("name").takeIf { it.isNotBlank() }
     )
 }
 
@@ -174,7 +286,9 @@ internal fun parseRequiredUpdateFromFields(
     draft: Boolean,
     prerelease: Boolean,
     assets: List<ReleaseAssetMeta>,
-    installedVersionCode: Int
+    installedVersionCode: Int,
+    publishedAtIso: String? = null,
+    releaseTitle: String? = null
 ): RequiredUpdate? {
     if (draft || prerelease) return null
     val tag = tagName.takeIf(releaseTagPattern::matches) ?: return null
@@ -183,6 +297,7 @@ internal fun parseRequiredUpdateFromFields(
     if (installedVersionCode >= minimum) return null
 
     val releaseNotes = parseReleaseChangelog(body)
+    val releaseSections = parseReleaseSections(body)
     val apkName = "Yonsound-$tag.apk"
     val match = assets.firstOrNull { asset ->
         asset.name == apkName && asset.state == "uploaded" && asset.size > 0
@@ -192,30 +307,70 @@ internal fun parseRequiredUpdateFromFields(
         minimumVersionCode = minimum,
         apkSize = match.size,
         apkSha256 = match.digest?.let { sha256Pattern.matchEntire(it)?.groupValues?.get(1) },
-        releaseNotes = releaseNotes
+        releaseNotes = releaseNotes,
+        releaseSections = releaseSections,
+        publishedAtIso = publishedAtIso,
+        releaseTitle = releaseTitle
     )
 }
 
+/**
+ * Pure file-based cleanup for leftover APK/part files created by older app versions
+ * that supported in-app downloads. Does not use PackageManager or install APIs.
+ */
+internal fun cleanupObsoleteUpdateFiles(updatesDir: File): Int {
+    if (!updatesDir.isDirectory) return 0
+    var removedCount = 0
+    val files = updatesDir.listFiles() ?: return 0
+    for (file in files) {
+        if (!file.isFile) continue
+        val shouldDelete = file.name.endsWith(".apk", ignoreCase = true) ||
+            file.name.endsWith(".part", ignoreCase = true)
+        if (shouldDelete && file.delete()) {
+            removedCount++
+        }
+    }
+    return removedCount
+}
+
+internal fun cleanupLeftoverUpdateApks(context: Context): Int {
+    return cleanupObsoleteUpdateFiles(File(context.filesDir, "updates"))
+}
+
 @Composable
-internal fun RequiredUpdateScreen(update: RequiredUpdate, downloader: UpdateDownloader) {
+internal fun RequiredUpdateScreen(update: RequiredUpdate) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
-    val download by downloader.state.collectAsStateWithLifecycle()
-    val status = download?.takeIf { it.update == update }?.status
-    var installError by remember(update) { mutableStateOf<String?>(null) }
-
-    val size = remember(context, update.apkSize) { Formatter.formatShortFileSize(context, update.apkSize) }
-    val openRelease = { uriHandler.openUri(update.releaseUrl) }
+    val strings = LocalYonsoundStrings.current
     val versionLabel = remember(update.tag) { update.tag.removePrefix("v") }
+    val sizeLabel = remember(context, update.apkSize) {
+        if (update.apkSize > 0L) Formatter.formatShortFileSize(context, update.apkSize) else null
+    }
+    val dateLabel = remember(update.publishedAtIso) { formatPublishedDate(update.publishedAtIso) }
+    val sections = remember(update.releaseSections, update.releaseNotes) {
+        if (update.releaseSections.isNotEmpty()) {
+            update.releaseSections
+        } else if (!update.releaseNotes.isNullOrBlank()) {
+            parseReleaseSections(update.releaseNotes)
+        } else {
+            emptyList()
+        }
+    }
+    val totalChangeItems = remember(sections) {
+        sections.sumOf { section -> if (section.isBulletList) section.items.size else 0 }
+    }
+    val ctaInteraction = remember { MutableInteractionSource() }
 
     Surface(modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(
-            Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                            MaterialTheme.colorScheme.background
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f),
+                            MaterialTheme.colorScheme.background,
+                            MaterialTheme.colorScheme.surfaceContainerLow
                         )
                     )
                 )
@@ -223,199 +378,329 @@ internal fun RequiredUpdateScreen(update: RequiredUpdate, downloader: UpdateDown
         ) {
             val viewportHeight = maxHeight
             Column(
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .heightIn(min = viewportHeight)
-                    .padding(horizontal = 20.dp, vertical = 24.dp),
+                    .padding(horizontal = 18.dp, vertical = 22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically)
+                verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically)
             ) {
                 YonsoundWordmark()
+
                 Box(
                     modifier = Modifier
-                        .widthIn(max = 420.dp)
+                        .widthIn(max = 460.dp)
                         .fillMaxWidth()
                         .liquidGlass(
-                            shape = RoundedCornerShape(28.dp),
+                            shape = RoundedCornerShape(30.dp),
                             emphasized = true,
                             borderWidth = 1.1.dp,
-                            elevation = 14.dp
+                            elevation = 16.dp
                         )
                 ) {
                     Column(
-                        modifier = Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .shadow(
-                                    elevation = 10.dp,
-                                    shape = RoundedCornerShape(18.dp),
-                                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-                                )
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f))
-                                .border(
-                                    width = 1.dp,
-                                    color = Color.White.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(18.dp)
-                                ),
-                            contentAlignment = Alignment.Center
+                        // Hero header
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Icon(
-                                YonsoundIcons.SystemUpdate,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                        Text(
-                            "Pembaruan diperlukan",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            "Pasang YonSound versi $versionLabel untuk melanjutkan.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-
-                        if (!update.releaseNotes.isNullOrBlank()) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .liquidGlass(shape = RoundedCornerShape(18.dp), borderWidth = 0.85.dp)
+                                    .size(56.dp)
+                                    .shadow(
+                                        elevation = 10.dp,
+                                        shape = RoundedCornerShape(18.dp),
+                                        ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                    )
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.primary,
+                                                MaterialTheme.colorScheme.tertiary
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = Color.White.copy(alpha = 0.45f),
+                                        shape = RoundedCornerShape(18.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                Icon(
+                                    imageVector = YonsoundIcons.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = strings.t("Pembaruan diperlukan", "Update required"),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = strings.t(
+                                        "YonSound v$versionLabel siap dipasang untuk melanjutkan.",
+                                        "YonSound v$versionLabel is ready to install to continue."
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        // Metadata pills row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            UpdateMetaBadge(
+                                text = "v$versionLabel",
+                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                            dateLabel?.let {
+                                UpdateMetaBadge(
+                                    text = it,
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                            sizeLabel?.let {
+                                UpdateMetaBadge(
+                                    text = it,
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.8f),
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        // Full structured changelog panel
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(
+                                    shape = RoundedCornerShape(22.dp),
+                                    borderWidth = 0.9.dp
+                                )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    Text(
+                                        text = strings.t("Catatan rilis lengkap", "Full release notes"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (totalChangeItems > 0) {
+                                        UpdateMetaBadge(
+                                            text = strings.t(
+                                                "$totalChangeItems perubahan",
+                                                "$totalChangeItems changes"
+                                            ),
+                                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                            contentColor = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                )
+
+                                if (sections.isEmpty()) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Text(
-                                            text = "Apa yang baru",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
+                                        Icon(
+                                            imageVector = YonsoundIcons.Info,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            text = "v$versionLabel",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 210.dp)
-                                            .verticalScroll(rememberScrollState())
-                                    ) {
-                                        Text(
-                                            text = update.releaseNotes,
+                                            text = strings.t(
+                                                "Perbaikan performa, stabilitas, dan kompatibilitas pemutaran.",
+                                                "Performance, stability, and playback compatibility improvements."
+                                            ),
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            lineHeight = 19.sp
                                         )
                                     }
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.size(2.dp))
-
-                        val actionStateKey = when {
-                            status is DownloadStatus.Progress -> "progress"
-                            status is DownloadStatus.Ready -> "ready"
-                            update.apkSha256 != null && status is DownloadStatus.Failed -> "failed"
-                            update.apkSha256 != null -> "download"
-                            else -> "github"
-                        }
-                        AnimatedContent(
-                            targetState = actionStateKey,
-                            transitionSpec = { YonsoundMotion.contentStateTransition() },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = "update_action_state"
-                        ) { stateKey ->
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                val primaryInteraction = remember { MutableInteractionSource() }
-                                when (stateKey) {
-                                    "progress" -> {
-                                        val pct = (status as? DownloadStatus.Progress)?.percent ?: 0
-                                        val smoothPct by animateFloatAsState(
-                                            targetValue = (pct / 100f).coerceIn(0f, 1f),
-                                            animationSpec = tween(220, easing = YonsoundMotion.EmphasizedDecelerate),
-                                            label = "update_download_pct"
-                                        )
-                                        LinearProgressIndicator(
-                                            progress = { smoothPct },
-                                            modifier = Modifier.fillMaxWidth().clip(CircleShape)
-                                        )
-                                        Text("Mengunduh · $pct%", style = MaterialTheme.typography.labelLarge)
-                                    }
-                                    "ready" -> {
-                                        val apk = (status as? DownloadStatus.Ready)?.apk
-                                        Button(
-                                            onClick = { if (apk != null) installError = launchUpdateInstaller(context, apk) },
-                                            interactionSource = primaryInteraction,
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .pressBounceScale(primaryInteraction, pressedScale = 0.96f)
-                                        ) {
-                                            Text("Pasang pembaruan", textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                    "failed", "download" -> {
-                                        if (stateKey == "failed") {
-                                            Text("Unduhan gagal. Coba lagi.", color = MaterialTheme.colorScheme.error)
-                                        }
-                                        Button(
-                                            onClick = { downloader.download(update) },
-                                            interactionSource = primaryInteraction,
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .pressBounceScale(primaryInteraction, pressedScale = 0.96f)
-                                        ) {
-                                            Text(
-                                                if (stateKey == "failed") "Unduh ulang" else "Unduh pembaruan · $size",
-                                                textAlign = TextAlign.Center,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                    else -> Button(
-                                        onClick = openRelease,
-                                        interactionSource = primaryInteraction,
-                                        shape = RoundedCornerShape(14.dp),
+                                } else {
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .pressBounceScale(primaryInteraction, pressedScale = 0.96f)
+                                            .heightIn(max = 320.dp)
+                                            .verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
-                                        Text("Buka di GitHub", textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+                                        sections.forEachIndexed { index, section ->
+                                            if (index > 0) {
+                                                HorizontalDivider(
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                                )
+                                            }
+                                            ReleaseSectionBlock(section)
+                                        }
                                     }
                                 }
                             }
                         }
-                        installError?.let {
-                            Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-                        }
-                        if (status !is DownloadStatus.Progress && update.apkSha256 != null) {
-                            TextButton(onClick = openRelease) { Text("Buka di GitHub") }
+
+                        // Primary CTA: Official website only (no GitHub button, no in-app APK installer)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = { uriHandler.openUri(OFFICIAL_DOWNLOAD_URL) },
+                                interactionSource = ctaInteraction,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .pressBounceScale(ctaInteraction, pressedScale = 0.97f)
+                            ) {
+                                Icon(
+                                    imageVector = YonsoundIcons.PublicGlobe,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = strings.t("Unduh di yonsound.my.id", "Download at yonsound.my.id"),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            Text(
+                                text = strings.t(
+                                    "Unduh dari situs resmi YonSound lalu pasang menimpa versi sebelumnya agar koleksi & pengaturan tetap aman.",
+                                    "Download from the official YonSound website and install over your current version to keep your library and settings."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 17.sp,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateMetaBadge(
+    text: String,
+    containerColor: Color,
+    contentColor: Color
+) {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(containerColor)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ReleaseSectionBlock(section: ReleaseChangelogSection) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        section.title?.takeIf { it.isNotBlank() }?.let { title ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(14.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        if (section.isBulletList) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                section.items.forEach { item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 7.dp)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.78f))
+                        )
+                        Text(
+                            text = item,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            lineHeight = 19.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        } else {
+            section.items.forEach { paragraph ->
+                Text(
+                    text = paragraph,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 19.sp
+                )
             }
         }
     }
