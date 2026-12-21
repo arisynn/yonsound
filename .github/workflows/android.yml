@@ -84,30 +84,7 @@ jobs:
           script: |
             gradle --no-daemon :yonsound-engine:connectedDebugAndroidTest
             adb install "$(find app-verification -name '*.apk' -print -quit)"
-            adb logcat -c || true
-            adb shell input keyevent 224
-            adb shell wm dismiss-keyguard
-            adb shell input keyevent 4
-            adb shell am start -n com.yonsound.app/.MainActivity
-            OK=0
-            for i in $(seq 1 12); do
-              sleep 3
-              adb shell uiautomator dump /sdcard/yonsound-window.xml >/dev/null 2>&1 || true
-              adb exec-out cat /sdcard/yonsound-window.xml > yonsound-window.xml || true
-              if grep -Eq 'content-desc="YonSound"' yonsound-window.xml && grep -Eq 'text="(Home|Beranda)"' yonsound-window.xml; then
-                OK=1
-                break
-              fi
-            done
-            adb exec-out screencap -p > yonsound-screen.png
-            adb logcat -d -t 500 > yonsound-logcat.txt || true
-            if [ "$OK" -ne 1 ]; then
-              echo "=== UI SMOKE FAILED: dumpsys window focus ==="
-              adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
-              echo "=== CRASH LOGS ==="
-              grep -n -E 'FATAL EXCEPTION|AndroidRuntime|Process: com\.yonsound\.app' yonsound-logcat.txt | head -n 40 || true
-              exit 1
-            fi
+            bash -c 'set -u; adb logcat -c || true; adb shell input keyevent 224; adb shell wm dismiss-keyguard; adb shell input keyevent 4; sleep 1; adb shell am start -n com.yonsound.app/.MainActivity; OK=0; for i in $(seq 1 12); do sleep 3; adb shell uiautomator dump /sdcard/yonsound-window.xml >/dev/null 2>&1 || true; adb exec-out cat /sdcard/yonsound-window.xml > yonsound-window.xml || true; if grep -Eq "content-desc=\"YonSound\"" yonsound-window.xml && grep -Eq "text=\"(Home|Beranda)\"" yonsound-window.xml; then OK=1; break; fi; done; adb exec-out screencap -p > yonsound-screen.png; adb logcat -d -t 500 > yonsound-logcat.txt || true; if [ "$OK" -ne 1 ]; then echo "=== FOCUS ==="; adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" || true; echo "=== CRASH ==="; grep -n -E "FATAL EXCEPTION|AndroidRuntime|Process: com\.yonsound\.app" yonsound-logcat.txt | head -n 40 || true; exit 1; fi'
             if [ "$RUN_LIVE_CATALOG" = true ] && [ "$DEVICE_API" = 35 ]; then cp -R yonsound-engine/build/reports/androidTests offline-test-report && gradle --no-daemon :yonsound-engine:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.liveCatalog=true -Pandroid.testInstrumentationRunnerArguments.class=com.yonsound.engine.LiveCatalogTest; fi
       - uses: actions/upload-artifact@v4
         if: always()
