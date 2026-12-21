@@ -155,7 +155,11 @@ internal fun VinylNowPlayingScreen(
     onClearQueue: () -> Unit,
     onShowTrackInfo: ((TrackItem) -> Unit)? = null,
     onUndoRemoveFromQueue: (String) -> Unit = {},
-    onSaveQueueToPlaylist: (() -> Unit)? = null
+    onSaveQueueToPlaylist: (() -> Unit)? = null,
+    onOpenSession: () -> Unit = {},
+    isSessionActive: Boolean = false,
+    onRefreshStream: (() -> Unit)? = null,
+    onShareTrack: (() -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
     val haptics = LocalHapticFeedback.current
@@ -286,6 +290,9 @@ internal fun VinylNowPlayingScreen(
     LaunchedEffect(activePanel) {
         isMiniHeader = false
         lastHeaderToggleAtMs = 0L
+        if (activePanel == NowPlayingPanel.QUEUE) {
+            queueListState.scrollToItem(0)
+        }
     }
 
     LaunchedEffect(activePanel, playback.queue.size) {
@@ -358,7 +365,8 @@ internal fun VinylNowPlayingScreen(
     // Seeking state
     var draggingSeek by remember { mutableStateOf(false) }
     var dragPos by remember { mutableFloatStateOf(0f) }
-    val duration = playback.durationMs.coerceAtLeast(1L)
+    val effectiveDurationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs.coerceAtLeast(0L)
+    val duration = effectiveDurationMs.coerceAtLeast(1L)
     val currentSlider = if (draggingSeek) dragPos else (playback.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
     val bufferedSlider = (playback.bufferedPositionMs.toFloat() / duration.toFloat()).coerceIn(currentSlider, 1f)
 
@@ -569,7 +577,9 @@ internal fun VinylNowPlayingScreen(
                             activePanel = if (activePanel == NowPlayingPanel.LYRICS) NowPlayingPanel.NONE else NowPlayingPanel.LYRICS
                         },
                         onAddToPlaylist = onAddToPlaylist,
-                        onShowTrackInfo = { handleShowTrackInfo(track) }
+                        onShowTrackInfo = { handleShowTrackInfo(track) },
+                        isSessionActive = isSessionActive,
+                        onOpenSession = onOpenSession
                     )
                 }
 
@@ -904,12 +914,19 @@ internal fun VinylNowPlayingScreen(
 
             localInfoTrack?.let { infoTrack ->
                 val isCurrentTrack = infoTrack.id == track.id
+                val infoIsLocal = if (isCurrentTrack) (flags.activePlaybackIsLocal || infoTrack.isLocal) else infoTrack.isLocal
                 TrackInfoSheet(
                     track = infoTrack,
-                    isLocal = if (isCurrentTrack) (flags.activePlaybackIsLocal || infoTrack.isLocal) else infoTrack.isLocal,
+                    isLocal = infoIsLocal,
                     format = if (isCurrentTrack) (flags.activePlaybackFormat ?: infoTrack.audioFormat) else infoTrack.audioFormat,
                     bitrateKbps = if (isCurrentTrack) (flags.activePlaybackBitrateKbps ?: infoTrack.bitrateKbps) else infoTrack.bitrateKbps,
                     sampleRateHz = if (isCurrentTrack) (flags.activePlaybackSampleRateHz ?: infoTrack.sampleRateHz) else infoTrack.sampleRateHz,
+                    streamSource = if (isCurrentTrack) {
+                        if (infoIsLocal) "LOCAL" else flags.routeHealth.lastSuccessfulClient
+                    } else if (infoIsLocal) "LOCAL" else null,
+                    usedProxy = if (isCurrentTrack) flags.routeHealth.lastStreamUsedProxy else null,
+                    onRefreshStream = if (isCurrentTrack && !infoIsLocal) onRefreshStream else null,
+                    onShareTrack = if (isCurrentTrack) onShareTrack else null,
                     onOpenArtist = { selectedArtist ->
                         localInfoTrack = null
                         handleArtistTap(selectedArtist, infoTrack.thumbnailUrl)

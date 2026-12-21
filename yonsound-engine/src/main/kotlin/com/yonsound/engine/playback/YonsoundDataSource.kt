@@ -93,6 +93,11 @@ internal class YonsoundDataSource(
 ) : DataSource by upstream {
     private var currentTrackId: String? = null
     private var currentQuality = AudioQuality.HIGH
+    private var activeDataSpec: DataSpec? = null
+    private var activeStream: ResolvedStream? = null
+    private var bytesRead: Long = 0L
+    private var remainingExpiredRetries: Int = MAX_EXPIRED_URL_RETRIES
+    private val attemptedRawClients = LinkedHashSet<String>()
 
     override fun open(dataSpec: DataSpec): Long {
         val uri = dataSpec.uri
@@ -103,18 +108,123 @@ internal class YonsoundDataSource(
         if (trackId != currentTrackId) {
             currentTrackId = trackId
             currentQuality = YonsoundSourceBridge.getQuality()
+            attemptedRawClients.clear()
+            YonsoundDiagnostics.clearAttemptedClients()
         }
-        val quality = currentQuality
-        val stream = resolve(trackId, quality)
-        return try {
-            openStream(dataSpec, stream)
-        } catch (error: HttpDataSource.InvalidResponseCodeException) {
-            if (error.responseCode != 403 && error.responseCode != 410) throw error
-            upstream.close()
-            invalidateStream(quality, stream)
-            openStream(dataSpec, resolve(trackId, quality))
+        bytesRead = 0L
+        activeDataSpec = dataSpec
+        activeStream = null
+        remainingExpiredRetries = MAX_EXPIRED_URL_RETRIES
+        return openWithFallback(dataSpec, trackId, currentQuality)
+    }
+
+    private fun openWithFallback(dataSpec: DataSpec, trackId: String, quality: AudioQuality): Long {
+        while (true) {
+            val stream = resolve(trackId, quality)
+            recordAttempt(stream.sourceClient)
+            try {
+                val length = openStream(dataSpec, stream)
+                activeStream = stream
+                activeDataSpec = dataSpec
+                return length
+            } catch (error: IOException) {
+                val httpStatus = findInvalidResponseCode(error)?.responseCode
+                if (httpStatus != null && isRecoverableHttpStatus(httpStatus) && remainingExpiredRetries > 0) {
+                    remainingExpiredRetries--
+                    runCatching { upstream.close() }
+                    invalidateStream(quality, stream)
+                    continue
+                }
+                YonsoundDiagnostics.recordPlaybackDiagnostic(
+                    trackId = trackId,
+                    trackTitle = null,
+                    reason = httpStatus?.let { "HTTP $it" } ?: error.javaClass.simpleName,
+                    httpStatus = httpStatus,
+                    attemptedClients = attemptedRawClients.toList(),
+                    activeClient = stream.sourceClient
+                )
+                throw error
+            }
         }
     }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        while (true) {
+            try {
+                val count = upstream.read(buffer, offset, length)
+                if (count > 0) bytesRead += count
+                return count
+            } catch (error: IOException) {
+                val httpStatus = findInvalidResponseCode(error)?.responseCode
+                val spec = activeDataSpec
+                val failed = activeStream
+                val trackId = currentTrackId
+                if (httpStatus == null || !isRecoverableHttpStatus(httpStatus) ||
+                    remainingExpiredRetries <= 0 || spec == null || failed == null || trackId == null
+                ) {
+                    if (trackId != null) {
+                        YonsoundDiagnostics.recordPlaybackDiagnostic(
+                            trackId = trackId,
+                            trackTitle = null,
+                            reason = httpStatus?.let { "HTTP $it" } ?: error.javaClass.simpleName,
+                            httpStatus = httpStatus,
+                            attemptedClients = attemptedRawClients.toList(),
+                            activeClient = failed?.sourceClient
+                        )
+                    }
+                    throw error
+                }
+                val nextPosition = spec.position + bytesRead
+                val nextLength = if (spec.length != C.LENGTH_UNSET.toLong()) {
+                    (spec.length - bytesRead).coerceAtLeast(0L)
+                } else {
+                    C.LENGTH_UNSET.toLong()
+                }
+                if (nextLength == 0L) return C.RESULT_END_OF_INPUT
+                remainingExpiredRetries--
+                runCatching { upstream.close() }
+                invalidateStream(currentQuality, failed)
+                val resumedSpec = spec.buildUpon()
+                    .setPosition(nextPosition)
+                    .setLength(nextLength)
+                    .build()
+                bytesRead = 0L
+                activeDataSpec = resumedSpec
+                openWithFallback(resumedSpec, trackId, currentQuality)
+            }
+        }
+    }
+
+    override fun close() {
+        try {
+            upstream.close()
+        } finally {
+            activeDataSpec = null
+            activeStream = null
+            bytesRead = 0L
+        }
+    }
+
+    private fun recordAttempt(rawClient: String) {
+        if (rawClient.isBlank()) return
+        if (attemptedRawClients.size >= MAX_ATTEMPTED_CLIENTS) {
+            val first = attemptedRawClients.iterator()
+            if (first.hasNext()) {
+                first.next()
+                first.remove()
+            }
+        }
+        attemptedRawClients.add(rawClient)
+        YonsoundDiagnostics.recordAttemptedClient(rawClient)
+    }
+
+    private fun isRecoverableHttpStatus(code: Int): Boolean = code == 403 || code == 410
+
+    private fun findInvalidResponseCode(error: Throwable): HttpDataSource.InvalidResponseCodeException? =
+        generateSequence(error) { it.cause }
+            .take(6)
+            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()
 
     private fun openStream(dataSpec: DataSpec, stream: ResolvedStream): Long {
         // Penanda internal agar IdentityCallFactory mengirim lewat proxy yang sama dengan saat resolve.
@@ -136,7 +246,7 @@ internal class YonsoundDataSource(
                 DiagnosticOperation.OPEN_STREAM,
                 error,
                 stream.sourceClient,
-                httpStatus = (error as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                httpStatus = findInvalidResponseCode(error)?.responseCode
             )
             throw error
         }
@@ -171,6 +281,8 @@ internal class YonsoundDataSource(
 
     private companion object {
         const val INTERACTIVE_RESOLVE_TIMEOUT_MS = 10_000L
+        const val MAX_EXPIRED_URL_RETRIES = 2
+        const val MAX_ATTEMPTED_CLIENTS = 12
     }
 }
 

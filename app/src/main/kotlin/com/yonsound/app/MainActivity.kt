@@ -1,5 +1,9 @@
 package com.yonsound.app
 
+import com.yonsound.app.session.loadDisplayName
+import com.yonsound.app.session.saveDisplayName
+import com.yonsound.app.share.YonsoundDeepLink
+import com.yonsound.app.share.parseYonsoundDeepLink
 import com.yonsound.app.state.PlayerViewModel
 import com.yonsound.app.ui.home.YonsoundApp
 import com.yonsound.app.ui.settings.AnonymousPulseClient
@@ -12,12 +16,15 @@ import com.yonsound.app.ui.theme.ThemeMode
 import com.yonsound.app.ui.theme.YonsoundTheme
 import com.yonsound.app.ui.theme.isYonsoundDarkTheme
 import com.yonsound.app.ui.theme.yonsoundStringsFor
-import com.yonsound.app.update.RequiredUpdate
+import com.yonsound.app.update.AvailableUpdate
+import com.yonsound.app.update.OptionalUpdateDialog
 import com.yonsound.app.update.RequiredUpdateScreen
-import com.yonsound.app.update.checkRequiredUpdate
+import com.yonsound.app.update.UpdateRequirement
+import com.yonsound.app.update.checkAvailableUpdate
 import com.yonsound.app.update.cleanupLeftoverUpdateApks
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.media.AudioManager
 import android.os.Bundle
@@ -47,7 +54,9 @@ import org.json.JSONException
 import java.io.IOException
 
 class MainActivity : ComponentActivity() {
-    private var requiredUpdate by mutableStateOf<RequiredUpdate?>(null)
+    private var availableUpdate by mutableStateOf<AvailableUpdate?>(null)
+    private var dismissedOptionalTag by mutableStateOf<String?>(null)
+    private var pendingDeepLink by mutableStateOf<YonsoundDeepLink?>(null)
     private var lastUpdateCheckMs: Long? = null
 
     private val playerViewModel: PlayerViewModel by viewModels {
@@ -80,7 +89,11 @@ class MainActivity : ComponentActivity() {
                         prefs.edit().putString("app_language", lang.storageKey).apply()
                     },
                     proxyStore = ProxySettingsStore(applicationContext),
-                    streamingStore = StreamingSettingsStore(applicationContext)
+                    streamingStore = StreamingSettingsStore(applicationContext),
+                    initialSessionDisplayName = loadDisplayName(applicationContext),
+                    onPersistSessionDisplayName = { name ->
+                        saveDisplayName(applicationContext, name)
+                    }
                 )
             }
         }
@@ -90,6 +103,9 @@ class MainActivity : ComponentActivity() {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
+        dismissedOptionalTag = getSharedPreferences("yonsound_ui_prefs", Context.MODE_PRIVATE)
+            .getString("dismissed_update_tag", null)
+        pendingDeepLink = parseYonsoundDeepLink(intent?.data)
         val animationsEnabled = ValueAnimator.areAnimatorsEnabled()
         val launchedFromPlayerNotification =
             intent?.getBooleanExtra("open_player", false) == true ||
@@ -127,18 +143,43 @@ class MainActivity : ComponentActivity() {
             }
             CompositionLocalProvider(LocalYonsoundStrings provides strings) {
                 YonsoundTheme(themeMode = themeMode, fontPreference = fontPreference) {
-                    val update = requiredUpdate
-                    if (update != null) {
-                        RequiredUpdateScreen(update)
+                    val available = availableUpdate
+                    if (available != null && available.requirement == UpdateRequirement.FORCE) {
+                        RequiredUpdateScreen(available.update)
                     } else {
                         YonsoundApp(
                             viewModel = playerViewModel,
                             isDark = isDark,
-                            showSplashOnStart = animationsEnabled && savedInstanceState == null && !skipSplashForActivePlayback
+                            showSplashOnStart = animationsEnabled && savedInstanceState == null && !skipSplashForActivePlayback,
+                            pendingDeepLink = pendingDeepLink,
+                            onConsumeDeepLink = { pendingDeepLink = null }
                         )
+                        if (available != null &&
+                            available.requirement == UpdateRequirement.OPTIONAL &&
+                            dismissedOptionalTag != available.update.tag
+                        ) {
+                            OptionalUpdateDialog(
+                                update = available.update,
+                                onDismiss = {
+                                    dismissedOptionalTag = available.update.tag
+                                    getSharedPreferences("yonsound_ui_prefs", Context.MODE_PRIVATE)
+                                        .edit()
+                                        .putString("dismissed_update_tag", available.update.tag)
+                                        .apply()
+                                }
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        parseYonsoundDeepLink(intent.data)?.let { link ->
+            pendingDeepLink = link
         }
     }
 
@@ -150,8 +191,8 @@ class MainActivity : ComponentActivity() {
         lastUpdateCheckMs = now
         lifecycleScope.launch {
             try {
-                val update = checkRequiredUpdate(BuildConfig.VERSION_CODE)
-                requiredUpdate = update
+                val update = checkAvailableUpdate(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+                availableUpdate = update
                 if (update == null) {
                     withContext(Dispatchers.IO) {
                         cleanupLeftoverUpdateApks(applicationContext)

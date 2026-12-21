@@ -2,6 +2,7 @@ package com.yonsound.engine.api
 
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.util.Locale
 
 /**
  * Represents a playable audio track resolved from YouTube Music.
@@ -526,4 +527,43 @@ data class EngineMetricsSnapshot(
     val clients: Map<String, ClientMetricsSnapshot> = emptyMap(),
     val escalationCount: Long = 0L,
     val parserDropCount: Long = 0L
+)
+
+/**
+ * Pure-Kotlin mapper turning internal stream source identifiers into branded YonSound labels.
+ * Never exposes raw internal client names (such as VISIONOS, ANDROID_VR, or TVHTML5) to users.
+ */
+object YonsoundStreamLabels {
+    fun displayName(rawClient: String?): String {
+        val key = rawClient?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        if (key.isEmpty()) return "YonSound Stream"
+        return when {
+            key == "VISIONOS" -> "YonSound OS"
+            key == "ANDROID_VR" -> "YonSound VR"
+            key == "ANDROID_KIDS" -> "YonSound Kids"
+            key == "IOS_KIDS" -> "YonSound Kids iOS"
+            key == "TV_ANON" || key == "TV_AUTH" -> "YonSound TV"
+            key == "IOS" -> "YonSound iOS"
+            key == "WEB_EMBEDDED" -> "YonSound Embed"
+            key == "MWEB" -> "YonSound Mobile"
+            key == "LOCAL" || key == "LOCAL_FALLBACK" -> "YonSound Lokal"
+            key == "OFFLINE_DOWNLOAD" -> "YonSound Offline"
+            key.startsWith("SECONDARY") -> "YonSound Cadangan"
+            else -> "YonSound Stream"
+        }
+    }
+}
+
+/**
+ * Sanitized diagnostic snapshot describing the latest playback failure for UI reporting.
+ * Free of cookies, tokens, signed URLs, and personal identifiers.
+ */
+data class PlaybackDiagnosticInfo(
+    val trackId: String?,
+    val trackTitle: String?,
+    val reason: String,
+    val httpStatus: Int?,
+    val attemptedClients: List<String>,
+    val activeClientLabel: String?,
+    val timestampEpochMs: Long
 )

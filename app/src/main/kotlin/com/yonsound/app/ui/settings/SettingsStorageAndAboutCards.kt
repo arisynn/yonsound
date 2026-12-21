@@ -9,247 +9,75 @@
 package com.yonsound.app.ui.settings
 
 import android.content.Context
-import android.content.Intent
-import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
-import android.os.SystemClock
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.palette.graphics.Palette
-import coil.compose.AsyncImage
-import coil.imageLoader
-import coil.request.ImageRequest
-import com.yonsound.engine.api.AlbumItem
-import com.yonsound.engine.api.ArtistItem
-import com.yonsound.engine.api.AudioQuality
-import com.yonsound.engine.api.AuthState
-import com.yonsound.engine.api.EngineFlags
-import com.yonsound.engine.api.EngineMetricsSnapshot
-import com.yonsound.engine.api.EqPreset
-import com.yonsound.engine.api.StreamSourceHealth
-import com.yonsound.engine.api.HomeRecommendations
-import com.yonsound.engine.api.LibraryState
-import com.yonsound.engine.api.LocalAudioState
-import com.yonsound.engine.api.OfflineDownloadState
-import com.yonsound.engine.api.OfflineDownloadStatus
-import com.yonsound.engine.api.PlaybackContextType
-import com.yonsound.engine.api.PlaybackState
-import com.yonsound.engine.api.PlaybackStatus
-import com.yonsound.engine.api.PlaylistItem
-import com.yonsound.engine.api.PlaylistSource
-import com.yonsound.engine.api.QueueMoodChip
-import com.yonsound.engine.api.RadioMood
-import com.yonsound.engine.api.RepeatMode
-import com.yonsound.engine.api.RewindArtistStat
-import com.yonsound.engine.api.RewindPeriod
-import com.yonsound.engine.api.RewindSummary
-import com.yonsound.engine.api.SessionHealth
-import com.yonsound.engine.api.SmartMix
-import com.yonsound.engine.api.TrackItem
-import com.yonsound.engine.library.PlaylistFileCodec
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlin.math.abs
-import kotlin.math.exp
 import com.yonsound.app.BuildConfig
 import com.yonsound.app.R
-import com.yonsound.app.ui.components.AudioQualityRow
-import com.yonsound.app.ui.components.EqualizerControls
 import com.yonsound.app.ui.components.SegmentedOptionBar
 import com.yonsound.app.ui.components.honestBitrateLabel
-import java.util.Locale
-import com.yonsound.app.ui.player.CollapsibleMenuContainer
 import com.yonsound.app.ui.theme.AnimatedDualStateIcon
-import com.yonsound.app.ui.theme.AppLanguage
-import com.yonsound.app.ui.theme.FontPreference
 import com.yonsound.app.ui.theme.LocalYonsoundMetrics
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
-import com.yonsound.app.ui.theme.PastelClickableSurface
 import com.yonsound.app.ui.theme.PressableDualStateIcon
-import com.yonsound.app.ui.theme.ThemeMode
 import com.yonsound.app.ui.theme.YonsoundGlassDialog
 import com.yonsound.app.ui.theme.YonsoundIcons
-import com.yonsound.app.ui.theme.YonsoundMotion
 import com.yonsound.app.ui.theme.YonsoundWordmark
-import com.yonsound.app.ui.theme.liquidGlass
 import com.yonsound.app.ui.theme.pressBounceScale
-import com.yonsound.app.ui.theme.rememberGlassPalette
+import com.yonsound.engine.api.AudioQuality
+import com.yonsound.engine.api.OfflineDownloadState
+import com.yonsound.engine.api.OfflineDownloadStatus
+import java.util.Locale
 
 internal fun formatStorageSize(bytes: Long): String {
     if (bytes <= 0L) return "0 MB"
@@ -272,10 +100,10 @@ internal fun DownloadsAndStorageSettingsCard(
     onSetDownloadQuality: (AudioQuality) -> Unit,
     onSetDownloadWifiOnly: (Boolean) -> Unit,
     onClearCache: () -> Unit,
-    onRequestDeleteAllDownloads: () -> Unit
+    onRequestDeleteAllDownloads: () -> Unit,
+    embeddedInGroup: Boolean = false
 ) {
     val strings = LocalYonsoundStrings.current
-    val palette = rememberGlassPalette()
     val effectiveQuality = if (offlineDownloadState.downloadQuality == AudioQuality.BEST) {
         AudioQuality.HIGH
     } else {
@@ -288,261 +116,279 @@ internal fun DownloadsAndStorageSettingsCard(
         offlineDownloadState.entries.isNotEmpty() ||
         offlineDownloadState.totalSizeBytes > 0L
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .liquidGlass(shape = RoundedCornerShape(18.dp), borderWidth = 0.95.dp)
-    ) {
-        // Download quality selector (Hemat / Sedang / Tinggi)
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+    val cardContent: @Composable () -> Unit = {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Download quality selector
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    AnimatedDualStateIcon(
-                        icon = YonsoundIcons.Dual.AudioQuality,
-                        active = effectiveQuality != AudioQuality.LOW,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AnimatedDualStateIcon(
+                            icon = YonsoundIcons.Dual.AudioQuality,
+                            active = effectiveQuality != AudioQuality.LOW,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = strings.t("Kualitas Unduhan", "Download Quality"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     Text(
-                        text = strings.t("Kualitas Unduhan", "Download Quality"),
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = effectiveQuality.honestBitrateLabel(strings),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                Text(
-                    text = effectiveQuality.honestBitrateLabel(strings),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
+                SegmentedOptionBar(
+                    options = listOf(
+                        AudioQuality.LOW to strings.qualityLow,
+                        AudioQuality.MEDIUM to strings.qualityMedium,
+                        AudioQuality.HIGH to strings.qualityHigh
+                    ),
+                    selected = effectiveQuality,
+                    onSelect = onSetDownloadQuality
                 )
             }
-            SegmentedOptionBar(
-                options = listOf(
-                    AudioQuality.LOW to strings.qualityLow,
-                    AudioQuality.MEDIUM to strings.qualityMedium,
-                    AudioQuality.HIGH to strings.qualityHigh
-                ),
-                selected = effectiveQuality,
-                onSelect = onSetDownloadQuality
-            )
-        }
 
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-            modifier = Modifier.padding(horizontal = 14.dp)
-        )
+            SettingsInsetDivider()
 
-        // Wi-Fi only switch (default true)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+            // Wi-Fi only switch
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = strings.t("Hanya unduh lewat Wi-Fi", "Download on Wi-Fi only"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = strings.t("Hemat kuota seluler", "Save mobile data"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                CompactSettingsSwitch(
+                    checked = offlineDownloadState.wifiOnly,
+                    onCheckedChange = onSetDownloadWifiOnly,
+                    contentDescription = strings.t("Hanya unduh lewat Wi-Fi", "Download on Wi-Fi only")
+                )
+            }
+
+            SettingsInsetDivider()
+
+            // Storage breakdown & uniform pill actions
             Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = strings.t("Hanya unduh lewat Wi-Fi", "Download on Wi-Fi only"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = strings.t(
-                        "Hemat kuota seluler saat mengunduh lagu offline.",
-                        "Save mobile data when downloading tracks for offline listening."
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(
-                checked = offlineDownloadState.wifiOnly,
-                onCheckedChange = onSetDownloadWifiOnly
-            )
-        }
-
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-            modifier = Modifier.padding(horizontal = 14.dp)
-        )
-
-        // Storage breakdown
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = strings.t("Unduhan Offline", "Offline Downloads"),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "${strings.songCount(downloadedCount)} · ${formatStorageSize(offlineDownloadState.totalSizeBytes)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
-                        text = strings.t("Cache Sementara", "Temporary Cache"),
+                        text = strings.t("Unduhan Offline", "Offline Downloads"),
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = strings.t("Sampul, lirik & cipher sementara", "Artwork, lyrics & cipher cache"),
+                        text = "${strings.songCount(downloadedCount)} · ${formatStorageSize(offlineDownloadState.totalSizeBytes)}",
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = strings.t("Cache Sementara", "Temporary Cache"),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = strings.t("Sampul, lirik & cache sementara", "Artwork, lyrics & temp cache"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = formatStorageSize(cacheSizeBytes),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Text(
-                    text = formatStorageSize(cacheSizeBytes),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
 
-            // Action buttons
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val clearCacheInteraction = remember { MutableInteractionSource() }
-                PastelClickableSurface(
-                    onClick = onClearCache,
-                    interactionSource = clearCacheInteraction,
-                    shape = CircleShape,
-                    color = palette.fillBase,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    border = BorderStroke(0.85.dp, palette.borderColor),
-                    pressedScale = 0.95f,
-                    modifier = Modifier.weight(1f)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
+                    SettingsPillButton(
                         text = strings.t("Bersihkan Cache", "Clear Cache"),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                        onClick = onClearCache,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-
-                val deleteAllInteraction = remember { MutableInteractionSource() }
-                PastelClickableSurface(
-                    onClick = onRequestDeleteAllDownloads,
-                    enabled = hasDownloads,
-                    interactionSource = deleteAllInteraction,
-                    shape = CircleShape,
-                    color = if (hasDownloads) {
-                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-                    } else {
-                        palette.fillBase.copy(alpha = 0.55f)
-                    },
-                    contentColor = if (hasDownloads) {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                    },
-                    border = BorderStroke(
-                        0.85.dp,
-                        if (hasDownloads) MaterialTheme.colorScheme.error.copy(alpha = 0.25f) else palette.borderColor
-                    ),
-                    pressedScale = 0.95f,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
+                    SettingsPillButton(
                         text = strings.t("Hapus Unduhan", "Delete Downloads"),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                        onClick = onRequestDeleteAllDownloads,
+                        enabled = hasDownloads,
+                        destructive = true,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
     }
+
+    if (embeddedInGroup) {
+        Box(modifier = Modifier.fillMaxWidth()) { cardContent() }
+    } else {
+        SettingsGroupCard { cardContent() }
+    }
 }
 
 @Composable
-internal fun AnonymousPulseSettingsCard(context: Context) {
+internal fun AnonymousPulseSettingsCard(
+    context: Context,
+    embeddedInGroup: Boolean = false
+) {
     val strings = LocalYonsoundStrings.current
     var pulseEnabled by remember { mutableStateOf(AnonymousPulseClient.isEnabled(context)) }
+    var showInfo by remember { mutableStateOf(false) }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .liquidGlass(shape = RoundedCornerShape(18.dp), borderWidth = 0.95.dp)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        AnimatedDualStateIcon(
-            icon = YonsoundIcons.Dual.Info,
-            active = pulseEnabled,
-            contentDescription = null,
-            tint = if (pulseEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp)
-        )
+    val cardContent: @Composable () -> Unit = {
         Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = strings.t("Statistik Anonim Harian", "Anonymous Daily Pulse"),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = strings.t(
-                    "Kirim 1 ping anonim/hari dengan token acak yang berganti tiap hari. Tanpa IP, ID perangkat, atau riwayat lagu.",
-                    "Sends 1 anonymous ping/day with a daily rotating token. No IP, device ID, or listening history."
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = pulseEnabled,
-            onCheckedChange = { enabled ->
-                pulseEnabled = enabled
-                AnonymousPulseClient.setEnabled(context, enabled)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AnimatedDualStateIcon(
+                    icon = YonsoundIcons.Dual.Info,
+                    active = pulseEnabled,
+                    contentDescription = null,
+                    tint = if (pulseEnabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = strings.t("Statistik Anonim Harian", "Anonymous Daily Pulse"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        SettingsInfoToggleButton(
+                            expanded = showInfo,
+                            onClick = { showInfo = !showInfo },
+                            contentDescription = strings.t("Info privasi statistik", "Stats privacy info")
+                        )
+                    }
+                    Text(
+                        text = strings.t(
+                            "1 ping anonim/hari · tanpa data pribadi",
+                            "1 anonymous ping/day · no personal data"
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                CompactSettingsSwitch(
+                    checked = pulseEnabled,
+                    onCheckedChange = { enabled ->
+                        pulseEnabled = enabled
+                        AnonymousPulseClient.setEnabled(context, enabled)
+                    },
+                    contentDescription = strings.t("Statistik Anonim Harian", "Anonymous Daily Pulse")
+                )
             }
-        )
+
+            AnimatedVisibility(
+                visible = showInfo,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Text(
+                    text = strings.t(
+                        "Mengirim 1 ping anonim per hari dengan token acak yang berganti setiap hari. Tidak menyimpan alamat IP, ID perangkat, akun, atau riwayat lagu.",
+                        "Sends 1 anonymous ping per day with a daily rotating random token. Never stores IP addresses, device IDs, accounts, or listening history."
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 16.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f))
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                )
+            }
+        }
+    }
+
+    if (embeddedInGroup) {
+        Box(modifier = Modifier.fillMaxWidth()) { cardContent() }
+    } else {
+        SettingsGroupCard { cardContent() }
     }
 }
 
@@ -569,23 +415,19 @@ internal fun AboutCard(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .liquidGlass(shape = RoundedCornerShape(18.dp), borderWidth = 0.95.dp)
-    ) {
-        // Compact Brand & Version Row
+    SettingsGroupCard {
+        // Sleek compact brand lockup
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f))
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(38.dp)
                     .clip(RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center
             ) {
@@ -597,12 +439,15 @@ internal fun AboutCard(
                 )
                 Image(
                     painter = painterResource(R.drawable.ic_launcher_foreground),
-                    contentDescription = "Ikon YonSound",
-                    modifier = Modifier.size(34.dp)
+                    contentDescription = strings.t("Ikon YonSound", "YonSound icon"),
+                    modifier = Modifier.size(32.dp)
                 )
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                YonsoundWordmark(width = 112.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                YonsoundWordmark(width = 108.dp)
                 Text(
                     text = "v${BuildConfig.VERSION_NAME} · Crafted by Karisyono",
                     style = MaterialTheme.typography.labelSmall,
@@ -611,157 +456,86 @@ internal fun AboutCard(
             }
         }
 
-        // Compact grouped contact & support rows
-        PastelClickableSurface(
-            onClick = { emailSubject("Kontak") },
-            shape = RoundedCornerShape(0.dp),
-            color = Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            pressedScale = 0.99f,
-            contentAlignment = Alignment.CenterStart,
-            modifier = Modifier.fillMaxWidth()
+        // Uniform pill action row: Lapor bug, Usul fitur, Dukung YonSound
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = if (copied) "Disalin: $email" else email,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                SettingsPillButton(
+                    text = strings.t("Lapor bug", "Report bug"),
+                    onClick = { emailSubject("Laporan bug") },
+                    leadingIcon = YonsoundIcons.Dual.BugReport,
+                    modifier = Modifier.weight(1f)
                 )
-                val copyInteraction = remember { MutableInteractionSource() }
-                IconButton(
-                    onClick = ::copyAddress,
-                    interactionSource = copyInteraction,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    PressableDualStateIcon(
-                        icon = YonsoundIcons.Dual.Copy,
-                        active = copied,
-                        interactionSource = copyInteraction,
-                        contentDescription = "Salin email",
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                SettingsPillButton(
+                    text = strings.t("Usul fitur", "Suggest"),
+                    onClick = { emailSubject("Usulan fitur") },
+                    leadingIcon = YonsoundIcons.Dual.Lightbulb,
+                    modifier = Modifier.weight(1f)
+                )
             }
+            SettingsPillButton(
+                text = strings.t("Dukung YonSound", "Support YonSound"),
+                onClick = {
+                    if (onOpenSupportScreen != null) {
+                        onOpenSupportScreen()
+                    } else {
+                        uriHandler.openUri("https://sociabuzz.com/karisyono/tribe")
+                    }
+                },
+                primary = true,
+                leadingIcon = YonsoundIcons.Dual.Favorite,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-            modifier = Modifier.padding(horizontal = 14.dp)
-        )
+        SettingsInsetDivider()
 
+        // Copyable contact email row
+        val copyInteraction = remember { MutableInteractionSource() }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .clickable { emailSubject("Kontak") }
+                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val palette = rememberGlassPalette()
-            val bugInteraction = remember { MutableInteractionSource() }
-            val ideaInteraction = remember { MutableInteractionSource() }
-            PastelClickableSurface(
-                onClick = { emailSubject("Laporan bug") },
-                interactionSource = bugInteraction,
-                shape = CircleShape,
-                color = palette.fillBase,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(0.85.dp, palette.borderColor),
-                pressedScale = 0.95f,
-                modifier = Modifier.weight(1f)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
-                ) {
-                    PressableDualStateIcon(
-                        icon = YonsoundIcons.Dual.BugReport,
-                        interactionSource = bugInteraction,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text("Lapor bug", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            PastelClickableSurface(
-                onClick = { emailSubject("Usulan fitur") },
-                interactionSource = ideaInteraction,
-                shape = CircleShape,
-                color = palette.fillBase,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(0.85.dp, palette.borderColor),
-                pressedScale = 0.95f,
-                modifier = Modifier.weight(1f)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
-                ) {
-                    PressableDualStateIcon(
-                        icon = YonsoundIcons.Dual.Lightbulb,
-                        interactionSource = ideaInteraction,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text("Usul fitur", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-            modifier = Modifier.padding(horizontal = 14.dp)
-        )
-
-        val supportRowInteraction = remember { MutableInteractionSource() }
-        PastelClickableSurface(
-            onClick = {
-                if (onOpenSupportScreen != null) {
-                    onOpenSupportScreen()
+            Text(
+                text = if (copied) {
+                    strings.t("Disalin: $email", "Copied: $email")
                 } else {
-                    uriHandler.openUri("https://sociabuzz.com/karisyono/tribe")
-                }
-            },
-            interactionSource = supportRowInteraction,
-            shape = RoundedCornerShape(0.dp),
-            color = Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.primary,
-            pressedScale = 0.99f,
-            contentAlignment = Alignment.CenterStart,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    email
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            IconButton(
+                onClick = ::copyAddress,
+                interactionSource = copyInteraction,
+                modifier = Modifier.size(34.dp)
             ) {
                 PressableDualStateIcon(
-                    icon = YonsoundIcons.Dual.Favorite,
-                    interactionSource = supportRowInteraction,
-                    contentDescription = null,
-                    modifier = Modifier.size(17.dp)
+                    icon = YonsoundIcons.Dual.Copy,
+                    active = copied,
+                    interactionSource = copyInteraction,
+                    contentDescription = strings.t("Salin email", "Copy email"),
+                    tint = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
                 )
-                Text(
-                    strings.t("Dukung YonSound", "Support YonSound"),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(YonsoundIcons.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
             }
         }
     }
 }
-
 
 @Composable
 internal fun SupportDeveloperDialog(
@@ -783,7 +557,6 @@ internal fun SupportDeveloperDialog(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp)
         ) {
-            // Glowing Vinyl-Wave emblem + Wordmark lockup
             Box(
                 modifier = Modifier
                     .size(if (compact) 56.dp else 72.dp)

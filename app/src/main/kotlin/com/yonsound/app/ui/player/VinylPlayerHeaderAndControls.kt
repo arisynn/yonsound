@@ -2,8 +2,8 @@
  * Header morph bar, quick action pill row, and transport controls for [VinylNowPlayingScreen].
  *
  * Role: Renders [VinylPlayerTopHeader] (full header <-> compact mini-header when panel scrolled),
- * [VinylPlayerActionPills] (Like / Lyrics / Save / Info), and [VinylPlayerTransportSection]
- * (track title/artist animation, local FLAC/quality badge, wavy seek slider, and morphing play/skip/repeat row).
+ * [VinylPlayerActionPills] (Like / Lyrics / Save / Session), and [VinylPlayerTransportSection]
+ * (track title/artist animation, wavy seek slider, and morphing play/skip/repeat row).
  */
 package com.yonsound.app.ui.player
 
@@ -284,13 +284,15 @@ internal fun VinylPlayerActionPills(
     shortScreen: Boolean,
     isLiked: Boolean,
     likeScale: Float,
-    infoSelected: Boolean,
+    @Suppress("UNUSED_PARAMETER") infoSelected: Boolean,
     colors: BlueMistPlayerColors,
     controlsFade: Modifier,
     onToggleLike: () -> Unit,
     onToggleLyricsPanel: () -> Unit,
     onAddToPlaylist: () -> Unit,
-    onShowTrackInfo: () -> Unit
+    @Suppress("UNUSED_PARAMETER") onShowTrackInfo: () -> Unit = {},
+    isSessionActive: Boolean = false,
+    onOpenSession: () -> Unit = {}
 ) {
     val strings = LocalYonsoundStrings.current
     AnimatedVisibility(
@@ -388,26 +390,26 @@ internal fun VinylPlayerActionPills(
                         onClick = onAddToPlaylist
                     )
                     ActionPillButton(
-                        label = strings.t("Info", "Info"),
-                        accessibleLabel = strings.trackInfo,
+                        label = strings.t("Sesi", "Session"),
+                        accessibleLabel = strings.t("Sesi Dengar Bersama", "Listening Session"),
                         showLabel = showActionLabels,
                         tightHorizontalPadding = tightLabelPad,
-                        selected = infoSelected,
+                        selected = isSessionActive,
                         pillBg = colors.pillBg,
                         activeBg = colors.accent.copy(alpha = 0.22f),
-                        contentColor = if (infoSelected) colors.accent else colors.textPrimary,
+                        contentColor = if (isSessionActive) colors.accent else colors.textPrimary,
                         modifier = Modifier.weight(1f),
                         icon = { src ->
                             PressableDualStateIcon(
-                                icon = YonsoundIcons.Dual.Info,
-                                active = infoSelected,
+                                icon = YonsoundIcons.Dual.Session,
+                                active = isSessionActive,
                                 interactionSource = src,
-                                contentDescription = if (showActionLabels) null else strings.trackInfo,
-                                tint = if (infoSelected) colors.accent else colors.textPrimary,
-                                modifier = Modifier.size(if (showActionLabels) 16.dp else 18.dp)
+                                contentDescription = if (showActionLabels) null else strings.t("Sesi", "Session"),
+                                tint = if (isSessionActive) colors.accent else colors.textPrimary,
+                                modifier = Modifier.size(if (showActionLabels) 17.dp else 18.dp)
                             )
                         },
-                        onClick = onShowTrackInfo
+                        onClick = onOpenSession
                     )
                 }
             }
@@ -503,58 +505,28 @@ internal fun VinylPlayerTransportSection(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(2.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val mainArtistInteraction = remember { MutableInteractionSource() }
-                    val mainArtistPressed by mainArtistInteraction.collectIsPressedAsState()
-                    val artistBaseColor = lerp(colors.textSecondary, Color(0xFF62686F), ambientProgress)
-                    Text(
-                        text = artist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = artistBaseColor.copy(
-                            alpha = artistBaseColor.alpha * if (mainArtistPressed) 0.58f else 1f
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(
-                                enabled = !ambientVisible && artist.isNotBlank(),
-                                interactionSource = mainArtistInteraction,
-                                indication = null,
-                                role = Role.Button
-                            ) {
-                                onArtistTap(artist, track.thumbnailUrl)
-                            }
-                    )
-                    val isLocalPlaying = flags.activePlaybackIsLocal || track.isLocal
-                    if (isLocalPlaying && ambientProgress < 0.35f) {
-                        val fmt = (flags.activePlaybackFormat ?: track.audioFormat)?.uppercase()
-                        val badgeLabel = if (!fmt.isNullOrBlank()) "$fmt · ${strings.local}" else strings.local
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(colors.accent.copy(alpha = if (isDark) 0.22f else 0.14f))
-                                .border(
-                                    width = 0.7.dp,
-                                    color = colors.accent.copy(alpha = if (isDark) 0.42f else 0.30f),
-                                    shape = RoundedCornerShape(6.dp)
-                                )
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                val mainArtistInteraction = remember { MutableInteractionSource() }
+                val mainArtistPressed by mainArtistInteraction.collectIsPressedAsState()
+                val artistBaseColor = lerp(colors.textSecondary, Color(0xFF62686F), ambientProgress)
+                Text(
+                    text = artist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = artistBaseColor.copy(
+                        alpha = artistBaseColor.alpha * if (mainArtistPressed) 0.58f else 1f
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(
+                            enabled = !ambientVisible && artist.isNotBlank(),
+                            interactionSource = mainArtistInteraction,
+                            indication = null,
+                            role = Role.Button
                         ) {
-                            Text(
-                                text = badgeLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.accent,
-                                maxLines = 1
-                            )
+                            onArtistTap(artist, track.thumbnailUrl)
                         }
-                    }
-                }
+                )
             }
         }
 
@@ -564,6 +536,8 @@ internal fun VinylPlayerTransportSection(
             Spacer(Modifier.height(6.dp))
         }
 
+        val effectiveDurationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs.coerceAtLeast(0L)
+        val safeDurationMs = if (effectiveDurationMs > 0L) effectiveDurationMs else duration.coerceAtLeast(1L)
         WavyPlaybackSlider(
             value = currentSlider,
             bufferedValue = bufferedSlider,
@@ -572,7 +546,7 @@ internal fun VinylPlayerTransportSection(
             trackColor = colors.waveTrack,
             bufferedColor = colors.accent.copy(alpha = 0.30f),
             modifier = controlsFade,
-            durationMs = duration,
+            durationMs = safeDurationMs,
             onValueChange = onSeekDragChange,
             onValueChangeFinished = onSeekCommit
         )
@@ -581,7 +555,7 @@ internal fun VinylPlayerTransportSection(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                formatDuration(if (draggingSeek) (dragPos * duration).toLong() else playback.positionMs),
+                formatDuration(if (draggingSeek) (dragPos * safeDurationMs).toLong() else playback.positionMs),
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary
             )
@@ -597,7 +571,7 @@ internal fun VinylPlayerTransportSection(
                 )
             }
             Text(
-                formatDuration(playback.durationMs),
+                formatDuration(effectiveDurationMs),
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary
             )

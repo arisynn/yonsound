@@ -1,14 +1,5 @@
 package com.yonsound.app.ui.settings
 
-import com.yonsound.app.ui.theme.AnimatedDualStateIcon
-import com.yonsound.app.ui.theme.DualStateIcon
-import com.yonsound.app.ui.theme.PastelClickableSurface
-import com.yonsound.app.ui.theme.PressableDualStateIcon
-import com.yonsound.app.ui.theme.YonsoundGlassDialog
-import com.yonsound.app.ui.theme.YonsoundIcons
-import com.yonsound.app.ui.theme.liquidGlass
-import com.yonsound.app.ui.theme.pressBounceScale
-import com.yonsound.app.ui.theme.rememberGlassPalette
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -29,34 +20,38 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.yonsound.app.ui.theme.AnimatedDualStateIcon
+import com.yonsound.app.ui.theme.DualStateIcon
+import com.yonsound.app.ui.theme.LocalYonsoundStrings
+import com.yonsound.app.ui.theme.PastelClickableSurface
+import com.yonsound.app.ui.theme.PressableDualStateIcon
+import com.yonsound.app.ui.theme.YonsoundGlassDialog
+import com.yonsound.app.ui.theme.YonsoundIcons
+import com.yonsound.app.ui.theme.pressBounceScale
+import com.yonsound.app.ui.theme.rememberGlassPalette
 import com.yonsound.engine.api.LocalAudioState
 import com.yonsound.engine.api.LocalFolderEntry
 import com.yonsound.engine.library.PlaylistFileCodec
@@ -81,7 +76,8 @@ internal fun LocalMusicSettingsCard(
     embeddedInGroup: Boolean = false
 ) {
     val context = LocalContext.current
-    val palette = rememberGlassPalette()
+    val strings = LocalYonsoundStrings.current
+    var showInfo by remember { mutableStateOf(false) }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -102,7 +98,7 @@ internal fun LocalMusicSettingsCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -115,26 +111,45 @@ internal fun LocalMusicSettingsCard(
                     active = localAudioState.enabled,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(18.dp)
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
-                    Text(
-                        text = "Gabungkan Musik Lokal",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = strings.t("Gabungkan Musik Lokal", "Merge Local Music"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        SettingsInfoToggleButton(
+                            expanded = showInfo,
+                            onClick = { showInfo = !showInfo },
+                            contentDescription = strings.t("Info musik lokal", "Local music info")
+                        )
+                    }
                     val subtitle = when {
-                        localAudioState.isScanning -> "Memindai folder pilihan…"
+                        localAudioState.isScanning -> strings.t("Memindai folder…", "Scanning folders…")
                         localAudioState.enabled && localAudioState.tracks.isNotEmpty() ->
-                            "${localAudioState.tracks.size} lagu · ${localAudioState.folders.size} folder"
+                            strings.t(
+                                "${localAudioState.tracks.size} lagu · ${localAudioState.folders.size} folder",
+                                "${localAudioState.tracks.size} songs · ${localAudioState.folders.size} folders"
+                            )
                         localAudioState.enabled && localAudioState.folders.isEmpty() ->
-                            "Pilih folder musik agar file lokal menyatu"
+                            strings.t("Pilih folder musik pilihanmu", "Pick your music folders")
                         localAudioState.folders.isNotEmpty() ->
-                            "Nonaktif · ${localAudioState.folders.size} folder tersimpan"
-                        else -> "Hanya memindai folder pilihanmu, bukan seluruh penyimpanan"
+                            strings.t(
+                                "Nonaktif · ${localAudioState.folders.size} folder tersimpan",
+                                "Off · ${localAudioState.folders.size} saved folders"
+                            )
+                        else -> strings.t("Hanya folder pilihanmu", "Only folders you pick")
                     }
                     Text(
                         text = subtitle,
@@ -144,14 +159,35 @@ internal fun LocalMusicSettingsCard(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Switch(
+                CompactSettingsSwitch(
                     checked = localAudioState.enabled,
                     onCheckedChange = onToggleEnabled,
-                    modifier = Modifier.semantics { contentDescription = "Gabungkan Musik Lokal" }
+                    contentDescription = strings.t("Gabungkan Musik Lokal", "Merge Local Music")
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showInfo,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Text(
+                    text = strings.t(
+                        "YonSound hanya memindai folder yang kamu pilih (FLAC, MP3, M4A, OPUS, WAV, dll.) agar tidak tercampur rekaman atau audio aplikasi lain. Lagu yang ada di HP otomatis diputar dari lokal tanpa kuota.",
+                        "YonSound only scans folders you choose (FLAC, MP3, M4A, OPUS, WAV, etc.) so recordings and other app audio stay separate. Local matches play directly without mobile data."
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 16.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f))
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
                 )
             }
 
@@ -164,18 +200,17 @@ internal fun LocalMusicSettingsCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "YonSound hanya memindai folder yang kamu pilih (FLAC, MP3, M4A, OPUS, WAV, dll.) agar tidak tercampur rekaman atau audio aplikasi lain. Lagu yang ada di HP otomatis diputar dari lokal tanpa kuota.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
                     if (localAudioState.folders.isNotEmpty()) {
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.24f))
                         ) {
-                            localAudioState.folders.forEach { folder ->
+                            localAudioState.folders.forEachIndexed { idx, folder ->
+                                if (idx > 0) {
+                                    SettingsInsetDivider(modifier = Modifier.padding(horizontal = 0.dp))
+                                }
                                 LocalFolderRow(
                                     folder = folder,
                                     enabled = !localAudioState.isScanning,
@@ -190,78 +225,24 @@ internal fun LocalMusicSettingsCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val addFolderInteraction = remember { MutableInteractionSource() }
-                        PastelClickableSurface(
+                        SettingsPillButton(
+                            text = strings.t("Tambah folder", "Add folder"),
                             onClick = { folderPickerLauncher.launch(null) },
-                            interactionSource = addFolderInteraction,
                             enabled = !localAudioState.isScanning,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            pressedScale = 0.94f,
-                            hapticOnTap = true
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                PressableDualStateIcon(
-                                    icon = YonsoundIcons.Dual.Add,
-                                    interactionSource = addFolderInteraction,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = "Tambah folder",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-
-                        val rescanInteraction = remember { MutableInteractionSource() }
-                        PastelClickableSurface(
-                            onClick = onRescan,
-                            interactionSource = rescanInteraction,
-                            enabled = !localAudioState.isScanning && localAudioState.folders.isNotEmpty(),
-                            shape = CircleShape,
-                            color = palette.fillBase,
-                            contentColor = if (localAudioState.folders.isNotEmpty()) {
-                                MaterialTheme.colorScheme.onSurface
+                            primary = true,
+                            leadingIcon = YonsoundIcons.Dual.Add
+                        )
+                        SettingsPillButton(
+                            text = if (localAudioState.isScanning) {
+                                strings.t("Memindai…", "Scanning…")
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                strings.t("Pindai ulang", "Rescan")
                             },
-                            border = BorderStroke(0.85.dp, palette.borderColor),
-                            pressedScale = 0.94f,
-                            hapticOnTap = true
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (localAudioState.isScanning) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 1.8.dp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                } else {
-                                    PressableDualStateIcon(
-                                        icon = YonsoundIcons.Dual.Refresh,
-                                        interactionSource = rescanInteraction,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                Text(
-                                    text = if (localAudioState.isScanning) "Memindai…" else "Pindai ulang",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
+                            onClick = onRescan,
+                            enabled = !localAudioState.isScanning && localAudioState.folders.isNotEmpty(),
+                            isLoading = localAudioState.isScanning,
+                            leadingIcon = YonsoundIcons.Dual.Refresh
+                        )
                     }
                 }
             }
@@ -271,13 +252,7 @@ internal fun LocalMusicSettingsCard(
     if (embeddedInGroup) {
         Box(modifier = modifier.fillMaxWidth()) { cardContent() }
     } else {
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .liquidGlass(shape = RoundedCornerShape(18.dp), borderWidth = 0.95.dp)
-        ) {
-            cardContent()
-        }
+        SettingsGroupCard(modifier = modifier) { cardContent() }
     }
 }
 
@@ -287,66 +262,67 @@ private fun LocalFolderRow(
     enabled: Boolean,
     onRemove: () -> Unit
 ) {
+    val strings = LocalYonsoundStrings.current
     val deleteInteraction = remember { MutableInteractionSource() }
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        AnimatedDualStateIcon(
+            icon = YonsoundIcons.Dual.FolderMusic,
+            active = folder.trackCount > 0,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(16.dp)
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
-            AnimatedDualStateIcon(
-                icon = YonsoundIcons.Dual.FolderMusic,
-                active = folder.trackCount > 0,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
+            Text(
+                text = folder.displayName,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
-            ) {
-                Text(
-                    text = folder.displayName,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${folder.trackCount} lagu terindeks",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(
-                onClick = onRemove,
-                enabled = enabled,
+            Text(
+                text = strings.t(
+                    "${folder.trackCount} lagu terindeks",
+                    "${folder.trackCount} tracks indexed"
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        IconButton(
+            onClick = onRemove,
+            enabled = enabled,
+            interactionSource = deleteInteraction,
+            modifier = Modifier
+                .size(34.dp)
+                .pressBounceScale(deleteInteraction, pressedScale = 0.88f)
+        ) {
+            PressableDualStateIcon(
+                icon = YonsoundIcons.Dual.Delete,
                 interactionSource = deleteInteraction,
-                modifier = Modifier
-                    .size(34.dp)
-                    .pressBounceScale(deleteInteraction, pressedScale = 0.88f)
-            ) {
-                PressableDualStateIcon(
-                    icon = YonsoundIcons.Dual.Delete,
-                    interactionSource = deleteInteraction,
-                    contentDescription = "Hapus folder ${folder.displayName}",
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+                contentDescription = strings.t(
+                    "Hapus folder ${folder.displayName}",
+                    "Remove folder ${folder.displayName}"
+                ),
+                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                modifier = Modifier.size(15.dp)
+            )
         }
     }
 }
 
 /**
- * Settings card for full `.json` library backup and non-destructive merge restore.
- * Owns Android SAF `CreateDocument` / `OpenDocument` launchers and delivers chosen [Uri]s to callbacks.
+ * Settings card for full single-file `.yonsound` library backup and non-destructive merge restore
+ * (still compatible with legacy `.json` backup files).
  */
 @Composable
 internal fun LibraryBackupSettingsCard(
@@ -357,8 +333,9 @@ internal fun LibraryBackupSettingsCard(
     modifier: Modifier = Modifier,
     embeddedInGroup: Boolean = false
 ) {
+    val strings = LocalYonsoundStrings.current
     val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         if (uri != null) onExportBackup(uri)
     }
@@ -373,11 +350,15 @@ internal fun LibraryBackupSettingsCard(
         Column(modifier = Modifier.fillMaxWidth()) {
             val exportInteraction = remember { MutableInteractionSource() }
             PastelClickableSurface(
-                onClick = { exportLauncher.launch(PlaylistFileCodec.defaultBackupFileName()) },
+                onClick = {
+                    val baseName = PlaylistFileCodec.defaultBackupFileName()
+                        .replace(Regex("\\.json$", RegexOption.IGNORE_CASE), ".yonsound")
+                    exportLauncher.launch(baseName)
+                },
                 interactionSource = exportInteraction,
                 enabled = !busy,
                 shape = RoundedCornerShape(0.dp),
-                color = Color.Transparent,
+                color = androidx.compose.ui.graphics.Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 pressedScale = 0.99f,
                 hapticOnTap = true,
@@ -387,7 +368,7 @@ internal fun LibraryBackupSettingsCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -403,41 +384,43 @@ internal fun LibraryBackupSettingsCard(
                         verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Text(
-                            text = "Cadangkan Pustaka (.json)",
+                            text = strings.t("Cadangkan Pustaka (.yonsound)", "Backup Library (.yonsound)"),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Simpan semua playlist, lagu disukai, artis & album ke 1 file",
+                            text = strings.t(
+                                "1 file lengkap: playlist, suka, artis & album",
+                                "1 complete file: playlists, likes, artists & albums"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Icon(
                         imageVector = YonsoundIcons.ChevronRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                modifier = Modifier.padding(horizontal = 14.dp)
-            )
+            SettingsInsetDivider()
 
             val restoreInteraction = remember { MutableInteractionSource() }
             PastelClickableSurface(
                 onClick = {
                     restoreLauncher.launch(
-                        arrayOf("application/json", "application/octet-stream", "*/*")
+                        arrayOf("application/octet-stream", "application/json", "*/*")
                     )
                 },
                 interactionSource = restoreInteraction,
                 enabled = !busy,
                 shape = RoundedCornerShape(0.dp),
-                color = Color.Transparent,
+                color = androidx.compose.ui.graphics.Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 pressedScale = 0.99f,
                 hapticOnTap = true,
@@ -447,7 +430,7 @@ internal fun LibraryBackupSettingsCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -463,35 +446,37 @@ internal fun LibraryBackupSettingsCard(
                         verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Text(
-                            text = "Pulihkan Cadangan (.json)",
+                            text = strings.t("Pulihkan Cadangan", "Restore Backup"),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Mode gabung aman — tidak menghapus koleksi yang sudah ada",
+                            text = strings.t(
+                                "Dukung .yonsound & .json lama · mode gabung aman",
+                                "Supports .yonsound & legacy .json · safe merge"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Icon(
                         imageVector = YonsoundIcons.ChevronRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
             if (!statusMessage.isNullOrBlank()) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 14.dp)
-                )
+                SettingsInsetDivider()
                 Text(
                     text = statusMessage,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
         }
@@ -500,13 +485,7 @@ internal fun LibraryBackupSettingsCard(
     if (embeddedInGroup) {
         Box(modifier = modifier.fillMaxWidth()) { cardContent() }
     } else {
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .liquidGlass(shape = RoundedCornerShape(18.dp), borderWidth = 0.95.dp)
-        ) {
-            cardContent()
-        }
+        SettingsGroupCard(modifier = modifier) { cardContent() }
     }
 }
 
@@ -522,8 +501,6 @@ internal fun PlaylistFileActionsDialog(
     onExportTxt: (targetUri: Uri) -> Unit,
     onImportPlaylistFile: ((sourceUri: Uri, displayName: String, extension: String) -> Unit)? = null
 ) {
-    val context = LocalContext.current
-
     val exportM3u8Launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("audio/x-mpegurl")
     ) { uri ->
@@ -649,7 +626,7 @@ private fun PlaylistActionRow(
         shape = RoundedCornerShape(14.dp),
         color = palette.fillBase,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(0.85.dp, palette.borderColor),
+        border = BorderStroke(0.5.dp, palette.borderColor.copy(alpha = 0.45f)),
         pressedScale = 0.97f,
         hapticOnTap = true,
         contentAlignment = Alignment.CenterStart,

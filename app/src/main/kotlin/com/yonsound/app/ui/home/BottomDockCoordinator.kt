@@ -48,7 +48,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -257,17 +259,26 @@ internal fun YonsoundBottomDockBar(
         lastRenderedPlayback = playback
     }
     if (hasTrack || !sideNavigation) {
+        val bgColor = MaterialTheme.colorScheme.background
+        val fadeOverhangPx = with(LocalDensity.current) { 24.dp.toPx() }
+        val scrimBrush = remember(bgColor) {
+            Brush.verticalGradient(
+                0.00f to Color.Transparent,
+                0.28f to bgColor.copy(alpha = 0.42f),
+                0.56f to bgColor.copy(alpha = 0.85f),
+                1.00f to bgColor.copy(alpha = 0.96f)
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Transparent,
-                            MaterialTheme.colorScheme.background.copy(alpha = 0.92f)
-                        )
+                .drawBehind {
+                    drawRect(
+                        brush = scrimBrush,
+                        topLeft = Offset(0f, -fadeOverhangPx),
+                        size = Size(size.width, size.height + fadeOverhangPx)
                     )
-                )
+                }
                 .navigationBarsPadding()
         ) {
             AnimatedContent(

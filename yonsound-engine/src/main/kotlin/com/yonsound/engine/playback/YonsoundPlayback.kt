@@ -2,6 +2,7 @@ package com.yonsound.engine.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -11,7 +12,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import com.yonsound.engine.api.AudioQuality
 import com.yonsound.engine.api.DiagnosticOperation
@@ -24,6 +28,7 @@ import com.yonsound.engine.api.PlaybackStatus
 import com.yonsound.engine.api.QueueMoodChip
 import com.yonsound.engine.api.RadioMood
 import com.yonsound.engine.api.RepeatMode
+import com.yonsound.engine.api.ResolvedStream
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.catalog.MusicSourceProvider
 import com.yonsound.engine.catalog.catalogMessage
@@ -115,6 +120,9 @@ internal class YonsoundPlayback(
     private var pendingQueueRemoval: QueueRemoval? = null
     private var rewindSoundtrackToken: String? = null
     private var failedPositionMs: Long? = null
+    private var lastOpenedStream: ResolvedStream? = null
+    private var autoRecoveryAttemptedKey: String? = null
+    private var pendingShuffleTarget: Boolean? = null
     private var lastAudioMetaTrackId: String? = null
     private var snapshotTimeline: Timeline? = null
     private var snapshotQueue = emptyList<TrackItem>()
@@ -485,6 +493,10 @@ internal class YonsoundPlayback(
         sourceProvider.prefetchStream(trackId, YonsoundSourceBridge.getQuality())
     }
 
+    fun onStreamOpened(stream: ResolvedStream) {
+        lastOpenedStream = stream
+    }
+
     fun onNetworkChanged(online: Boolean) {
         if (!isReleased()) autoplay.onNetworkChanged(online, controller?.takeIf { it.isConnected }, rewindSoundtrackToken)
     }
@@ -709,11 +721,96 @@ internal class YonsoundPlayback(
     }
 
     fun setShuffle(enabled: Boolean) = playerCommand {
-        if (shuffleModeEnabled != enabled) autoplay.cancelRefill()
-        shuffleModeEnabled = enabled
+        val controller = this
+        val toggleCommand = SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY)
+        executeShuffleToggle(
+            enabled = enabled,
+            currentEffectiveShuffle = pendingShuffleTarget ?: controller.shuffleModeEnabled,
+            target = object : ShuffleToggleTarget {
+                override val playWhenReady: Boolean get() = controller.playWhenReady
+                override val mediaItemCount: Int get() = controller.mediaItemCount
+                override val currentMediaItemIndex: Int get() = controller.currentMediaItemIndex
+                override val supportsAnchoredShuffleCommand: Boolean
+                    get() = controller.availableSessionCommands.contains(toggleCommand)
+
+                override fun setShuffleMode(enabled: Boolean) {
+                    pendingShuffleTarget = null
+                    controller.shuffleModeEnabled = enabled
+                }
+
+                override fun sendAnchoredShuffleCommand(enabled: Boolean) {
+                    pendingShuffleTarget = enabled
+                    _flags.update { it.copy(isShuffleEnabled = enabled) }
+                    val args = Bundle().apply { putBoolean(EXTRA_SHUFFLE_ENABLED, enabled) }
+                    val future = controller.sendCustomCommand(toggleCommand, args)
+                    future.addListener(
+                        {
+                            if (this@YonsoundPlayback.controller !== controller) return@addListener
+                            val result = runCatching { future.get() }.getOrNull()
+                            if (result?.resultCode != SessionResult.RESULT_SUCCESS && pendingShuffleTarget == enabled) {
+                                pendingShuffleTarget = null
+                                controller.shuffleModeEnabled = enabled
+                                updateFromPlayer(controller)
+                                prefetchUpcomingFromPlayer(controller)
+                                persistSessionAsync(controller, force = true)
+                            }
+                        },
+                        mainExecutor
+                    )
+                }
+
+                override fun restorePlayWhenReady() {
+                    controller.playWhenReady = true
+                }
+
+                override fun cancelAutoplayRefill() {
+                    autoplay.cancelRefill()
+                }
+
+                override fun maybeExtendAutoplay() {
+                    autoplay.maybeExtendQueue(controller, rewindSoundtrackToken)
+                }
+            }
+        )
         updateFromPlayer(this)
         prefetchUpcomingFromPlayer(this)
         persistSessionAsync(this, force = true)
+    }
+
+    fun refreshCurrentStream(preservePositionMs: Long? = null, forcePlay: Boolean? = null) = playerCommand {
+        val savedIdx = currentMediaItemIndex
+        if (savedIdx !in 0 until mediaItemCount) return@playerCommand
+        val currentItem = getMediaItemAt(savedIdx)
+        val trackId = currentItem.mediaId
+        val uriScheme = currentItem.localConfiguration?.uri?.scheme?.lowercase()
+        val isLocalOrOffline = uriScheme == "content" ||
+            uriScheme == "file" ||
+            offlineDownloadManager?.findDownloadedFile(trackId) != null
+        if (isLocalOrOffline) {
+            prefetchUpcomingFromPlayer(this)
+            return@playerCommand
+        }
+        val quality = YonsoundSourceBridge.getQuality()
+        lastOpenedStream?.takeIf { it.trackId == trackId }?.let { failing ->
+            sourceProvider.invalidateStream(quality, failing)
+            lastOpenedStream = null
+        }
+        sourceProvider.invalidateTrackStream(trackId)
+        val savedPosMs = (preservePositionMs ?: failedPositionMs ?: currentPosition).coerceAtLeast(0L)
+        val targetPlayWhenReady = forcePlay ?: playWhenReady
+        failedPositionMs = null
+        val items = (0 until mediaItemCount).map { getMediaItemAt(it) }
+        _flags.update {
+            it.copy(
+                activePlaybackBitrateKbps = null,
+                activePlaybackSampleRateHz = null
+            )
+        }
+        setMediaItems(items, savedIdx, savedPosMs)
+        prepare()
+        playWhenReady = targetPlayWhenReady
+        updateFromPlayer(this)
+        prefetchUpcomingFromPlayer(this)
     }
 
     fun setRepeatMode(mode: RepeatMode) = playerCommand {
@@ -877,6 +974,9 @@ internal class YonsoundPlayback(
 
     private fun detachController() {
         pendingQueueRemoval = null
+        pendingShuffleTarget = null
+        lastOpenedStream = null
+        autoRecoveryAttemptedKey = null
         autoplay.cancelRefill()
         sourceProvider.retainStreamPrefetches(emptySet())
         autoplay.pendingNext = null
@@ -904,7 +1004,12 @@ internal class YonsoundPlayback(
         override fun onEvents(player: Player, events: Player.Events) {
             val transitioned = events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)
             val failed = player.playerError != null || failedPositionMs != null
-            if (transitioned && player.playerError == null) failedPositionMs = null
+            if (transitioned && player.playerError == null) {
+                failedPositionMs = null
+                autoRecoveryAttemptedKey = null
+            } else if (player.playbackState == Player.STATE_READY && player.playerError == null) {
+                autoRecoveryAttemptedKey = null
+            }
             val previousTrack = trackedTrack
             val previousDurationMs = trackedDurationMs
             val previousItem = trackedQueueItem
@@ -956,6 +1061,9 @@ internal class YonsoundPlayback(
                 prefetchUpcomingFromPlayer(player)
                 persistSessionAsync(player, force = true)
                 _events.tryEmit(EngineEvent.TrackChanged(snapshot.currentTrack))
+            } else if (events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
+                prefetchUpcomingFromPlayer(player)
+                persistSessionAsync(player, force = true)
             }
             if (player.playbackState == Player.STATE_ENDED || player.playerError != null ||
                 (!player.playWhenReady && events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED))
@@ -968,10 +1076,28 @@ internal class YonsoundPlayback(
 
         override fun onPlayerError(error: PlaybackException) {
             val player = controller ?: return
-            failedPositionMs = player.currentPosition.coerceAtLeast(0L)
+            val errorPosMs = player.currentPosition.coerceAtLeast(0L)
+            failedPositionMs = errorPosMs
+            val track = _playbackState.value.currentTrack
+            val httpStatus = findHttpStatus(error)
+            val activeClient = lastOpenedStream?.takeIf { it.trackId == track?.id }?.sourceClient
+                ?: _flags.value.routeHealth.lastSuccessfulClient
+            YonsoundDiagnostics.recordPlaybackDiagnostic(
+                trackId = track?.id,
+                trackTitle = track?.title,
+                reason = httpStatus?.let { "HTTP $it" } ?: catalogMessage(error, "Pemutaran gagal"),
+                httpStatus = httpStatus,
+                activeClient = activeClient
+            )
             if (YonsoundSourceBridge.verificationPending) {
                 YonsoundSourceBridge.verificationPending = false
                 onVerificationRequired()
+                return
+            }
+            val recoveryKey = "${track?.id}:${player.currentMediaItem?.queueOccurrence}"
+            if ((httpStatus == 403 || httpStatus == 410) && track != null && autoRecoveryAttemptedKey != recoveryKey) {
+                autoRecoveryAttemptedKey = recoveryKey
+                refreshCurrentStream(preservePositionMs = errorPosMs, forcePlay = true)
                 return
             }
             _events.tryEmit(
@@ -984,11 +1110,19 @@ internal class YonsoundPlayback(
         }
     }
 
+    private fun findHttpStatus(error: Throwable): Int? =
+        generateSequence(error) { it.cause }
+            .take(8)
+            .firstNotNullOfOrNull { (it as? HttpDataSource.InvalidResponseCodeException)?.responseCode }
+
     private fun updateFromPlayer(player: Player) {
         syncPlaybackSnapshot(player)
+        val actualShuffle = player.shuffleModeEnabled
+        if (pendingShuffleTarget == actualShuffle) pendingShuffleTarget = null
+        val effectiveShuffle = pendingShuffleTarget ?: actualShuffle
         _flags.update {
             it.copy(
-                isShuffleEnabled = player.shuffleModeEnabled,
+                isShuffleEnabled = effectiveShuffle,
                 repeatMode = PlaybackMediaMapper.fromExoRepeatMode(player.repeatMode)
             )
         }
@@ -1052,7 +1186,8 @@ internal class YonsoundPlayback(
         }
         val currentIdx = player.currentMediaItemIndex.takeIf { it in queue.indices } ?: -1
         val currentTrack = queue.getOrNull(currentIdx)
-        val resolvedDurationMs = player.duration.takeIf { it > 0L } ?: (currentTrack?.durationMs ?: 0L)
+        val resolvedDurationMs = player.duration.takeIf { it > 0L && it != C.TIME_UNSET }
+            ?: (currentTrack?.durationMs?.coerceAtLeast(0L) ?: 0L)
         val posMs = player.currentPosition.coerceAtLeast(0L)
         if (currentTrack != null) {
             if (trackedTrack?.id != currentTrack.id ||
@@ -1117,5 +1252,40 @@ internal class YonsoundPlayback(
 
     private companion object {
         const val GAPLESS_PREFETCH_WINDOW_MS = 30_000L
+    }
+}
+
+internal interface ShuffleToggleTarget {
+    val playWhenReady: Boolean
+    val mediaItemCount: Int
+    val currentMediaItemIndex: Int
+    val supportsAnchoredShuffleCommand: Boolean
+    fun setShuffleMode(enabled: Boolean)
+    fun sendAnchoredShuffleCommand(enabled: Boolean)
+    fun restorePlayWhenReady()
+    fun cancelAutoplayRefill()
+    fun maybeExtendAutoplay()
+}
+
+internal fun executeShuffleToggle(
+    enabled: Boolean,
+    currentEffectiveShuffle: Boolean,
+    target: ShuffleToggleTarget
+) {
+    val wasPlayWhenReady = target.playWhenReady
+    val changed = currentEffectiveShuffle != enabled
+    if (enabled && changed) {
+        target.cancelAutoplayRefill()
+    }
+    if (changed && target.supportsAnchoredShuffleCommand && (target.mediaItemCount > 1 || !enabled)) {
+        target.sendAnchoredShuffleCommand(enabled)
+    } else {
+        target.setShuffleMode(enabled)
+    }
+    if (wasPlayWhenReady && !target.playWhenReady) {
+        target.restorePlayWhenReady()
+    }
+    if (!enabled && changed) {
+        target.maybeExtendAutoplay()
     }
 }

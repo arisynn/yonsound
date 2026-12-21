@@ -2,6 +2,8 @@ package com.yonsound.app.state
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yonsound.app.ui.components.PlaybackDiagnosticInfo as UiPlaybackDiagnosticInfo
+import com.yonsound.app.ui.components.brandStreamRouteName
 import com.yonsound.app.ui.settings.ProxySettings
 import com.yonsound.app.ui.settings.ProxySettingsStore
 import com.yonsound.app.ui.settings.StreamingSettings
@@ -18,6 +20,7 @@ import com.yonsound.engine.api.EqPreset
 import com.yonsound.engine.api.FolderEntryRef
 import com.yonsound.engine.api.FolderEntryType
 import com.yonsound.engine.api.LibraryFolder
+import com.yonsound.engine.api.ListeningEvent
 import com.yonsound.engine.api.PlaybackContextType
 import com.yonsound.engine.api.QueueMoodChip
 import com.yonsound.engine.api.RadioMood
@@ -28,7 +31,9 @@ import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.api.YonsoundEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
@@ -60,7 +65,9 @@ internal class PlayerViewModel(
     initialAppLanguage: AppLanguage = AppLanguage.SYSTEM,
     onPersistAppLanguage: (AppLanguage) -> Unit = {},
     proxyStore: ProxySettingsStore? = null,
-    streamingStore: StreamingSettingsStore? = null
+    streamingStore: StreamingSettingsStore? = null,
+    initialSessionDisplayName: String = "",
+    private val onPersistSessionDisplayName: (String) -> Unit = {}
 ) : ViewModel() {
     val playback = engine.playbackState
     val flags = engine.flags
@@ -70,6 +77,12 @@ internal class PlayerViewModel(
     val searchHistory = engine.searchHistory
     val localAudio = engine.localAudioState
     val offlineDownloads = engine.offlineDownloads
+
+    private val _sessionDisplayName = MutableStateFlow(initialSessionDisplayName)
+    val sessionDisplayName = _sessionDisplayName.asStateFlow()
+
+    private val _diagnosticDialogTarget = MutableStateFlow<UiPlaybackDiagnosticInfo?>(null)
+    val diagnosticDialogTarget = _diagnosticDialogTarget.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
@@ -179,7 +192,17 @@ internal class PlayerViewModel(
                                 "RELATED_FAILED"
                             )
                         ) {
-                            _messages.emit(event.message)
+                            val isPlaybackErr = event.code.contains("PLAY", ignoreCase = true) ||
+                                event.code.contains("STREAM", ignoreCase = true) ||
+                                event.code.contains("UNAVAILABLE", ignoreCase = true) ||
+                                event.message.contains("tidak tersedia", ignoreCase = true) ||
+                                event.message.contains("gagal diputar", ignoreCase = true) ||
+                                event.message.contains("unavailable", ignoreCase = true)
+                            if (isPlaybackErr) {
+                                showPlaybackDiagnostic(event.message)
+                            } else {
+                                _messages.emit(event.message)
+                            }
                         }
                     }
                     is EngineEvent.LibrarySynced -> {
@@ -221,6 +244,54 @@ internal class PlayerViewModel(
     fun setFontPreference(preference: FontPreference) = settingsController.setFontPreference(preference)
     fun setAodEnabled(enabled: Boolean) = settingsController.setAodEnabled(enabled)
     fun setAppLanguage(language: AppLanguage) = settingsController.setAppLanguage(language)
+
+    fun updateSessionDisplayName(name: String) {
+        val clean = name.trim().take(32)
+        _sessionDisplayName.value = clean
+        onPersistSessionDisplayName(clean)
+    }
+
+    fun dismissPlaybackDiagnostic() {
+        _diagnosticDialogTarget.value = null
+    }
+
+    fun showPlaybackDiagnostic(fallbackMessage: String? = null) {
+        val engineDiag = engine.getLastPlaybackDiagnostic()
+        val currentTrack = playback.value.currentTrack
+        val routes = engineDiag?.attemptedClients
+            ?.map(::brandStreamRouteName)
+            ?.distinct()
+            .orEmpty()
+        _diagnosticDialogTarget.value = UiPlaybackDiagnosticInfo(
+            trackTitle = engineDiag?.trackTitle ?: currentTrack?.title,
+            trackArtist = currentTrack?.artist,
+            trackId = engineDiag?.trackId ?: currentTrack?.id,
+            errorReason = fallbackMessage?.takeIf { it.isNotBlank() }
+                ?: engineDiag?.reason
+                ?: settingsController.s(
+                    "Lagu ini tidak tersedia dari sumber streaming saat ini.",
+                    "This track is currently unavailable from streaming sources."
+                ),
+            httpStatus = engineDiag?.httpStatus,
+            routesTried = routes,
+            timestampEpochMs = engineDiag?.timestampEpochMs ?: System.currentTimeMillis()
+        )
+    }
+
+    fun refreshCurrentStream() {
+        engine.refreshCurrentStream()
+        _messages.tryEmit(
+            settingsController.s(
+                "Menyegarkan & mencoba jalur stream lain…",
+                "Refreshing & trying another stream route…"
+            )
+        )
+    }
+
+    fun getListeningHistorySnapshot(): List<ListeningEvent> = engine.getListeningHistorySnapshot()
+    fun restoreListeningHistory(events: List<ListeningEvent>) = engine.restoreListeningHistory(events)
+    fun restoreFullBackup(libraryJson: String, historyEvents: List<ListeningEvent>, restoredPrefsNote: String? = null) =
+        libraryController.restoreFullBackup(libraryJson, historyEvents, restoredPrefsNote)
 
     fun selectExploreMood(mood: ExploreMoodChip) = exploreController.selectExploreMood(mood)
     fun selectSearchTab(tab: SearchTab) = searchController.selectSearchTab(tab)

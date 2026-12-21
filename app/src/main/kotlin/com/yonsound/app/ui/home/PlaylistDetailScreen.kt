@@ -273,6 +273,7 @@ internal fun PlaylistDetailScreen(
     onRemoveTrack: (TrackItem) -> Unit,
     onRename: (String) -> Unit,
     onDelete: () -> Unit,
+    onSharePlaylist: (() -> Unit)? = null,
     onExportPlaylist: (() -> Unit)? = null,
     offlineDownloads: OfflineDownloadState = OfflineDownloadState(),
     onDownloadTracks: (List<TrackItem>) -> Unit = {},
@@ -1130,6 +1131,16 @@ internal fun PlaylistDetailScreen(
                                     onDismissRequest = { showPlaylistMenu = false },
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                                 ) {
+                                    if (onSharePlaylist != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(strings.share) },
+                                            leadingIcon = { Icon(YonsoundIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                            onClick = {
+                                                showPlaylistMenu = false
+                                                onSharePlaylist()
+                                            }
+                                        )
+                                    }
                                     if (onStartAddMode != null) {
                                         DropdownMenuItem(
                                             text = { Text(strings.t("Tambah lagu", "Add songs")) },

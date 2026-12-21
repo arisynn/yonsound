@@ -2,7 +2,7 @@
 # Read a file's top KDoc header (`head -n 15`) before modifying it.
 # Do NOT break invariants listed under `invariants`.
 
-version: "1.0.0"
+version: "1.1.0"
 modules:
   app:
     role: "Android Jetpack Compose UI shell, ViewModel state/controllers, widget, updater"
@@ -107,7 +107,12 @@ modules:
           MainActivity.kt: "Single-activity host, deeplinks, SharedPreferences `yonsound_ui_prefs`"
           YonsoundWidgetProvider.kt: "AppWidgetProvider + `com.yonsound.app.WIDGET_STATE_CHANGED`"
           audio/AudioOutputMonitor.kt: "Playback audio output device monitor"
-          update/GitHubUpdate.kt: "Release update check, structured changelog UI redirecting to yonsound.my.id, leftover APK cleanup"
+          update/GitHubUpdate.kt: "SemVer update policy (optional vs force), changelog UI redirecting to yonsound.my.id, leftover APK cleanup"
+          backup/YonsoundBackupCodec.kt: "Single-file .yonsound backup/restore codec with SHA-256 integrity (legacy .json compatible)"
+          session/SesiClient.kt: "Listen Together (Sesi) REST + RTDB SSE sync client (zero Firebase SDK) & local display name prefs"
+          session/SesiSheet.kt: "Sesi modal sheet UI (link-primary create/share, collapsible code join, participant list)"
+          share/YonsoundShareLinks.kt: "Universal yonsound.my.id share URL builders, App Link parser, playlist snapshot uploader"
+          ui/components/PlaybackDiagnosticDialog.kt: "Copyable playback diagnostic dialog with email chooser & YonSound-branded route labels"
 
   yonsound-engine:
     role: "Core audio playback, Media3 service, InnerTube catalog/streaming/cipher, local library/audio, smart radio"
@@ -211,7 +216,7 @@ invariants:
     - "Android filesDir: yonsound_library.json, yonsound_rewind_history.json, last_playback_session.json"
     - "Desktop data directory: library.json, rewind_history.json"
     - "FileProvider authority: ${applicationId}.updates"
-    - "Broadcast/Intent: com.yonsound.app.WIDGET_STATE_CHANGED, yonsound://track/<id>"
+    - "Broadcast/Intent: com.yonsound.app.WIDGET_STATE_CHANGED, yonsound://track/<id>, https://yonsound.my.id/{join,p,t,a,ar}/*"
   version_sync:
     - "desktop/build.gradle.kts reads versionName from app/build.gradle.kts via regex"
     - "release/check-version-sync.sh checks minimum-supported-version-code against app/build.gradle.kts versionCode"

@@ -1,21 +1,39 @@
 # Catatan rilis YonSound
 
-## Belum dirilis
+## [1.1.0](https://github.com/arisynn/yonsound/releases/tag/v1.1.0) · Android
 
-### Android beta · Antrean dan pemutaran
+Pembaruan besar **YonSound v1.1.0** — pembaruan wajib untuk memastikan kompatibilitas **Sesi** (dengar bareng), tautan universal **`yonsound.my.id`**, perbaikan pemutaran *Made for Kids*, penghapusan izin instalasi mandiri (aman Google Play Protect), dan format cadangan lengkap **`.yonsound`**.
 
-- Lagu dari pencarian diputar langsung. Pilihan manual yang belum diputar tetap antre sesuai urutan. Jika lagu tersebut sudah diantrekan, hanya salinan terdekat yang dipakai.
-- Putar, pindah, hapus, dan urungkan sekarang mengikuti masing-masing baris, termasuk saat lagu yang sama muncul berkali-kali.
-- Pilihan terbaru membatalkan pemuatan sebelumnya. Pemutar menghentikan persiapan lagu yang keluar dari antrean tanpa mengganggu permintaan audio yang sedang dipakai.
-- Autoplay mencoba kembali satu kali saat koneksi pulih. Panel antrean menampilkan progres dan memberi tahu jika rekomendasi belum tersedia. Sesi yang sudah berakhir tetap berhenti sampai tombol Putar ditekan.
-- Posisi gulir Cari tersimpan per filter dan terpisah dari halaman penemuan. Tombol Kembali menutup saran pencarian lebih dulu.
+### Fitur Baru
+
+- **Sesi (Dengar Lagu Bareng Real-Time)**: mulai sesi langsung dari tombol **Sesi** di layar pemutar, bagikan tautan `yonsound.my.id/join/<KODE>` ke WhatsApp atau aplikasi chat lain, dan sinkronkan lagu, play/pause, serta posisi putar secara real-time (maksimal 20 peserta per sesi, kedaluwarsa otomatis 6 jam). Tersedia juga opsi gabung manual dengan kode tersembunyi dan nama tampilan lokal.
+- **Tautan Universal `yonsound.my.id`**: bagikan Playlist (`/p/`), Lagu (`/t/`), Album (`/a/`), Artis (`/ar/`), dan Sesi (`/join/`) menggunakan tautan web resmi lengkap dengan halaman pratinjau web dan Android App Links yang langsung membuka aplikasi.
+- **Cadangan & Pulihkan Satu File (`.yonsound`)**: simpan dan pulihkan pustaka, riwayat putar/Rewind, dan preferensi utama dalam satu file `.yonsound` dengan validasi checksum SHA-256 (tetap kompatibel dengan file `.json` lama).
+- **Simpan Radio / Antrean ke Playlist**: ubah susunan radio otomatis atau antrean saat ini menjadi playlist baru langsung dari header antrean atau sheet antrean.
+- **Kebijakan Pembaruan SemVer Cerdas**: pembaruan patch dan minor kecil (`1..5`) tampil sebagai dialog opsional yang bisa ditunda; lompatan minor besar (`>=6`), versi mayor, atau di bawah batas versi minimum memicu pembaruan wajib melalui `yonsound.my.id/#unduh`.
+
+### Pembaruan Tampilan
+
+- **Redesign Pengaturan**: susunan kategori lebih logis (Akun & Sesi, Tampilan, Audio & Pemutaran, Musik Lokal, Data & Cadangan, Lanjutan yang dapat dilipat, serta Privasi & Tentang di bawah) dengan kartu grup rapi, sakelar ringkas, dan subjudul satu baris.
+- **Header Antrean 2 Tingkat**: susunan lagu aktif selalu di paling atas, lagu berikutnya di bawahnya, lalu pemisah ke lagu sebelumnya saat digulir ke bawah. Dilengkapi pil `Autoplay`, `Simpan`, dan `Bersihkan` kaca `32dp` yang lebih bersih.
+- **Mini-Player & Dock Bawah Lebih Halus**: gradasi fade vertikal 4 lapis dan sentuhan kaca buram agar konten di belakangnya menyatu mulus.
+- **Layar Pemutar Lebih Bersih**: badge `FLAC · Lokal` yang berlebihan disembunyikan, tombol **Info Lagu** dipindah ke lembar **Kontrol Audio**, dan slot ke-4 diisi tombol **Sesi** dengan ikon kustom.
+- **Dialog Diagnostik Pemutaran**: menggantikan toast singkat saat lagu gagal diputar dengan popup diagnostik lengkap yang dapat disalin atau dikirim ke `yondev.official@outlook.com`, menggunakan label jalur resmi YonSound (`YonSound OS/VR/Kids/Kids iOS/TV/iOS/Embed/Mobile/Lokal/Offline/Cadangan`).
+- **Tombol Ganti Jalur**: muat ulang dan coba jalur streaming alternatif langsung dari lembar Info Lagu.
+
+### Perbaikan Bug & Keandalan
+
+- **Perbaikan Lagu *Made for Kids***: menambahkan jalur pemutaran anonim `YonSound Kids` dan `YonSound Kids iOS` sehingga lagu anak-anak dapat diputar penuh tanpa error.
+- **Aman Google Play Protect**: menghapus izin `REQUEST_INSTALL_PACKAGES` dan pengunduh APK internal; seluruh pembaruan resmi diarahkan ke situs resmi `yonsound.my.id/#unduh`.
+- **Perbaikan Tombol Acak (Shuffle)**: mengaktifkan atau mematikan Acak saat musik diputar kini mempertahankan lagu aktif di posisi awal urutan tanpa menghentikan pemutaran.
+- **Fallback Durasi & Pemulihan HTTP 403/410**: menggunakan durasi katalog sebelum Media3 selesai buffer (mencegah `0:00 / 0:00`), serta otomatis mencoba jalur ulang saat terjadi HTTP 403/410 di tengah pemutaran dengan mempertahankan posisi lagu.
+- **Perbaikan Antarmuka Web & Backend**: migrasi data resmi dari Supabase ke Firebase Firestore, unduhan APK langsung melalui `yonsound.my.id/api/download/android`, serta Firebase Realtime Database untuk fitur Sesi.
 
 ### Perubahan sebelumnya
 
-- Di Android dan Desktop Studio, mengetuk satu hasil pencarian hanya memutar lagu yang dipilih. Autoplay bisa menambahkan rekomendasi setelahnya jika aktif.
-- Di Android, memilih lagu di antrean mempertahankan urutan, konteks playlist, dan pilihan manual. Menonaktifkan autoplay menghapus sisa rekomendasi otomatis tanpa menghentikan lagu yang sedang diputar.
-- Radio menghindari unggahan lain dari lagu yang baru dilewati atau dihapus, serta mempertahankan filter suasana saat sumber rekomendasi lambat atau kosong.
-- Pemutar membatasi persiapan audio di latar belakang. Sesi Android menyimpan mode radio dan pilihan autoplay di luar playlist.
+- Lagu dari pencarian diputar langsung; pilihan manual yang belum diputar tetap antre sesuai urutan.
+- Putar, pindah, hapus, dan urungkan mengikuti masing-masing baris termasuk saat lagu muncul berkali-kali.
+- Autoplay mencoba kembali satu kali saat koneksi pulih. Posisi gulir Cari tersimpan per filter.
 - Ketuk lagi tab Beranda atau Cari untuk kembali ke atas. Tombol Kembali dari halaman utama Cari dan Pustaka kembali ke Beranda.
 
 ## [1.0.0](https://github.com/arisynn/yonsound/releases/tag/v1.0.0) · Android (Desktop Segera Hadir)

@@ -1,15 +1,5 @@
 package com.yonsound.app.ui.settings
 
-import com.yonsound.app.ui.components.SegmentedOptionBar
-import com.yonsound.app.ui.theme.AnimatedDualStateIcon
-import com.yonsound.app.ui.theme.PastelClickableSurface
-import com.yonsound.app.ui.theme.PressableDualStateIcon
-import com.yonsound.app.ui.theme.YonsoundGlassDialog
-import com.yonsound.app.ui.theme.YonsoundIcons
-import com.yonsound.app.ui.theme.YonsoundMotion
-import com.yonsound.app.ui.theme.liquidGlass
-import com.yonsound.app.ui.theme.pressBounceScale
-import com.yonsound.app.ui.theme.rememberGlassPalette
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -41,8 +31,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,14 +41,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.yonsound.app.ui.components.SegmentedOptionBar
+import com.yonsound.app.ui.theme.AnimatedDualStateIcon
+import com.yonsound.app.ui.theme.LocalYonsoundStrings
+import com.yonsound.app.ui.theme.PressableDualStateIcon
+import com.yonsound.app.ui.theme.YonsoundGlassDialog
+import com.yonsound.app.ui.theme.YonsoundIcons
+import com.yonsound.app.ui.theme.YonsoundMotion
+import com.yonsound.app.ui.theme.pressBounceScale
 import com.yonsound.engine.api.IdentityStage
 import com.yonsound.engine.api.ProxyEndpoint
 import com.yonsound.engine.api.ProxyType
@@ -74,87 +67,68 @@ internal fun ProxySettingsCard(
     onSettingsChange: (ProxySettings, () -> Unit) -> Unit,
     embeddedInGroup: Boolean = false
 ) {
+    val strings = LocalYonsoundStrings.current
     var managing by remember { mutableStateOf(false) }
     var editIndex by remember { mutableStateOf<Int?>(null) }
-    val cardShape = RoundedCornerShape(18.dp)
-    val manageInteraction = remember { MutableInteractionSource() }
-    val managePalette = rememberGlassPalette()
 
     val innerContent: @Composable () -> Unit = {
-        Column(
-            modifier = if (embeddedInGroup) Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
-            else Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                AnimatedDualStateIcon(
-                    icon = YonsoundIcons.Dual.PublicGlobe,
-                    active = settings.enabled,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(19.dp)
+            AnimatedDualStateIcon(
+                icon = YonsoundIcons.Dual.PublicGlobe,
+                active = settings.enabled,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    strings.t("Proxy cadangan", "Backup proxy"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
                 )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text("Proxy cadangan", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                    val statusText = buildString {
-                        append("${settings.endpoints.size} tersimpan")
-                        if (settings.enabled && routeHealth.identityStage == IdentityStage.PROXY) {
-                            append(" · Aktif")
-                            routeHealth.activeProxyLabel?.let { append(" ($it)") }
-                        }
+                val statusText = buildString {
+                    append(strings.t("${settings.endpoints.size} tersimpan", "${settings.endpoints.size} saved"))
+                    if (settings.enabled && routeHealth.identityStage == IdentityStage.PROXY) {
+                        append(strings.t(" · Aktif", " · Active"))
+                        routeHealth.activeProxyLabel?.let { append(" ($it)") }
                     }
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (settings.enabled && routeHealth.identityStage == IdentityStage.PROXY) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
-                PastelClickableSurface(
-                    onClick = { if (!busy) managing = true },
-                    interactionSource = manageInteraction,
-                    enabled = !busy,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    pressedScale = 0.94f
-                ) {
-                    Text(
-                        text = "Kelola",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-                Switch(
-                    checked = settings.enabled,
-                    enabled = !busy,
-                    onCheckedChange = { onSettingsChange(settings.copy(enabled = it)) {} },
-                    modifier = Modifier.semantics { contentDescription = "Proxy cadangan" }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (settings.enabled && routeHealth.identityStage == IdentityStage.PROXY) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            SettingsPillButton(
+                text = strings.t("Kelola", "Manage"),
+                enabled = !busy,
+                onClick = { if (!busy) managing = true }
+            )
+            CompactSettingsSwitch(
+                checked = settings.enabled,
+                enabled = !busy,
+                onCheckedChange = { onSettingsChange(settings.copy(enabled = it)) {} },
+                contentDescription = strings.t("Proxy cadangan", "Backup proxy")
+            )
         }
     }
 
     if (embeddedInGroup) {
         innerContent()
     } else {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .liquidGlass(shape = cardShape, borderWidth = 0.95.dp)
-        ) {
-            innerContent()
-        }
+        SettingsGroupCard { innerContent() }
     }
 
     val index = editIndex
@@ -185,7 +159,7 @@ internal fun ProxySettingsCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center
@@ -194,10 +168,14 @@ internal fun ProxySettingsCard(
                             imageVector = YonsoundIcons.Public,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                    Text("Proxy cadangan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        strings.t("Proxy cadangan", "Backup proxy"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 Column(
@@ -208,81 +186,81 @@ internal fun ProxySettingsCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (settings.endpoints.isEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            modifier = Modifier.fillMaxWidth()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f))
+                                .padding(14.dp)
                         ) {
                             Text(
-                                "Belum ada proxy tersimpan.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(14.dp)
+                                strings.t("Belum ada proxy tersimpan.", "No saved proxies yet."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                     settings.endpoints.forEachIndexed { itemIndex, endpoint ->
                         val host = if (':' in endpoint.host) "[${endpoint.host}]" else endpoint.host
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f))
+                                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    "$host:${endpoint.port}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
                                     Text(
-                                        "$host:${endpoint.port}",
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        endpoint.type.name,
+                                        style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer
-                                    ) {
-                                        Text(
-                                            endpoint.type.name,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
                                 }
-                                val editInteraction = remember { MutableInteractionSource() }
-                                IconButton(
-                                    onClick = { editIndex = itemIndex },
-                                    enabled = !busy,
+                            }
+                            val editInteraction = remember { MutableInteractionSource() }
+                            IconButton(
+                                onClick = { editIndex = itemIndex },
+                                enabled = !busy,
+                                interactionSource = editInteraction,
+                                modifier = Modifier.pressBounceScale(editInteraction, pressedScale = 0.88f)
+                            ) {
+                                PressableDualStateIcon(
+                                    icon = YonsoundIcons.Dual.Edit,
                                     interactionSource = editInteraction,
-                                    modifier = Modifier.pressBounceScale(editInteraction, pressedScale = 0.88f)
-                                ) {
-                                    PressableDualStateIcon(
-                                        icon = YonsoundIcons.Dual.Edit,
-                                        interactionSource = editInteraction,
-                                        contentDescription = "Edit proxy $host"
-                                    )
+                                    contentDescription = strings.t("Edit proxy $host", "Edit proxy $host")
+                                )
+                            }
+                            val delInteraction = remember { MutableInteractionSource() }
+                            IconButton(
+                                enabled = !busy,
+                                interactionSource = delInteraction,
+                                modifier = Modifier.pressBounceScale(delInteraction, pressedScale = 0.88f),
+                                onClick = {
+                                    val endpoints = settings.endpoints.filterIndexed { i, _ -> i != itemIndex }
+                                    onSettingsChange(settings.copy(endpoints = endpoints)) {}
                                 }
-                                val delInteraction = remember { MutableInteractionSource() }
-                                IconButton(
-                                    enabled = !busy,
+                            ) {
+                                PressableDualStateIcon(
+                                    icon = YonsoundIcons.Dual.Delete,
                                     interactionSource = delInteraction,
-                                    modifier = Modifier.pressBounceScale(delInteraction, pressedScale = 0.88f),
-                                    onClick = {
-                                        val endpoints = settings.endpoints.filterIndexed { i, _ -> i != itemIndex }
-                                        onSettingsChange(settings.copy(endpoints = endpoints)) {}
-                                    }
-                                ) {
-                                    PressableDualStateIcon(
-                                        icon = YonsoundIcons.Dual.Delete,
-                                        interactionSource = delInteraction,
-                                        contentDescription = "Hapus proxy $host",
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                }
+                                    contentDescription = strings.t("Hapus proxy $host", "Delete proxy $host"),
+                                    tint = MaterialTheme.colorScheme.error
+                                )
                             }
                         }
                     }
@@ -299,22 +277,22 @@ internal fun ProxySettingsCard(
                         onClick = { managing = false },
                         interactionSource = closeInteraction,
                         modifier = Modifier.pressBounceScale(closeInteraction, pressedScale = 0.94f)
-                    ) { Text("Tutup") }
+                    ) { Text(strings.close) }
                     Button(
                         onClick = { editIndex = -1 },
                         enabled = !busy,
                         interactionSource = addInteraction,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = CircleShape,
                         modifier = Modifier.pressBounceScale(addInteraction, pressedScale = 0.95f)
                     ) {
                         PressableDualStateIcon(
                             icon = YonsoundIcons.Dual.Add,
                             interactionSource = addInteraction,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Tambah proxy")
+                        Text(strings.t("Tambah proxy", "Add proxy"))
                     }
                 }
             }
@@ -330,6 +308,7 @@ private fun ProxyEditor(
     onDismiss: () -> Unit,
     onSave: (ProxyEndpoint) -> Unit
 ) {
+    val strings = LocalYonsoundStrings.current
     var type by remember { mutableStateOf(endpoint?.type ?: ProxyType.HTTP) }
     var host by remember { mutableStateOf(endpoint?.host.orEmpty()) }
     var port by remember { mutableStateOf(endpoint?.port?.toString().orEmpty()) }
@@ -342,10 +321,10 @@ private fun ProxyEditor(
         unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
         focusedLabelColor = MaterialTheme.colorScheme.primary,
         unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f),
+        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
         focusedBorderColor = MaterialTheme.colorScheme.primary,
-        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
     )
 
     YonsoundGlassDialog(onDismissRequest = { if (!busy) onDismiss() }) {
@@ -357,8 +336,8 @@ private fun ProxyEditor(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                if (endpoint == null) "Tambah proxy" else "Edit proxy",
-                style = MaterialTheme.typography.titleLarge,
+                if (endpoint == null) strings.t("Tambah proxy", "Add proxy") else strings.t("Edit proxy", "Edit proxy"),
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
 
@@ -379,7 +358,7 @@ private fun ProxyEditor(
                     host = it
                     error = null
                 },
-                label = { Text("Host atau alamat IP") },
+                label = { Text(strings.t("Host atau alamat IP", "Host or IP address")) },
                 singleLine = true,
                 enabled = !busy,
                 shape = RoundedCornerShape(14.dp),
@@ -414,7 +393,7 @@ private fun ProxyEditor(
                             username = it
                             error = null
                         },
-                        label = { Text("Nama pengguna (opsional)") },
+                        label = { Text(strings.t("Nama pengguna (opsional)", "Username (optional)")) },
                         singleLine = true,
                         enabled = !busy,
                         shape = RoundedCornerShape(14.dp),
@@ -427,7 +406,7 @@ private fun ProxyEditor(
                             password = it
                             error = null
                         },
-                        label = { Text("Kata sandi (opsional)") },
+                        label = { Text(strings.t("Kata sandi (opsional)", "Password (optional)")) },
                         singleLine = true,
                         enabled = !busy,
                         shape = RoundedCornerShape(14.dp),
@@ -460,11 +439,11 @@ private fun ProxyEditor(
                     enabled = !busy,
                     interactionSource = cancelInteraction,
                     modifier = Modifier.pressBounceScale(cancelInteraction, pressedScale = 0.94f)
-                ) { Text("Batal") }
+                ) { Text(strings.cancel) }
                 Button(
                     enabled = !busy,
                     interactionSource = saveInteraction,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     modifier = Modifier.pressBounceScale(saveInteraction, pressedScale = 0.95f),
                     onClick = {
                         val validated = try {
@@ -475,7 +454,7 @@ private fun ProxyEditor(
                         }
                         onSave(validated)
                     }
-                ) { Text("Simpan") }
+                ) { Text(strings.save) }
             }
         }
     }

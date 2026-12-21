@@ -17,14 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,8 +46,135 @@ import com.yonsound.engine.api.EngineMetricsSnapshot
 import com.yonsound.engine.api.IdentityStage
 import com.yonsound.engine.api.RouteHealth
 import com.yonsound.engine.api.StreamSourceHealth
+import java.util.Locale
 
 private enum class StreamingHealthLevel { GOOD, FALLBACK, ATTENTION }
+
+/**
+ * Maps internal stream client/source identifiers to YonSound-branded labels.
+ * Raw internal client names must never appear in user-facing UI.
+ */
+internal fun formatYonsoundStreamLabel(rawId: String): String {
+    val key = rawId.trim().uppercase(Locale.ROOT)
+    return when {
+        key == "VISIONOS" -> "YonSound OS"
+        key == "ANDROID_VR" -> "YonSound VR"
+        key == "ANDROID_KIDS" -> "YonSound Kids"
+        key == "IOS_KIDS" -> "YonSound Kids iOS"
+        key == "TV_ANON" || key == "TV_AUTH" -> "YonSound TV"
+        key == "IOS" -> "YonSound iOS"
+        key == "WEB_EMBEDDED" -> "YonSound Embed"
+        key == "MWEB" -> "YonSound Mobile"
+        key == "LOCAL" || key == "LOCAL_FALLBACK" -> "YonSound Lokal"
+        key == "OFFLINE_DOWNLOAD" -> "YonSound Offline"
+        key == "PRIMARY_STREAM" -> "YonSound Stream"
+        key.startsWith("SECONDARY") -> "YonSound Cadangan"
+        else -> "YonSound Stream"
+    }
+}
+
+private fun resolveStreamingLevel(
+    routeHealth: RouteHealth,
+    metrics: EngineMetricsSnapshot,
+    sourceHealth: List<StreamSourceHealth>
+): StreamingHealthLevel {
+    val totalOk = metrics.clients.values.sumOf { it.successCount }
+    val verifFails = metrics.clients.values.sumOf {
+        it.failuresByReason[DiagnosticReason.VERIFICATION_REQUIRED] ?: 0L
+    }
+    val anyCircuitOpen = sourceHealth.any { it.circuitOpen }
+    return when {
+        anyCircuitOpen || (verifFails > 0L && totalOk == 0L) -> StreamingHealthLevel.ATTENTION
+        routeHealth.identityStage != IdentityStage.DEFAULT -> StreamingHealthLevel.FALLBACK
+        else -> StreamingHealthLevel.GOOD
+    }
+}
+
+private fun resolvePrimaryBrandedClient(metrics: EngineMetricsSnapshot): String? {
+    val best = metrics.clients.entries
+        .filter { it.value.successCount > 0L }
+        .maxByOrNull { it.value.successCount }
+        ?.key
+    return best?.let(::formatYonsoundStreamLabel)
+}
+
+/**
+ * Compact 1-line branded stream route summary row for Audio & Pemutaran.
+ */
+@Composable
+internal fun StreamingRouteSummaryRow(
+    routeHealth: RouteHealth,
+    metrics: EngineMetricsSnapshot,
+    sourceHealth: List<StreamSourceHealth>,
+    onClick: () -> Unit
+) {
+    val strings = LocalYonsoundStrings.current
+    val level = resolveStreamingLevel(routeHealth, metrics, sourceHealth)
+    val dotColor = when (level) {
+        StreamingHealthLevel.GOOD -> Color(0xFF34A853)
+        StreamingHealthLevel.FALLBACK -> Color(0xFFE09F3E)
+        StreamingHealthLevel.ATTENTION -> MaterialTheme.colorScheme.error
+    }
+    val activeLabel = resolvePrimaryBrandedClient(metrics) ?: when (routeHealth.identityStage) {
+        IdentityStage.DEFAULT -> "YonSound Stream"
+        IdentityStage.NEW_ID -> strings.t("YonSound Adaptif", "YonSound Adaptive")
+        IdentityStage.PROXY -> "YonSound Cadangan"
+    }
+    val avgLatencyMs = metrics.clients.values
+        .filter { it.successCount > 0L && it.avgLatencyMs > 0L }
+        .map { it.avgLatencyMs }
+        .takeIf { it.isNotEmpty() }
+        ?.average()
+        ?.toLong()
+
+    val stateLabel = when (level) {
+        StreamingHealthLevel.GOOD -> strings.t("Normal", "Normal")
+        StreamingHealthLevel.FALLBACK -> strings.t("Cadangan", "Backup")
+        StreamingHealthLevel.ATTENTION -> strings.t("Perhatian", "Attention")
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = strings.t("Rute Stream", "Stream Route"),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = buildString {
+                append(activeLabel)
+                append(" · ")
+                append(stateLabel)
+                if (avgLatencyMs != null) {
+                    append(" · ~${avgLatencyMs}ms")
+                }
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Icon(
+            imageVector = YonsoundIcons.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
 
 @Composable
 internal fun StreamingStatusCard(
@@ -69,10 +192,6 @@ internal fun StreamingStatusCard(
 
     val totalOk = metrics.clients.values.sumOf { it.successCount }
     val totalFail = metrics.clients.values.sumOf { it.failureCount }
-    val verifFails = metrics.clients.values.sumOf {
-        it.failuresByReason[DiagnosticReason.VERIFICATION_REQUIRED] ?: 0L
-    }
-    val anyCircuitOpen = sourceHealth.any { it.circuitOpen }
     val avgLatencyMs = metrics.clients.values
         .filter { it.successCount > 0L && it.avgLatencyMs > 0L }
         .map { it.avgLatencyMs }
@@ -80,13 +199,7 @@ internal fun StreamingStatusCard(
         ?.average()
         ?.toLong()
 
-    val level = when {
-        anyCircuitOpen || (verifFails > 0L && totalOk == 0L) ->
-            StreamingHealthLevel.ATTENTION
-        routeHealth.identityStage != IdentityStage.DEFAULT ->
-            StreamingHealthLevel.FALLBACK
-        else -> StreamingHealthLevel.GOOD
-    }
+    val level = resolveStreamingLevel(routeHealth, metrics, sourceHealth)
 
     val dotColor = when (level) {
         StreamingHealthLevel.GOOD -> Color(0xFF34A853)
@@ -95,102 +208,105 @@ internal fun StreamingStatusCard(
     }
 
     val statusTitle = when (level) {
-        StreamingHealthLevel.GOOD -> strings.t("Streaming · Normal", "Streaming · Normal")
-        StreamingHealthLevel.FALLBACK -> strings.t("Streaming · Jalur Cadangan", "Streaming · Backup Route")
-        StreamingHealthLevel.ATTENTION -> strings.t("Streaming · Perlu Perhatian", "Streaming · Needs Attention")
+        StreamingHealthLevel.GOOD -> strings.t("YonSound Stream · Normal", "YonSound Stream · Normal")
+        StreamingHealthLevel.FALLBACK -> strings.t("YonSound Stream · Cadangan", "YonSound Stream · Backup")
+        StreamingHealthLevel.ATTENTION -> strings.t("YonSound Stream · Perhatian", "YonSound Stream · Attention")
     }
 
+    val activeClientName = resolvePrimaryBrandedClient(metrics)
     val routeSummary = buildString {
         append(
-            when (routeHealth.identityStage) {
+            activeClientName ?: when (routeHealth.identityStage) {
                 IdentityStage.DEFAULT -> strings.t("Jalur utama", "Primary route")
                 IdentityStage.NEW_ID -> strings.t("Jalur otomatis baru", "Fresh auto route")
-                IdentityStage.PROXY -> strings.t("Proxy cadangan", "Backup proxy")
+                IdentityStage.PROXY -> "YonSound Cadangan"
             }
         )
         if (avgLatencyMs != null) {
             append(" · ~${avgLatencyMs} ms")
         }
         if (totalOk > 0L || totalFail > 0L) {
-            append(if (strings.isIndonesian) " · $totalOk berhasil" else " · $totalOk ok")
+            append(" · $totalOk ok")
             if (totalFail > 0L) {
                 append(if (strings.isIndonesian) ", $totalFail gagal" else ", $totalFail failed")
             }
         } else {
-            append(strings.t(" · Siap memutar", " · Ready to play"))
+            append(strings.t(" · Siap memutar", " · Ready"))
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { showSheet = true }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+    val content: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showSheet = true }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = statusTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
                 )
-                Text(
-                    text = routeSummary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = statusTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = routeSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                SettingsPillButton(
+                    text = strings.t("Segarkan", "Refresh"),
+                    onClick = onRefreshRoutes,
+                    primary = true
                 )
             }
-            Surface(
-                onClick = onRefreshRoutes,
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = strings.t("Segarkan", "Refresh"),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    text = strings.t(
+                        "Panduan, sumber cadangan & diagnostik",
+                        "Guide, backup servers & diagnostics"
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = YonsoundIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
+    }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = strings.t(
-                    "Panduan cepat, status jalur & opsi lanjutan",
-                    "Quick guide, route status & advanced options"
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = YonsoundIcons.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
-            )
-        }
+    if (embeddedInGroup) {
+        content()
+    } else {
+        SettingsGroupCard { content() }
     }
 
     if (showSheet) {
@@ -208,7 +324,7 @@ internal fun StreamingStatusCard(
 }
 
 @Composable
-private fun StreamingGuideAndDetailsDialog(
+internal fun StreamingGuideAndDetailsDialog(
     routeHealth: RouteHealth,
     metrics: EngineMetricsSnapshot,
     sourceHealth: List<StreamSourceHealth>,
@@ -232,16 +348,15 @@ private fun StreamingGuideAndDetailsDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header seragam dengan ProxySettingsUi
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
@@ -250,318 +365,303 @@ private fun StreamingGuideAndDetailsDialog(
                         imageVector = YonsoundIcons.Public,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = strings.t("Status Streaming", "Streaming Status"),
+                        text = strings.t("Status YonSound Stream", "YonSound Stream Status"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = strings.t("Panduan cepat & kontrol jalur", "Quick guide & route controls"),
+                        text = strings.t("Panduan cepat & kontrol rute", "Quick guide & route controls"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            // Area konten yang bisa di-scroll rapi dengan tinggi terukur
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 440.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // 1. Penjelasan ringkas & ramah pengguna awam
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                // Concise guide block
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f))
+                        .padding(13.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = strings.t("Cara kerja YonSound", "How YonSound plays music"),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
+                    Text(
+                        text = strings.t("Cara kerja YonSound", "How YonSound plays music"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    GuideBullet(
+                        title = strings.t("Jalur cepat otomatis", "Automatic fast routes"),
+                        body = strings.t(
+                            "Jika satu rute sibuk, YonSound otomatis pindah ke rute cadangan tanpa mengganggu lagu.",
+                            "If one route is busy, YonSound switches automatically without interrupting playback."
                         )
-                        GuideBullet(
-                            title = strings.t("Jalur cepat otomatis", "Automatic fast routes"),
-                            body = strings.t(
-                                "YonSound punya beberapa jalur cadangan. Jika satu jalur sibuk, aplikasi otomatis pindah tanpa mengganggu musik.",
-                                "YonSound keeps multiple backup routes. If one is busy, it switches automatically without interrupting playback."
-                            )
+                    )
+                    GuideBullet(
+                        title = strings.t("Akun tetap aman", "Account stays protected"),
+                        body = strings.t(
+                            "Rute anonim selalu dicoba lebih dulu. Akun login hanya jadi cadangan terakhir.",
+                            "Anonymous routes are always tried first. Your signed-in account is only a last resort."
                         )
-                        GuideBullet(
-                            title = strings.t("Akun tetap aman", "Account stays protected"),
-                            body = strings.t(
-                                "Jalur anonim selalu dipakai lebih dulu. Akun login hanya jadi cadangan terakhir dan tidak pernah lewat proxy.",
-                                "Anonymous routes are always tried first. Your signed-in account is only a last resort and never uses a proxy."
-                            )
-                        )
-                    }
+                    )
                 }
 
-                // 2. Panduan praktis jika lagu gagal diputar
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
+                // Quick troubleshooting
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f))
+                        .padding(13.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = strings.t("Kalau lagu gagal diputar", "If a song won't play"),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
+                    Text(
+                        text = strings.t("Jika lagu gagal diputar", "If a song won't play"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    GuideStep(
+                        number = "1",
+                        text = strings.t(
+                            "Ketuk Segarkan Jalur di bawah untuk membersihkan rute yang macet.",
+                            "Tap Refresh Routes below to clear any stuck route."
                         )
-                        GuideStep(
-                            number = "1",
-                            text = strings.t(
-                                "Ketuk Segarkan Jalur di bawah untuk membersihkan jalur yang sempat macet.",
-                                "Tap Refresh Routes below to clear any stuck route."
-                            )
+                    )
+                    GuideStep(
+                        number = "2",
+                        text = strings.t(
+                            "Coba pindah Wi-Fi ↔ Data Seluler, atau aktifkan Proxy cadangan.",
+                            "Switch Wi-Fi ↔ Mobile Data, or enable Backup Proxy."
                         )
-                        GuideStep(
-                            number = "2",
-                            text = strings.t(
-                                "Coba pindah Wi-Fi ↔ Data Seluler, atau aktifkan Proxy di menu Pengaturan.",
-                                "Switch Wi-Fi ↔ Mobile Data, or enable Backup Proxy in Settings."
-                            )
+                    )
+                    GuideStep(
+                        number = "3",
+                        text = strings.t(
+                            "Masuk di Akun untuk lagu terbatas, atau aktifkan Musik Lokal.",
+                            "Sign in under Account for restricted tracks, or enable Local Music."
                         )
-                        GuideStep(
-                            number = "3",
-                            text = strings.t(
-                                "Untuk lagu khusus usia/login, masuk di menu Akun. Untuk mode offline, aktifkan Musik Lokal.",
-                                "For restricted tracks, sign in under Account. For offline fallback, enable Local Music."
-                            )
-                        )
-                    }
+                    )
                 }
 
-                // 3. Kontrol sederhana: Pemulihan otomatis
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f)
+                // Auto recovery toggle
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.26f))
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = strings.t("Pemulihan otomatis", "Automatic recovery"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = strings.t(
+                                "Cari rute baru otomatis saat jaringan dibatasi.",
+                                "Automatically finds a fresh route when throttled."
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    CompactSettingsSwitch(
+                        checked = settings.rotationEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateSettings(settings.copy(rotationEnabled = enabled))
+                        },
+                        contentDescription = strings.t("Pemulihan otomatis", "Automatic recovery")
+                    )
+                }
+
+                // Collapsible diagnostics & backup servers
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showAdvanced = !showAdvanced }
+                            .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.t("Pemulihan otomatis", "Automatic recovery"),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = strings.t(
-                                    "Cari jalur baru otomatis saat jaringan dibatasi agar musik tidak berhenti.",
-                                    "Automatically finds a fresh route when the network is throttled."
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                lineHeight = 17.sp
-                            )
-                        }
-                        Switch(
-                            checked = settings.rotationEnabled,
-                            onCheckedChange = { enabled ->
-                                onUpdateSettings(settings.copy(rotationEnabled = enabled))
-                            }
+                        Text(
+                            text = strings.t("Sumber cadangan & diagnostik", "Backup servers & diagnostics"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (showAdvanced) strings.t("Tutup", "Hide") else strings.t("Buka", "Open"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
-                }
 
-                // 4. Opsi Lanjutan & Statistik (Tersembunyi default supaya pengguna awam tidak bingung!)
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { showAdvanced = !showAdvanced }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = strings.t("Opsi lanjutan & statistik", "Advanced options & stats"),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
+                    AnimatedVisibility(visible = showAdvanced) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                             )
-                            Text(
-                                text = if (showAdvanced) strings.t("Tutup", "Hide") else strings.t("Buka", "Open"),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
 
-                        AnimatedVisibility(visible = showAdvanced) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-
-                                // Server cadangan opsional (Piped / Invidious / Cobalt)
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = strings.t(
-                                            "Server cadangan (Piped / Invidious / Cobalt)",
-                                            "Backup server (Piped / Invidious / Cobalt)"
-                                        ),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    OutlinedTextField(
-                                        value = secondaryUrlDraft,
-                                        onValueChange = {
-                                            secondaryUrlDraft = it
-                                            urlError = null
-                                        },
-                                        singleLine = true,
-                                        placeholder = { Text("https://server-kamu.example.com") },
-                                        isError = urlError != null,
-                                        supportingText = {
-                                            Text(
-                                                urlError ?: strings.t(
-                                                    "Opsional. Pisahkan beberapa URL HTTPS dengan koma.",
-                                                    "Optional. Separate multiple HTTPS URLs with commas."
-                                                )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = strings.t(
+                                        "Server cadangan (opsional)",
+                                        "Backup server (optional)"
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                OutlinedTextField(
+                                    value = secondaryUrlDraft,
+                                    onValueChange = {
+                                        secondaryUrlDraft = it
+                                        urlError = null
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    placeholder = { Text("https://server-kamu.example.com") },
+                                    isError = urlError != null,
+                                    supportingText = {
+                                        Text(
+                                            urlError ?: strings.t(
+                                                "Pisahkan beberapa URL HTTPS dengan koma.",
+                                                "Separate multiple HTTPS URLs with commas."
                                             )
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (secondaryUrlDraft.trim() != settings.secondarySourceUrl.trim()) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.End
-                                        ) {
-                                            Button(
-                                                onClick = {
-                                                    val cleaned = secondaryUrlDraft.trim()
-                                                    val parts = cleaned.split(',', '\n')
-                                                        .map { it.trim() }
-                                                        .filter { it.isNotEmpty() }
-                                                    if (parts.any { !it.startsWith("https://") }) {
-                                                        urlError = strings.t(
-                                                            "Semua URL harus diawali https://",
-                                                            "All URLs must start with https://"
-                                                        )
-                                                    } else {
-                                                        urlError = null
-                                                        onUpdateSettings(settings.copy(secondarySourceUrl = cleaned))
-                                                    }
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (secondaryUrlDraft.trim() != settings.secondarySourceUrl.trim()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        SettingsPillButton(
+                                            text = strings.save,
+                                            primary = true,
+                                            onClick = {
+                                                val cleaned = secondaryUrlDraft.trim()
+                                                val parts = cleaned.split(',', '\n')
+                                                    .map { it.trim() }
+                                                    .filter { it.isNotEmpty() }
+                                                if (parts.any { !it.startsWith("https://") }) {
+                                                    urlError = strings.t(
+                                                        "Semua URL harus diawali https://",
+                                                        "All URLs must start with https://"
+                                                    )
+                                                } else {
+                                                    urlError = null
+                                                    onUpdateSettings(settings.copy(secondarySourceUrl = cleaned))
                                                 }
-                                            ) {
-                                                Text(strings.save)
                                             }
-                                        }
+                                        )
                                     }
                                 }
+                            }
 
-                                // Statistik jalur tanpa data pribadi
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        sourceHealth.forEach { src ->
-                                            val label = when (src.sourceId) {
-                                                "PRIMARY_STREAM" -> strings.t("Jalur Utama (6 profil)", "Primary (6 profiles)")
-                                                "SECONDARY_INSTANCE" -> strings.t("Server Cadangan", "Backup Server")
-                                                "LOCAL_FALLBACK" -> strings.t("Musik Lokal", "Local Music")
-                                                else -> src.sourceId
-                                            }
-                                            val stateLabel = when {
-                                                !src.enabled -> strings.t("Nonaktif", "Off")
-                                                src.circuitOpen -> strings.t("Jeda sementara", "Cooling down")
-                                                else -> strings.t("Siap", "Ready")
-                                            }
-                                            Text(
-                                                text = "$label · $stateLabel (${src.successCount} ok / ${src.failureCount} fail)",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (metrics.clients.isNotEmpty()) {
-                                            Spacer(Modifier.height(2.dp))
-                                            metrics.clients.forEach { (client, stat) ->
-                                                Text(
-                                                    text = "$client · ok=${stat.successCount} fail=${stat.failureCount} p95=${stat.p95LatencyMs}ms",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
+                            // Branded route statistics (no raw internal client names!)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                sourceHealth.forEach { src ->
+                                    val label = when (src.sourceId.trim().uppercase(Locale.ROOT)) {
+                                        "PRIMARY_STREAM" -> strings.t("YonSound Stream (Utama)", "YonSound Stream (Primary)")
+                                        "SECONDARY_INSTANCE" -> "YonSound Cadangan"
+                                        "LOCAL_FALLBACK" -> "YonSound Lokal"
+                                        "OFFLINE_DOWNLOAD" -> "YonSound Offline"
+                                        else -> formatYonsoundStreamLabel(src.sourceId)
+                                    }
+                                    val stateLabel = when {
+                                        !src.enabled -> strings.t("Nonaktif", "Off")
+                                        src.circuitOpen -> strings.t("Jeda sementara", "Cooling down")
+                                        else -> strings.t("Siap", "Ready")
+                                    }
+                                    Text(
+                                        text = "$label · $stateLabel (${src.successCount} ok / ${src.failureCount} fail)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (metrics.clients.isNotEmpty()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    metrics.clients.forEach { (client, stat) ->
+                                        val brandedName = formatYonsoundStreamLabel(client)
                                         Text(
-                                            text = strings.t(
-                                                "Pemulihan otomatis: ${metrics.escalationCount}x",
-                                                "Auto recoveries: ${metrics.escalationCount}x"
-                                            ),
+                                            text = "$brandedName · ok=${stat.successCount} fail=${stat.failureCount} p95=${stat.p95LatencyMs}ms",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
-
-                                OutlinedButton(
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(onBuildDiagnosticsText()))
-                                        copied = true
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        if (copied) {
-                                            strings.t("Diagnostik aman disalin", "Safe diagnostics copied")
-                                        } else {
-                                            strings.t("Salin diagnostik (tanpa data pribadi)", "Copy diagnostics (no personal data)")
-                                        }
-                                    )
-                                }
+                                Text(
+                                    text = strings.t(
+                                        "Pemulihan otomatis: ${metrics.escalationCount}x",
+                                        "Auto recoveries: ${metrics.escalationCount}x"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
+
+                            SettingsPillButton(
+                                text = if (copied) {
+                                    strings.t("Diagnostik aman disalin", "Safe diagnostics copied")
+                                } else {
+                                    strings.t("Salin diagnostik aman", "Copy safe diagnostics")
+                                },
+                                leadingIcon = YonsoundIcons.Dual.Copy,
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(onBuildDiagnosticsText()))
+                                    copied = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
                 }
             }
 
-            // Footer tombol aksi yang selalu rapi & lega
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
+                SettingsPillButton(
+                    text = strings.t("Segarkan Jalur", "Refresh Routes"),
                     onClick = onRefreshRoutes,
-                    shape = RoundedCornerShape(999.dp)
-                ) {
-                    Text(strings.t("Segarkan Jalur", "Refresh Routes"))
-                }
+                    primary = true
+                )
                 TextButton(onClick = onDismiss) {
                     Text(strings.close, fontWeight = FontWeight.SemiBold)
                 }

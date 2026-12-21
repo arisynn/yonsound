@@ -29,12 +29,39 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import com.yonsound.app.BuildConfig
+import com.yonsound.app.backup.decodeBackup
+import com.yonsound.app.backup.decodeListeningHistoryJson
+import com.yonsound.app.backup.encodeBackup
+import com.yonsound.app.session.SesiClient
+import com.yonsound.app.session.SesiPlaybackSnapshot
+import com.yonsound.app.session.isShareableVideoId
+import com.yonsound.app.share.YonsoundDeepLink
 import com.yonsound.app.state.SearchTab
+import com.yonsound.app.ui.theme.AppLanguage
+import com.yonsound.app.ui.theme.FontPreference
+import com.yonsound.app.ui.theme.ThemeMode
+import com.yonsound.engine.api.AlbumItem
+import com.yonsound.engine.api.ArtistItem
+import com.yonsound.engine.api.AudioQuality
+import com.yonsound.engine.api.EqPreset
+import com.yonsound.engine.api.PlaybackContextType
+import com.yonsound.engine.api.PlaybackStatus
+import com.yonsound.engine.api.TrackItem
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -59,7 +86,6 @@ import com.yonsound.app.ui.theme.mistCanvasBackground
 import com.yonsound.app.ui.theme.rememberYonsoundMetrics
 import com.yonsound.app.ui.theme.yonsoundBackdropBlur
 import com.yonsound.engine.api.RewindPeriod
-import com.yonsound.engine.library.PlaylistFileCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,7 +94,9 @@ import kotlinx.coroutines.withContext
 internal fun YonsoundApp(
     viewModel: PlayerViewModel,
     isDark: Boolean,
-    showSplashOnStart: Boolean
+    showSplashOnStart: Boolean,
+    pendingDeepLink: YonsoundDeepLink? = null,
+    onConsumeDeepLink: () -> Unit = {}
 ) {
     val playback by viewModel.playback.collectAsStateWithLifecycle()
     val flags by viewModel.flags.collectAsStateWithLifecycle()
@@ -122,6 +150,8 @@ internal fun YonsoundApp(
     val offlineDownloads by viewModel.offlineDownloads.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
     val activeAddToPlaylistId by viewModel.activeAddToPlaylistId.collectAsStateWithLifecycle()
+    val sessionDisplayName by viewModel.sessionDisplayName.collectAsStateWithLifecycle()
+    val diagnosticTarget by viewModel.diagnosticDialogTarget.collectAsStateWithLifecycle()
 
     val snackbar = remember { SnackbarHostState() }
     val uiState = rememberYonsoundUiState(showSplashOnStart = showSplashOnStart, viewModel = viewModel)
@@ -144,6 +174,100 @@ internal fun YonsoundApp(
     val appContext = LocalContext.current
     val fileIoScope = rememberCoroutineScope()
 
+    val sesiClient = remember(appContext) { SesiClient(appContext, fileIoScope) }
+    val sesiState by sesiClient.state.collectAsStateWithLifecycle()
+    var showSesiSheet by remember { mutableStateOf(false) }
+    var sharedPlaylistDeepLinkId by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(sesiClient) {
+        onDispose { sesiClient.release() }
+    }
+
+    LaunchedEffect(
+        sesiState.isActive,
+        sesiState.isHost,
+        playback.currentTrack?.id,
+        playback.status
+    ) {
+        if (!sesiState.isActive || !sesiState.isHost) return@LaunchedEffect
+        val track = playback.currentTrack ?: return@LaunchedEffect
+        if (!isShareableVideoId(track.id) || flags.activePlaybackIsLocal) return@LaunchedEffect
+        sesiClient.publishPlayback(
+            SesiPlaybackSnapshot(
+                trackId = track.id,
+                title = track.title,
+                artist = track.artist,
+                thumbnailUrl = track.thumbnailUrl,
+                durationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs,
+                isPlaying = playback.status == PlaybackStatus.PLAYING || playback.status == PlaybackStatus.BUFFERING,
+                positionMs = playback.positionMs.coerceAtLeast(0L),
+                updatedAtServerMs = System.currentTimeMillis() + sesiState.serverTimeOffsetMs
+            )
+        )
+    }
+
+    val currentStrings by rememberUpdatedState(strings)
+    LaunchedEffect(sesiClient) {
+        sesiClient.onRemotePlaybackChanged = { snap ->
+            val latestPlayback = viewModel.playback.value
+            val currentTrack = latestPlayback.currentTrack
+            val currentPlaying = latestPlayback.status == PlaybackStatus.PLAYING || latestPlayback.status == PlaybackStatus.BUFFERING
+            if (currentTrack?.id != snap.trackId) {
+                val track = TrackItem(
+                    id = snap.trackId,
+                    title = snap.title,
+                    artist = snap.artist,
+                    durationMs = snap.durationMs,
+                    thumbnailUrl = snap.thumbnailUrl
+                )
+                viewModel.play(track, listOf(track), PlaybackContextType.RADIO, "Sesi · ${sesiClient.state.value.code}")
+            } else {
+                if (snap.isPlaying && !currentPlaying) {
+                    viewModel.togglePlayPause()
+                } else if (!snap.isPlaying && currentPlaying) {
+                    viewModel.togglePlayPause()
+                }
+                val targetPos = sesiClient.state.value.targetPositionMs()
+                if (abs(latestPlayback.positionMs - targetPos) > 1_500L) {
+                    viewModel.seekTo(targetPos)
+                }
+            }
+        }
+        sesiClient.onSessionClosed = {
+            viewModel.emitMessage(currentStrings.t("Sesi telah ditutup.", "Session has ended."))
+        }
+    }
+
+    LaunchedEffect(pendingDeepLink) {
+        val link = pendingDeepLink ?: return@LaunchedEffect
+        onConsumeDeepLink()
+        when (link) {
+            is YonsoundDeepLink.JoinSession -> {
+                showSesiSheet = true
+                sesiClient.joinSession(link.code, sessionDisplayName).onFailure { err ->
+                    viewModel.emitMessage(err.message ?: strings.t("Gagal bergabung ke sesi.", "Failed to join session."))
+                }
+            }
+            is YonsoundDeepLink.Playlist -> {
+                sharedPlaylistDeepLinkId = link.id
+            }
+            is YonsoundDeepLink.Track -> {
+                val localMatch = library.playlists.asSequence().flatMap { it.tracks.asSequence() }
+                    .firstOrNull { it.id == link.id }
+                    ?: library.likedTracks.firstOrNull { it.id == link.id }
+                val target = localMatch ?: TrackItem(id = link.id, title = "YonSound", artist = "")
+                viewModel.play(target, listOf(target), PlaybackContextType.SEARCH, target.title)
+                uiState.showNowPlaying = true
+            }
+            is YonsoundDeepLink.Album -> {
+                viewModel.openAlbum(AlbumItem(id = link.id, title = "Album", artist = ""))
+            }
+            is YonsoundDeepLink.Artist -> {
+                viewModel.openArtist(ArtistItem(id = link.id, name = "Artis"))
+            }
+        }
+    }
+
     val importPlaylistFileLauncher = rememberPlaylistFileImportLauncher { uri, displayName, extension ->
         fileIoScope.launch {
             val textResult = withContext(Dispatchers.IO) { readTextFromUri(appContext, uri) }
@@ -158,10 +282,39 @@ internal fun YonsoundApp(
         fileIoScope.launch {
             val jsonResult = viewModel.exportLibraryBackupJson()
             jsonResult.fold(
-                onSuccess = { json ->
-                    val writeRes = withContext(Dispatchers.IO) { writeTextToUri(appContext, uri, json) }
+                onSuccess = { libraryJson ->
+                    val prefsObj = JSONObject().apply {
+                        put("themeMode", themeMode.name)
+                        put("fontPreference", fontPreference.name)
+                        put("appLanguage", appLanguage.storageKey)
+                        put("aodEnabled", aodEnabled)
+                        put("sessionDisplayName", sessionDisplayName)
+                        put("preferredQuality", flags.preferredQuality.name)
+                        put("normalizeAudio", flags.normalizeAudio)
+                        put("skipSilence", flags.skipSilence)
+                        put("crossfadeSeconds", flags.crossfadeSeconds)
+                        put("autoplayEnabled", flags.autoplayEnabled)
+                        put("playbackSpeed", flags.playbackSpeed.toDouble())
+                        put("eqPreset", flags.eqPreset.name)
+                    }
+                    val encoded = withContext(Dispatchers.Default) {
+                        encodeBackup(
+                            appVersion = BuildConfig.VERSION_NAME,
+                            libraryJson = libraryJson,
+                            history = viewModel.getListeningHistorySnapshot(),
+                            preferences = prefsObj
+                        )
+                    }
+                    val writeRes = withContext(Dispatchers.IO) { writeTextToUri(appContext, uri, encoded) }
                     writeRes.fold(
-                        onSuccess = { viewModel.emitMessage("Cadangan pustaka berhasil disimpan.") },
+                        onSuccess = {
+                            viewModel.emitMessage(
+                                strings.t(
+                                    "Cadangan lengkap .yonsound berhasil disimpan.",
+                                    "Full .yonsound backup saved."
+                                )
+                            )
+                        },
                         onFailure = { err -> viewModel.emitMessage(err.message ?: "Gagal menyimpan file cadangan.") }
                     )
                 },
@@ -174,14 +327,69 @@ internal fun YonsoundApp(
         fileIoScope.launch {
             val readRes = withContext(Dispatchers.IO) { readTextFromUri(appContext, uri) }
             readRes.fold(
-                onSuccess = { json -> viewModel.restoreLibraryBackupJson(json) },
+                onSuccess = { raw ->
+                    decodeBackup(raw).fold(
+                        onSuccess = { env ->
+                            val historyEvents = decodeListeningHistoryJson(env.historyJson)
+                            var prefsApplied = 0
+                            env.preferencesJson?.let { prefsRaw ->
+                                runCatching {
+                                    val p = JSONObject(prefsRaw)
+                                    p.optString("themeMode").takeIf { it.isNotBlank() }?.let {
+                                        runCatching { viewModel.setThemeMode(ThemeMode.valueOf(it)); prefsApplied++ }
+                                    }
+                                    p.optString("fontPreference").takeIf { it.isNotBlank() }?.let {
+                                        runCatching { viewModel.setFontPreference(FontPreference.valueOf(it)); prefsApplied++ }
+                                    }
+                                    p.optString("appLanguage").takeIf { it.isNotBlank() }?.let {
+                                        viewModel.setAppLanguage(AppLanguage.fromStorageKey(it)); prefsApplied++
+                                    }
+                                    if (p.has("aodEnabled")) {
+                                        viewModel.setAodEnabled(p.optBoolean("aodEnabled")); prefsApplied++
+                                    }
+                                    p.optString("sessionDisplayName").takeIf { it.isNotBlank() }?.let {
+                                        viewModel.updateSessionDisplayName(it); prefsApplied++
+                                    }
+                                    p.optString("preferredQuality").takeIf { it.isNotBlank() }?.let {
+                                        runCatching { viewModel.setAudioQuality(AudioQuality.valueOf(it)); prefsApplied++ }
+                                    }
+                                    if (p.has("normalizeAudio")) {
+                                        viewModel.setNormalizeAudio(p.optBoolean("normalizeAudio")); prefsApplied++
+                                    }
+                                    if (p.has("skipSilence")) {
+                                        viewModel.setSkipSilence(p.optBoolean("skipSilence")); prefsApplied++
+                                    }
+                                    if (p.has("crossfadeSeconds")) {
+                                        viewModel.setCrossfadeSeconds(p.optInt("crossfadeSeconds", 0)); prefsApplied++
+                                    }
+                                    if (p.has("autoplayEnabled")) {
+                                        viewModel.setAutoplayEnabled(p.optBoolean("autoplayEnabled")); prefsApplied++
+                                    }
+                                    if (p.has("playbackSpeed")) {
+                                        viewModel.setPlaybackSpeed(p.optDouble("playbackSpeed", 1.0).toFloat()); prefsApplied++
+                                    }
+                                    p.optString("eqPreset").takeIf { it.isNotBlank() }?.let {
+                                        runCatching { viewModel.setEqPreset(EqPreset.valueOf(it)); prefsApplied++ }
+                                    }
+                                }
+                            }
+                            val prefsNote = if (prefsApplied > 0) {
+                                strings.t("$prefsApplied pengaturan", "$prefsApplied settings")
+                            } else null
+                            viewModel.restoreFullBackup(env.libraryJson, historyEvents, prefsNote)
+                        },
+                        onFailure = { err ->
+                            viewModel.emitMessage(err.message ?: strings.t("File cadangan tidak valid.", "Invalid backup file."))
+                        }
+                    )
+                },
                 onFailure = { err -> viewModel.emitMessage(err.message ?: "Gagal membaca file cadangan.") }
             )
         }
     }
 
     val libraryExportBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         if (uri != null) handleExportBackupToUri(uri)
     }
@@ -398,15 +606,18 @@ internal fun YonsoundApp(
                             importPlaylistFileLauncher.launch(PLAYLIST_IMPORT_MIME_TYPES)
                         },
                         onLaunchExportBackup = {
-                            libraryExportBackupLauncher.launch(PlaylistFileCodec.defaultBackupFileName())
+                            val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                            libraryExportBackupLauncher.launch("yonsound-backup-$stamp.yonsound")
                         },
                         onLaunchRestoreBackup = {
                             libraryRestoreBackupLauncher.launch(
-                                arrayOf("application/json", "application/octet-stream", "*/*")
+                                arrayOf("application/octet-stream", "application/json", "*/*")
                             )
                         },
                         onExportBackupToUri = handleExportBackupToUri,
-                        onRestoreBackupFromUri = handleRestoreBackupFromUri
+                        onRestoreBackupFromUri = handleRestoreBackupFromUri,
+                        sessionDisplayName = sessionDisplayName,
+                        onUpdateSessionDisplayName = viewModel::updateSessionDisplayName
                     )
                 }
             }
@@ -422,7 +633,15 @@ internal fun YonsoundApp(
                 isDark = isDark,
                 aodEnabled = aodEnabled,
                 maxSheetHeight = maxSheetHeight,
-                fileIoScope = fileIoScope
+                fileIoScope = fileIoScope,
+                sesiClient = sesiClient,
+                sesiState = sesiState,
+                sessionDisplayName = sessionDisplayName,
+                showSesiSheet = showSesiSheet,
+                onShowSesiSheetChange = { showSesiSheet = it },
+                diagnosticTarget = diagnosticTarget,
+                sharedPlaylistDeepLinkId = sharedPlaylistDeepLinkId,
+                onDismissSharedPlaylistPreview = { sharedPlaylistDeepLinkId = null }
             )
         }
     }

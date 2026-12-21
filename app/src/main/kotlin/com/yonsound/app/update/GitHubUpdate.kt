@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
+import com.yonsound.app.ui.theme.YonsoundGlassDialog
 import com.yonsound.app.ui.theme.YonsoundIcons
 import com.yonsound.app.ui.theme.YonsoundWordmark
 import com.yonsound.app.ui.theme.liquidGlass
@@ -67,6 +69,7 @@ import java.util.Locale
 internal const val OFFICIAL_DOWNLOAD_URL = "https://yonsound.my.id/#unduh"
 private const val LATEST_RELEASE_API = "https://api.github.com/repos/arisynn/yonsound/releases/latest"
 private val releaseTagPattern = Regex("v[0-9]+\\.[0-9]+\\.[0-9]+")
+private val semVerCorePattern = Regex("^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
 private val minimumVersionPattern = Regex("<!-- yonsound-min-version-code: ([1-9][0-9]*) -->")
 private val htmlCommentPattern = Regex("<!--.*?-->", setOf(RegexOption.DOT_MATCHES_ALL))
 private val checksumHeaderPattern = Regex("^#+\\s*(sha-?256|checksums?)\\b.*$", RegexOption.IGNORE_CASE)
@@ -75,6 +78,69 @@ private val sha256Pattern = Regex("sha256:([0-9a-f]{64})")
 private val markdownLinkPattern = Regex("\\[([^\\]]+)]\\([^)]+\\)")
 private val boldOnlyLinePattern = Regex("^\\*\\*([^*]+)\\*\\*:?$")
 private val fullChangelogLinePattern = Regex("^(full changelog|source code for\\b|new contributors).*$", RegexOption.IGNORE_CASE)
+
+internal enum class UpdateRequirement {
+    NONE,
+    OPTIONAL,
+    FORCE
+}
+
+internal data class SemVer(
+    val major: Int,
+    val minor: Int,
+    val patch: Int
+) : Comparable<SemVer> {
+    override fun compareTo(other: SemVer): Int =
+        compareValuesBy(this, other, SemVer::major, SemVer::minor, SemVer::patch)
+}
+
+internal fun parseSemVer(raw: String): SemVer? {
+    val trimmed = raw.trim().removePrefix("v").removePrefix("V")
+    if (trimmed.isEmpty()) return null
+    val core = trimmed.substringBefore('-').substringBefore('+')
+    val match = semVerCorePattern.matchEntire(core) ?: return null
+    val major = match.groupValues[1].toIntOrNull() ?: return null
+    val minor = match.groupValues[2].toIntOrNull() ?: return null
+    val patch = match.groupValues[3].toIntOrNull() ?: return null
+    return SemVer(major, minor, patch)
+}
+
+internal fun classifyUpdateRequirement(
+    installedVersionName: String,
+    installedVersionCode: Int,
+    latestTag: String,
+    minimumVersionCode: Int
+): UpdateRequirement {
+    if (installedVersionCode < minimumVersionCode) {
+        return UpdateRequirement.FORCE
+    }
+    val installed = parseSemVer(installedVersionName)
+    val latest = parseSemVer(latestTag)
+    if (installed == null || latest == null) {
+        return UpdateRequirement.NONE
+    }
+    if (latest <= installed) {
+        return UpdateRequirement.NONE
+    }
+    if (latest.major > installed.major) {
+        return UpdateRequirement.FORCE
+    }
+    if (latest.major == installed.major && (latest.minor - installed.minor) >= 6) {
+        return UpdateRequirement.FORCE
+    }
+    if (latest.major == installed.major && latest.minor > installed.minor) {
+        return UpdateRequirement.OPTIONAL
+    }
+    if (latest.major == installed.major && latest.minor == installed.minor && latest.patch > installed.patch) {
+        return UpdateRequirement.OPTIONAL
+    }
+    return UpdateRequirement.NONE
+}
+
+internal data class AvailableUpdate(
+    val update: RequiredUpdate,
+    val requirement: UpdateRequirement
+)
 
 internal data class ReleaseChangelogSection(
     val title: String?,
@@ -246,6 +312,27 @@ internal suspend fun checkRequiredUpdate(installedVersionCode: Int): RequiredUpd
         }
     }
 
+internal suspend fun checkAvailableUpdate(
+    installedVersionName: String,
+    installedVersionCode: Int
+): AvailableUpdate? =
+    withContext(Dispatchers.IO) {
+        val connection = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5_000
+            readTimeout = 5_000
+            instanceFollowRedirects = false
+            setRequestProperty("Accept", "application/vnd.github+json")
+        }
+        try {
+            val code = connection.responseCode
+            if (code != HttpURLConnection.HTTP_OK) throw IOException("Release check HTTP $code")
+            val response = connection.inputStream.bufferedReader().use { it.readText() }
+            parseAvailableUpdate(JSONObject(response), installedVersionName, installedVersionCode)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
 internal data class ReleaseAssetMeta(
     val name: String,
     val state: String,
@@ -311,6 +398,82 @@ internal fun parseRequiredUpdateFromFields(
         releaseSections = releaseSections,
         publishedAtIso = publishedAtIso,
         releaseTitle = releaseTitle
+    )
+}
+
+internal fun parseAvailableUpdate(
+    release: JSONObject,
+    installedVersionName: String,
+    installedVersionCode: Int
+): AvailableUpdate? {
+    val assetsJson = release.optJSONArray("assets") ?: return null
+    val assets = buildList(assetsJson.length()) {
+        for (index in 0 until assetsJson.length()) {
+            val asset = assetsJson.optJSONObject(index) ?: continue
+            add(
+                ReleaseAssetMeta(
+                    name = asset.optString("name"),
+                    state = asset.optString("state"),
+                    size = asset.optLong("size"),
+                    digest = asset.optString("digest")
+                )
+            )
+        }
+    }
+    return parseAvailableUpdateFromFields(
+        tagName = release.optString("tag_name"),
+        body = release.optString("body"),
+        draft = release.optBoolean("draft"),
+        prerelease = release.optBoolean("prerelease"),
+        assets = assets,
+        installedVersionName = installedVersionName,
+        installedVersionCode = installedVersionCode,
+        publishedAtIso = release.optString("published_at").takeIf { it.isNotBlank() },
+        releaseTitle = release.optString("name").takeIf { it.isNotBlank() }
+    )
+}
+
+internal fun parseAvailableUpdateFromFields(
+    tagName: String,
+    body: String,
+    draft: Boolean,
+    prerelease: Boolean,
+    assets: List<ReleaseAssetMeta>,
+    installedVersionName: String,
+    installedVersionCode: Int,
+    publishedAtIso: String? = null,
+    releaseTitle: String? = null
+): AvailableUpdate? {
+    if (draft || prerelease) return null
+    val tag = tagName.takeIf(releaseTagPattern::matches) ?: return null
+    val minimum = minimumVersionPattern.find(body)
+        ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    val requirement = classifyUpdateRequirement(
+        installedVersionName = installedVersionName,
+        installedVersionCode = installedVersionCode,
+        latestTag = tag,
+        minimumVersionCode = minimum
+    )
+    if (requirement == UpdateRequirement.NONE) return null
+
+    val releaseNotes = parseReleaseChangelog(body)
+    val releaseSections = parseReleaseSections(body)
+    val apkName = "Yonsound-$tag.apk"
+    val match = assets.firstOrNull { asset ->
+        asset.name == apkName && asset.state == "uploaded" && asset.size > 0
+    } ?: return null
+    return AvailableUpdate(
+        update = RequiredUpdate(
+            tag = tag,
+            minimumVersionCode = minimum,
+            apkSize = match.size,
+            apkSha256 = match.digest?.let { sha256Pattern.matchEntire(it)?.groupValues?.get(1) },
+            releaseNotes = releaseNotes,
+            releaseSections = releaseSections,
+            publishedAtIso = publishedAtIso,
+            releaseTitle = releaseTitle
+        ),
+        requirement = requirement
     )
 }
 
@@ -612,6 +775,249 @@ internal fun RequiredUpdateScreen(update: RequiredUpdate) {
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OptionalUpdateDialog(
+    update: RequiredUpdate,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val strings = LocalYonsoundStrings.current
+    val versionLabel = remember(update.tag) { update.tag.removePrefix("v") }
+    val sizeLabel = remember(context, update.apkSize) {
+        if (update.apkSize > 0L) Formatter.formatShortFileSize(context, update.apkSize) else null
+    }
+    val dateLabel = remember(update.publishedAtIso) { formatPublishedDate(update.publishedAtIso) }
+    val sections = remember(update.releaseSections, update.releaseNotes) {
+        if (update.releaseSections.isNotEmpty()) {
+            update.releaseSections
+        } else if (!update.releaseNotes.isNullOrBlank()) {
+            parseReleaseSections(update.releaseNotes)
+        } else {
+            emptyList()
+        }
+    }
+    val totalChangeItems = remember(sections) {
+        sections.sumOf { section -> if (section.isBulletList) section.items.size else 0 }
+    }
+    val ctaInteraction = remember { MutableInteractionSource() }
+    val laterInteraction = remember { MutableInteractionSource() }
+
+    YonsoundGlassDialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = RoundedCornerShape(15.dp),
+                            ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                        )
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.tertiary
+                                )
+                            )
+                        )
+                        .border(
+                            width = 0.8.dp,
+                            color = Color.White.copy(alpha = 0.4f),
+                            shape = RoundedCornerShape(15.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = YonsoundIcons.SystemUpdate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(23.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = strings.t("Pembaruan tersedia", "Update available"),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = strings.t(
+                            "YonSound v$versionLabel siap diunduh.",
+                            "YonSound v$versionLabel is ready to download."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Version, date, and size badges
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                UpdateMetaBadge(
+                    text = "v$versionLabel",
+                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    contentColor = MaterialTheme.colorScheme.primary
+                )
+                dateLabel?.let {
+                    UpdateMetaBadge(
+                        text = it,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+                sizeLabel?.let {
+                    UpdateMetaBadge(
+                        text = it,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.8f),
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Scrollable structured changelog
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(
+                        shape = RoundedCornerShape(20.dp),
+                        borderWidth = 0.6.dp
+                    )
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.t("Catatan rilis", "Release notes"),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (totalChangeItems > 0) {
+                            UpdateMetaBadge(
+                                text = strings.t(
+                                    "$totalChangeItems perubahan",
+                                    "$totalChangeItems changes"
+                                ),
+                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+
+                    if (sections.isEmpty()) {
+                        Text(
+                            text = strings.t(
+                                "Perbaikan performa, stabilitas, dan kompatibilitas pemutaran.",
+                                "Performance, stability, and playback compatibility improvements."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 19.sp
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 240.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            sections.forEachIndexed { index, section ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                    )
+                                }
+                                ReleaseSectionBlock(section)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Primary CTA (official website only — no GitHub button) + secondary "Nanti" button
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(
+                    onClick = {
+                        uriHandler.openUri(OFFICIAL_DOWNLOAD_URL)
+                        onDismiss()
+                    },
+                    interactionSource = ctaInteraction,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .pressBounceScale(ctaInteraction, pressedScale = 0.97f)
+                ) {
+                    Icon(
+                        imageVector = YonsoundIcons.PublicGlobe,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = strings.t("Unduh di yonsound.my.id", "Download at yonsound.my.id"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    interactionSource = laterInteraction,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pressBounceScale(laterInteraction, pressedScale = 0.96f)
+                ) {
+                    Text(
+                        text = strings.t("Nanti", "Later"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

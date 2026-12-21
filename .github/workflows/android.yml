@@ -86,7 +86,8 @@ jobs:
             adb install "$(find app-verification -name '*.apk' -print -quit)"
             adb shell input keyevent 224
             adb shell wm dismiss-keyguard
-            adb shell am start -W -n com.yonsound.app/.MainActivity
+            adb shell am start -n com.yonsound.app/.MainActivity
+            sleep 5
             adb shell uiautomator dump /sdcard/yonsound-window.xml
             adb exec-out cat /sdcard/yonsound-window.xml > yonsound-window.xml
             adb exec-out screencap -p > yonsound-screen.png

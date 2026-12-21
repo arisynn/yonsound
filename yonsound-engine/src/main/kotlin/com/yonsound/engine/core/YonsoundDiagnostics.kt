@@ -6,7 +6,12 @@ import com.yonsound.engine.api.DiagnosticReason
 import com.yonsound.engine.api.EngineDiagnostic
 import com.yonsound.engine.api.EngineMetricsSnapshot
 import com.yonsound.engine.api.IdentityStage
+import com.yonsound.engine.api.PlaybackDiagnosticInfo
+import com.yonsound.engine.api.YonsoundStreamLabels
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.Response
 import org.json.JSONException
 import org.json.JSONObject
@@ -76,9 +81,71 @@ internal object YonsoundDiagnostics {
     }
 
     private const val LATENCY_WINDOW = 64
+    private const val MAX_ATTEMPTED_CLIENTS = 12
+    private const val MAX_REASON_LENGTH = 240
+    private val sensitiveUrlRegex = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
     private val clientStats = ConcurrentHashMap<String, ClientAccumulator>()
     private val escalationCounter = AtomicLong(0L)
     private val parserDropCounter = AtomicLong(0L)
+    private val attemptedLock = Any()
+    private val recentAttemptedClients = ArrayList<String>(MAX_ATTEMPTED_CLIENTS)
+    private val _lastPlaybackDiagnostic = MutableStateFlow<PlaybackDiagnosticInfo?>(null)
+    val lastPlaybackDiagnostic: StateFlow<PlaybackDiagnosticInfo?> = _lastPlaybackDiagnostic.asStateFlow()
+
+    fun recordAttemptedClient(rawClient: String?) {
+        if (rawClient.isNullOrBlank()) return
+        val label = YonsoundStreamLabels.displayName(rawClient)
+        synchronized(attemptedLock) {
+            if (label in recentAttemptedClients) return
+            if (recentAttemptedClients.size >= MAX_ATTEMPTED_CLIENTS) {
+                recentAttemptedClients.removeAt(0)
+            }
+            recentAttemptedClients.add(label)
+        }
+    }
+
+    fun snapshotAttemptedClients(): List<String> = synchronized(attemptedLock) {
+        recentAttemptedClients.toList()
+    }
+
+    fun clearAttemptedClients() = synchronized(attemptedLock) {
+        recentAttemptedClients.clear()
+    }
+
+    fun recordPlaybackDiagnostic(
+        trackId: String?,
+        trackTitle: String?,
+        reason: String,
+        httpStatus: Int? = null,
+        attemptedClients: List<String>? = null,
+        activeClient: String? = null,
+        timestampEpochMs: Long = System.currentTimeMillis()
+    ) {
+        val sanitizedReason = reason
+            .replace(sensitiveUrlRegex, "[url]")
+            .trim()
+            .ifEmpty { "Pemutaran gagal" }
+            .take(MAX_REASON_LENGTH)
+        val brandedAttempted = attemptedClients
+            ?.filter { it.isNotBlank() }
+            ?.map { YonsoundStreamLabels.displayName(it) }
+            ?.distinct()
+            ?.takeLast(MAX_ATTEMPTED_CLIENTS)
+            ?.takeIf { it.isNotEmpty() }
+            ?: snapshotAttemptedClients()
+        val activeLabel = activeClient
+            ?.takeIf { it.isNotBlank() }
+            ?.let { YonsoundStreamLabels.displayName(it) }
+        _lastPlaybackDiagnostic.value = PlaybackDiagnosticInfo(
+            trackId = trackId?.takeIf { it.isNotBlank() },
+            trackTitle = trackTitle?.takeIf { it.isNotBlank() },
+            reason = sanitizedReason,
+            httpStatus = httpStatus,
+            attemptedClients = brandedAttempted,
+            activeClientLabel = activeLabel,
+            timestampEpochMs = timestampEpochMs
+        )
+    }
 
     fun recordSuccess(client: String, latencyMs: Long) {
         if (client.isBlank()) return
@@ -108,6 +175,8 @@ internal object YonsoundDiagnostics {
         clientStats.clear()
         escalationCounter.set(0L)
         parserDropCounter.set(0L)
+        clearAttemptedClients()
+        _lastPlaybackDiagnostic.value = null
     }
 
     fun failure(
@@ -130,6 +199,9 @@ internal object YonsoundDiagnostics {
         }
         client?.takeIf { it.isNotBlank() }?.let {
             clientStats.computeIfAbsent(it) { ClientAccumulator() }.recordFailure(reason)
+            if (operation == DiagnosticOperation.RESOLVE_AUDIO || operation == DiagnosticOperation.OPEN_STREAM) {
+                recordAttemptedClient(it)
+            }
         }
         report(operation, reason, client, identityStage, httpStatus)
     }

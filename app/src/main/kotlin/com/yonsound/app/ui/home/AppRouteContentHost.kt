@@ -19,7 +19,12 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import com.yonsound.app.share.albumShareUrl
+import com.yonsound.app.share.playlistShareUrl
+import com.yonsound.app.share.publishSharedPlaylistSnapshot
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import coil.imageLoader
@@ -115,10 +120,13 @@ internal fun AppRouteContentHost(
     onLaunchExportBackup: () -> Unit,
     onLaunchRestoreBackup: () -> Unit,
     onExportBackupToUri: (Uri) -> Unit,
-    onRestoreBackupFromUri: (Uri) -> Unit
+    onRestoreBackupFromUri: (Uri) -> Unit,
+    sessionDisplayName: String = "",
+    onUpdateSessionDisplayName: (String) -> Unit = {}
 ) {
     val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
+    val shareScope = rememberCoroutineScope()
 
     val tabState = rememberSaveableStateHolder()
     Box(Modifier.fillMaxSize().padding(innerPadding)) {
@@ -368,6 +376,9 @@ internal fun AppRouteContentHost(
                         cacheSizeBytes = cacheSizeBytes,
                         onSetDownloadQuality = viewModel::setDownloadQuality,
                         onSetDownloadWifiOnly = viewModel::setDownloadWifiOnly,
+                        sessionDisplayName = sessionDisplayName,
+                        onUpdateSessionDisplayName = onUpdateSessionDisplayName,
+                        onAutoplayChange = viewModel::setAutoplayEnabled,
                         onClearCache = {
                             viewModel.clearTemporaryCache(appContext.cacheDir) {
                                 appContext.imageLoader.memoryCache?.clear()
@@ -622,6 +633,49 @@ private fun PlaylistRouteContent(
                 viewModel.deletePlaylist(playlist.id)
                 uiState.openedPlaylistId = null
             },
+            onSharePlaylist = if (!isLikedView) {
+                {
+                    val remoteId = playlist.remoteId?.takeIf { it.isNotBlank() }
+                    if (remoteId != null) {
+                        val url = playlistShareUrl(remoteId)
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "${playlist.title}: $url")
+                        }
+                        runCatching {
+                            appContext.startActivity(Intent.createChooser(sendIntent, strings.share))
+                        }
+                    } else {
+                        shareScope.launch {
+                            viewModel.emitMessage(strings.t("Menyiapkan link playlist…", "Creating playlist link…"))
+                            publishSharedPlaylistSnapshot(playlist.title, playlist.tracks).fold(
+                                onSuccess = { shared ->
+                                    if (shared.skippedLocalCount > 0) {
+                                        viewModel.emitMessage(
+                                            strings.t(
+                                                "${shared.skippedLocalCount} lagu lokal dilewati (hanya streaming yang dibagikan).",
+                                                "${shared.skippedLocalCount} local tracks skipped (streaming only)."
+                                            )
+                                        )
+                                    }
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "${playlist.title}: ${shared.shareUrl}")
+                                    }
+                                    runCatching {
+                                        appContext.startActivity(Intent.createChooser(sendIntent, strings.share))
+                                    }
+                                },
+                                onFailure = { err ->
+                                    viewModel.emitMessage(
+                                        err.message ?: strings.t("Gagal membuat link playlist.", "Failed to create playlist link.")
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            } else null,
             onExportPlaylist = if (!isLikedView) {
                 { uiState.exportPlaylistTarget = playlist }
             } else null,
@@ -826,7 +880,8 @@ private fun AlbumRouteContent(
             viewModel.openArtistByName(catalog.album.artist, catalog.album.thumbnailUrl)
         },
         onShareAlbum = {
-            val text = "${catalog.album.title} — ${catalog.album.artist} di YonSound"
+            val url = albumShareUrl(catalog.album.id)
+            val text = "${catalog.album.title} — ${catalog.album.artist}: $url"
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, text)

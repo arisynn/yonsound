@@ -19,6 +19,7 @@ interface YonsoundEngine {
     val offlineDownloads: StateFlow<OfflineDownloadState> get() = emptyOfflineDownloadState
     val authState: StateFlow<AuthState>
     val events: SharedFlow<EngineEvent>
+    val lastPlaybackDiagnostic: StateFlow<PlaybackDiagnosticInfo?> get() = emptyPlaybackDiagnostic
 
     suspend fun initialize()
 
@@ -223,7 +224,11 @@ interface YonsoundEngine {
     // Observabilitas lokal (Fase 4) & pemulihan jalur streaming — tanpa cookie, visitorData, atau ID akun
     fun getEngineMetrics(): EngineMetricsSnapshot = EngineMetricsSnapshot()
     fun getStreamSourceHealth(): List<StreamSourceHealth> = emptyList()
+    fun getLastPlaybackDiagnostic(): PlaybackDiagnosticInfo? = lastPlaybackDiagnostic.value
+    fun refreshCurrentStream() = Unit
     fun resetStreamingRoutes() = Unit
+    fun getListeningHistorySnapshot(): List<ListeningEvent> = emptyList()
+    fun restoreListeningHistory(events: List<ListeningEvent>) = Unit
 
     fun release()
 }
@@ -232,3 +237,4 @@ private val emptyListeningHistory: StateFlow<List<ListeningEvent>> = MutableStat
 private val emptySearchHistory: StateFlow<List<String>> = MutableStateFlow(emptyList())
 private val emptyLocalAudioState: StateFlow<LocalAudioState> = MutableStateFlow(LocalAudioState())
 private val emptyOfflineDownloadState: StateFlow<OfflineDownloadState> = MutableStateFlow(OfflineDownloadState())
+private val emptyPlaybackDiagnostic: StateFlow<PlaybackDiagnosticInfo?> = MutableStateFlow(null)

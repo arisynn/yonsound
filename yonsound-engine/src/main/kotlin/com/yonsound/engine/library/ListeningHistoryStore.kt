@@ -51,6 +51,51 @@ internal class ListeningHistoryStore(
     }
 
     @Synchronized
+    fun snapshot(): List<ListeningEvent> = _events.value.toList()
+
+    /**
+     * Non-destructively merges restored listening events into existing history.
+     * Deduplicates by `(trackId, timestampMs)` while retaining the longer `listenedMs`.
+     */
+    @Synchronized
+    fun mergeEvents(incoming: List<ListeningEvent>): Int {
+        if (incoming.isEmpty()) return 0
+        val merged = LinkedHashMap<Pair<String, Long>, ListeningEvent>()
+        for (existing in _events.value) {
+            merged[existing.trackId to existing.timestampMs] = existing
+        }
+        var added = 0
+        var updated = 0
+        for (event in incoming) {
+            if (event.trackId.isBlank() || event.title.isBlank() || event.listenedMs <= 0L || event.timestampMs <= 0L) {
+                continue
+            }
+            val key = event.trackId to event.timestampMs
+            val current = merged[key]
+            if (current == null) {
+                merged[key] = event.copy(thumbnailUrl = event.thumbnailUrl.withHighResolutionArtwork())
+                added++
+            } else if (event.listenedMs > current.listenedMs ||
+                (current.thumbnailUrl.isNullOrBlank() && !event.thumbnailUrl.isNullOrBlank())
+            ) {
+                merged[key] = current.copy(
+                    listenedMs = maxOf(current.listenedMs, event.listenedMs),
+                    thumbnailUrl = current.thumbnailUrl ?: event.thumbnailUrl.withHighResolutionArtwork(),
+                    trackDurationMs = maxOf(current.trackDurationMs, event.trackDurationMs)
+                )
+                updated++
+            }
+        }
+        if (added == 0 && updated == 0) return 0
+        val next = merged.values
+            .sortedBy { it.timestampMs }
+            .let { list -> if (list.size > MAX_EVENTS) list.takeLast(MAX_EVENTS) else list }
+        _events.value = next
+        persistToDisk(next)
+        return added
+    }
+
+    @Synchronized
     fun clear() {
         _events.value = emptyList()
         persistToDisk(emptyList())

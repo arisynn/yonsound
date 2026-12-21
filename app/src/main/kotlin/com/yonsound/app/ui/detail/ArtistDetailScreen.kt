@@ -176,11 +176,7 @@ internal fun RedesignedArtistDetailScreen(
     }
 
     val shareArtist: () -> Unit = {
-        val shareText = if (catalog.artist.id.startsWith("UC")) {
-            "${catalog.artist.name} — https://music.youtube.com/channel/${catalog.artist.id}"
-        } else {
-            "${catalog.artist.name} · YonSound"
-        }
+        val shareText = "${catalog.artist.name}: https://yonsound.my.id/ar/${android.net.Uri.encode(catalog.artist.id)}"
         runCatching {
             context.startActivity(
                 Intent.createChooser(

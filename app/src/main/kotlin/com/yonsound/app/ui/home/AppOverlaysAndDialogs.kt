@@ -47,11 +47,31 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yonsound.app.state.PlayerViewModel
+import android.content.Intent
+import android.net.Uri
+import com.yonsound.app.session.SesiClient
+import com.yonsound.app.session.SesiPlaybackSnapshot
+import com.yonsound.app.session.SesiSheetContent
+import com.yonsound.app.session.SesiState
+import com.yonsound.app.session.isShareableVideoId
+import com.yonsound.app.share.YONSOUND_WEB_BASE
+import com.yonsound.app.share.trackShareUrl
 import com.yonsound.app.ui.components.AddToPlaylistSheet
 import com.yonsound.app.ui.components.AudioControlsSheetContent
+import com.yonsound.app.ui.components.PlaybackDiagnosticDialog
+import com.yonsound.app.ui.components.PlaybackDiagnosticInfo
 import com.yonsound.app.ui.components.QueueSheetContent
 import com.yonsound.app.ui.components.SleepTimerDialog
 import com.yonsound.app.ui.components.TextInputDialog
+import com.yonsound.app.ui.components.YonsoundGlassDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
+import com.yonsound.engine.api.PlaybackContextType
+import com.yonsound.engine.api.PlaybackStatus
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import com.yonsound.app.ui.player.LyricsScreen
 import com.yonsound.app.ui.player.TrackInfoSheet
 import com.yonsound.app.ui.player.VinylNowPlayingScreen
@@ -87,10 +107,28 @@ internal fun YonsoundAppOverlays(
     isDark: Boolean,
     aodEnabled: Boolean,
     maxSheetHeight: Dp,
-    fileIoScope: CoroutineScope
+    fileIoScope: CoroutineScope,
+    sesiClient: SesiClient? = null,
+    sesiState: SesiState = SesiState(),
+    sessionDisplayName: String = "",
+    showSesiSheet: Boolean = false,
+    onShowSesiSheetChange: (Boolean) -> Unit = {},
+    diagnosticTarget: PlaybackDiagnosticInfo? = null,
+    sharedPlaylistDeepLinkId: String? = null,
+    onDismissSharedPlaylistPreview: () -> Unit = {}
 ) {
     val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
+    val shareTrack: (TrackItem) -> Unit = { target ->
+        val url = trackShareUrl(target.id)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "${target.title} — ${target.artist}: $url")
+        }
+        runCatching {
+            appContext.startActivity(Intent.createChooser(intent, strings.share))
+        }
+    }
 
     var saveQueueRequest by remember { mutableStateOf<Pair<String, List<TrackItem>>?>(null) }
     val requestSaveCurrentQueue: () -> Unit = {
@@ -128,7 +166,25 @@ internal fun YonsoundAppOverlays(
                 isAudioControlsOpen = uiState.showAudioControlsSheet,
                 onClose = { uiState.showNowPlaying = false },
                 onTogglePlay = viewModel::togglePlayPause,
-                onSeek = viewModel::seekTo,
+                onSeek = { targetMs ->
+                    viewModel.seekTo(targetMs)
+                    if (sesiClient != null && sesiState.isActive && sesiState.isHost &&
+                        isShareableVideoId(track.id) && !flags.activePlaybackIsLocal
+                    ) {
+                        sesiClient.publishPlayback(
+                            SesiPlaybackSnapshot(
+                                trackId = track.id,
+                                title = track.title,
+                                artist = track.artist,
+                                thumbnailUrl = track.thumbnailUrl,
+                                durationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs,
+                                isPlaying = playback.status == PlaybackStatus.PLAYING || playback.status == PlaybackStatus.BUFFERING,
+                                positionMs = targetMs.coerceAtLeast(0L),
+                                updatedAtServerMs = System.currentTimeMillis() + sesiState.serverTimeOffsetMs
+                            )
+                        )
+                    }
+                },
                 onNext = viewModel::skipNext,
                 onPrevious = viewModel::skipPrevious,
                 onToggleShuffle = viewModel::toggleShuffle,
@@ -152,7 +208,11 @@ internal fun YonsoundAppOverlays(
                 onSelectQueueMoodChip = viewModel::selectQueueMoodChip,
                 onClearQueue = viewModel::clearQueue,
                 onShowTrackInfo = { uiState.trackInfoTarget = it },
-                onSaveQueueToPlaylist = requestSaveCurrentQueue
+                onSaveQueueToPlaylist = requestSaveCurrentQueue,
+                onOpenSession = { onShowSesiSheetChange(true) },
+                isSessionActive = sesiState.isActive,
+                onRefreshStream = viewModel::refreshCurrentStream,
+                onShareTrack = { shareTrack(track) }
             )
         }
     }
@@ -212,7 +272,13 @@ internal fun YonsoundAppOverlays(
                     onToggleNormalizeAudio = viewModel::setNormalizeAudio,
                     onSelectEqPreset = viewModel::setEqPreset,
                     onChangeEqBand = viewModel::setEqBandLevel,
-                    onSelectPreferredAudioDevice = viewModel::setPreferredAudioDevice
+                    onSelectPreferredAudioDevice = viewModel::setPreferredAudioDevice,
+                    onShowTrackInfo = playback.currentTrack?.let { current ->
+                        {
+                            uiState.showAudioControlsSheet = false
+                            uiState.trackInfoTarget = current
+                        }
+                    }
                 )
             }
         }
@@ -263,7 +329,25 @@ internal fun YonsoundAppOverlays(
                 track = track,
                 playback = playback,
                 onBack = { uiState.showLyrics = false },
-                onSeek = viewModel::seekTo,
+                onSeek = { targetMs ->
+                    viewModel.seekTo(targetMs)
+                    if (sesiClient != null && sesiState.isActive && sesiState.isHost &&
+                        isShareableVideoId(track.id) && !flags.activePlaybackIsLocal
+                    ) {
+                        sesiClient.publishPlayback(
+                            SesiPlaybackSnapshot(
+                                trackId = track.id,
+                                title = track.title,
+                                artist = track.artist,
+                                thumbnailUrl = track.thumbnailUrl,
+                                durationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs,
+                                isPlaying = playback.status == PlaybackStatus.PLAYING || playback.status == PlaybackStatus.BUFFERING,
+                                positionMs = targetMs.coerceAtLeast(0L),
+                                updatedAtServerMs = System.currentTimeMillis() + sesiState.serverTimeOffsetMs
+                            )
+                        )
+                    }
+                },
                 onTogglePlay = viewModel::togglePlayPause
             )
         }
@@ -343,8 +427,211 @@ internal fun YonsoundAppOverlays(
                     uiState.showNowPlaying = false
                     viewModel.openAlbumByName(albumName, infoTrack.artist, infoTrack.thumbnailUrl)
                 }
+            },
+            streamSource = if (isCurrent) {
+                if (flags.activePlaybackIsLocal || infoTrack.isLocal) "LOCAL"
+                else flags.routeHealth.lastSuccessfulClient
+            } else null,
+            usedProxy = if (isCurrent && !flags.activePlaybackIsLocal && !infoTrack.isLocal) {
+                flags.routeHealth.lastStreamUsedProxy
+            } else null,
+            onRefreshStream = if (isCurrent && !flags.activePlaybackIsLocal && !infoTrack.isLocal) {
+                { viewModel.refreshCurrentStream() }
+            } else null,
+            onShareTrack = if (!infoTrack.isLocal && isShareableVideoId(infoTrack.id)) {
+                { shareTrack(infoTrack) }
+            } else null
+        )
+    }
+
+    // Sesi (Listen Together) Bottom Sheet
+    if (showSesiSheet && sesiClient != null) {
+        val sesiSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { onShowSesiSheetChange(false) },
+            sheetState = sesiSheetState,
+            sheetMaxWidth = 520.dp,
+            containerColor = glassSheetColor,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outline) }
+        ) {
+            val currentTrack = playback.currentTrack
+            val isLocalOnly = currentTrack != null && (!isShareableVideoId(currentTrack.id) || flags.activePlaybackIsLocal)
+            SesiSheetContent(
+                state = sesiState,
+                initialDisplayName = sessionDisplayName,
+                isCurrentTrackLocalOnly = isLocalOnly,
+                onSaveDisplayName = viewModel::updateSessionDisplayName,
+                onStartSession = { name ->
+                    viewModel.updateSessionDisplayName(name)
+                    val initial = currentTrack?.takeIf { isShareableVideoId(it.id) && !flags.activePlaybackIsLocal }?.let { t ->
+                        SesiPlaybackSnapshot(
+                            trackId = t.id,
+                            title = t.title,
+                            artist = t.artist,
+                            thumbnailUrl = t.thumbnailUrl,
+                            durationMs = if (playback.durationMs > 0L) playback.durationMs else t.durationMs,
+                            isPlaying = playback.status == PlaybackStatus.PLAYING || playback.status == PlaybackStatus.BUFFERING,
+                            positionMs = playback.positionMs.coerceAtLeast(0L),
+                            updatedAtServerMs = System.currentTimeMillis() + sesiState.serverTimeOffsetMs
+                        )
+                    }
+                    fileIoScope.launch {
+                        sesiClient.createSession(name, initial)
+                    }
+                },
+                onJoinSession = { codeOrLink, name ->
+                    viewModel.updateSessionDisplayName(name)
+                    fileIoScope.launch {
+                        sesiClient.joinSession(codeOrLink, name)
+                    }
+                },
+                onLeaveOrCloseSession = {
+                    fileIoScope.launch {
+                        sesiClient.leaveOrCloseSession()
+                    }
+                },
+                onDismiss = { onShowSesiSheetChange(false) }
+            )
+        }
+    }
+
+    // Playback Diagnostic Dialog (replaces fleeting playback error snackbar)
+    diagnosticTarget?.let { info ->
+        PlaybackDiagnosticDialog(
+            info = info,
+            onDismiss = viewModel::dismissPlaybackDiagnostic,
+            onRetry = playback.currentTrack?.let {
+                {
+                    viewModel.dismissPlaybackDiagnostic()
+                    viewModel.refreshCurrentStream()
+                }
             }
         )
+    }
+
+    // Deep-link Shared Playlist Preview Dialog (/p/<id>)
+    sharedPlaylistDeepLinkId?.let { sharedId ->
+        var loading by remember(sharedId) { mutableStateOf(true) }
+        var previewTitle by remember(sharedId) { mutableStateOf("Playlist YonSound") }
+        var previewTracks by remember(sharedId) { mutableStateOf<List<TrackItem>>(emptyList()) }
+
+        LaunchedEffect(sharedId) {
+            loading = true
+            val encodedId = Uri.encode(sharedId)
+            val fetched = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = (URL("$YONSOUND_WEB_BASE/api/share/playlist?id=$encodedId").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 6_000
+                        readTimeout = 8_000
+                    }
+                    try {
+                        if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
+                        val root = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                        val arr = root.optJSONArray("tracks") ?: return@runCatching null
+                        val items = buildList {
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                                add(
+                                    TrackItem(
+                                        id = id,
+                                        title = obj.optString("title").ifBlank { "Lagu" },
+                                        artist = obj.optString("artist"),
+                                        durationMs = obj.optLong("durationMs", 0L),
+                                        thumbnailUrl = obj.optString("thumbnailUrl").takeIf { it.startsWith("https://") }
+                                    )
+                                )
+                            }
+                        }
+                        root.optString("title").ifBlank { "Playlist YonSound" } to items
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrNull()
+            }
+            if (fetched != null && fetched.second.isNotEmpty()) {
+                previewTitle = fetched.first
+                previewTracks = fetched.second
+            }
+            loading = false
+        }
+
+        YonsoundGlassDialog(onDismissRequest = onDismissSharedPlaylistPreview) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = previewTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                if (loading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text(
+                            strings.t("Memuat pratinjau playlist…", "Loading playlist preview…"),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                } else if (previewTracks.isNotEmpty()) {
+                    Text(
+                        text = strings.songCount(previewTracks.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                viewModel.playPlaylist(previewTracks, startIndex = 0, playlistTitle = previewTitle, contextType = PlaybackContextType.PLAYLIST)
+                                onDismissSharedPlaylistPreview()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(strings.t("Putar", "Play")) }
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.saveTracksAsPlaylist(previewTitle, previewTracks)
+                                onDismissSharedPlaylistPreview()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(strings.t("Simpan", "Save")) }
+                    }
+                } else {
+                    Text(
+                        text = strings.t(
+                            "Playlist ini dapat langsung diimpor ke Koleksi YonSound kamu.",
+                            "This playlist can be imported directly into your YonSound Library."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(
+                            onClick = onDismissSharedPlaylistPreview,
+                            modifier = Modifier.weight(1f)
+                        ) { Text(strings.cancel) }
+                        Button(
+                            onClick = {
+                                viewModel.importPublicPlaylist(sharedId)
+                                onDismissSharedPlaylistPreview()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text(strings.t("Impor ke Koleksi", "Add to Library")) }
+                    }
+                }
+            }
+        }
     }
 
     // Add Playlist / Album / Artist to Folder Bottom Sheet (A.2)

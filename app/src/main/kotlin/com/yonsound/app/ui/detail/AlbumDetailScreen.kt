@@ -189,14 +189,7 @@ internal fun RedesignedAlbumDetailScreen(
         if (onShareAlbum != null) {
             onShareAlbum()
         } else {
-            val shareText = when {
-                album.id.startsWith("MPREb_") ->
-                    "${album.title} — ${album.artist}: https://music.youtube.com/browse/${album.id}"
-                album.id.startsWith("OLAK5uy_") ->
-                    "${album.title} — ${album.artist}: https://music.youtube.com/playlist?list=${album.id}"
-                else ->
-                    "${album.title} — ${album.artist} · YonSound"
-            }
+            val shareText = "${album.title} — ${album.artist}: https://yonsound.my.id/a/${android.net.Uri.encode(album.id)}"
             runCatching {
                 context.startActivity(
                     Intent.createChooser(

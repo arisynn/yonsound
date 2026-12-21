@@ -443,6 +443,13 @@ internal object YonsoundIcons {
         strokePath("M18.6 14.9 C17.45 17.75 14.65 19.75 11.35 19.75 C7.1 19.75 3.65 16.3 3.65 12.05 C3.65 8.75 5.65 5.95 8.5 4.8 C9 4.6 9.48 5.1 9.28 5.6 C8.92 6.55 8.78 7.62 8.95 8.75 C9.32 11.48 11.52 13.68 14.25 14.05 C15.38 14.22 16.45 14.08 17.4 13.72 C17.9 13.52 18.8 14.4 18.6 14.9 Z")
         strokePath("M17 4.2 C17 6 17.9 6.9 19.7 6.9 C17.9 6.9 17 7.8 17 9.6 C17 7.8 16.1 6.9 14.3 6.9 C16.1 6.9 17 6 17 4.2 Z")
     } }
+    val SessionLine: ImageVector by lazy { svgIcon("SessionLine") {
+        fillPath("M10.35 12 A1.65 1.65 0 1 0 13.65 12 A1.65 1.65 0 1 0 10.35 12 Z")
+        strokePath("M15.83 8.79 A5 5 0 0 1 15.83 15.21")
+        strokePath("M8.17 15.21 A5 5 0 0 1 8.17 8.79")
+        strokePath("M18.04 6.16 A8.4 8.4 0 0 1 18.04 17.84")
+        strokePath("M5.96 17.84 A8.4 8.4 0 0 1 5.96 6.16")
+    } }
 
     // ===========================================================================
     // Solid Variants (65)
@@ -734,6 +741,13 @@ internal object YonsoundIcons {
         fillPath("M19.35 15.1 C18.08 18.38 14.92 20.65 11.22 20.65 C6.52 20.65 2.75 16.88 2.75 12.18 C2.75 8.48 5.02 5.32 8.3 4.05 C9.22 3.7 10.08 4.6 9.72 5.52 C9.35 6.48 9.25 7.58 9.45 8.72 C9.88 11.38 12.02 13.52 14.68 13.95 C15.82 14.15 16.92 14.05 17.88 13.68 C18.8 13.32 19.7 14.18 19.35 15.1 Z")
         fillPath("M17 3.35 C17.28 5.52 18.28 6.52 20.45 6.8 C18.28 7.08 17.28 8.08 17 10.25 C16.72 8.08 15.72 7.08 13.55 6.8 C15.72 6.52 16.72 5.52 17 3.35 Z")
     } }
+    val SessionSolid: ImageVector by lazy { svgIcon("SessionSolid") {
+        fillPath("M9.65 12 A2.35 2.35 0 1 0 14.35 12 A2.35 2.35 0 1 0 9.65 12 Z")
+        strokePath("M15.66 8.59 A5 5 0 0 1 15.66 15.41", width = 2.35f)
+        strokePath("M8.34 15.41 A5 5 0 0 1 8.34 8.59", width = 2.35f)
+        strokePath("M17.73 5.86 A8.4 8.4 0 0 1 17.73 18.14", width = 2.35f)
+        strokePath("M6.27 18.14 A8.4 8.4 0 0 1 6.27 5.86", width = 2.35f)
+    } }
     val ViewListSolid: ImageVector by lazy { svgIcon("ViewListSolid") {
         strokePath("M8.8 6.8 H19.6", width = 2.45f)
         strokePath("M8.8 12 H19.6", width = 2.45f)
@@ -819,6 +833,7 @@ internal object YonsoundIcons {
     val Afternoon: ImageVector get() = AfternoonLine
     val Evening: ImageVector get() = EveningLine
     val Night: ImageVector get() = NightLine
+    val Session: ImageVector get() = SessionLine
     val FavoriteOutline: ImageVector get() = FavoriteLine
     val FavoriteFilled: ImageVector get() = FavoriteSolid
     val Public: ImageVector get() = PublicGlobeLine
@@ -896,6 +911,7 @@ internal object YonsoundIcons {
         val Afternoon: DualStateIcon by lazy { DualStateIcon(AfternoonLine, AfternoonSolid) }
         val Evening: DualStateIcon by lazy { DualStateIcon(EveningLine, EveningSolid) }
         val Night: DualStateIcon by lazy { DualStateIcon(NightLine, NightSolid) }
+        val Session: DualStateIcon by lazy { DualStateIcon(SessionLine, SessionSolid) }
         val Public: DualStateIcon by lazy { DualStateIcon(PublicGlobeLine, PublicGlobeSolid) }
     }
 }

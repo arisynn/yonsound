@@ -330,13 +330,55 @@ internal fun ArtistPickerDialog(
     }
 }
 
-private enum class TrackInfoRowAction { NONE, ARTIST, ALBUM }
+private enum class TrackInfoRowAction { NONE, ARTIST, ALBUM, STREAM_SOURCE }
 
 private data class TrackInfoRowData(
     val label: String,
     val value: String,
     val action: TrackInfoRowAction = TrackInfoRowAction.NONE
 )
+
+/**
+ * Maps internal engine stream client identifiers into clean YonSound-branded labels
+ * so raw internal names (such as VISIONOS or ANDROID_VR) are never exposed in UI.
+ */
+internal fun formatYonsoundStreamLabel(
+    rawSource: String?,
+    isLocal: Boolean,
+    fallbackStreamingLabel: String = "Streaming"
+): String {
+    if (isLocal) return "YonSound Lokal"
+    val normalized = rawSource?.trim()?.uppercase(java.util.Locale.US).orEmpty()
+    if (normalized.isEmpty()) return fallbackStreamingLabel
+    return when (normalized) {
+        "VISIONOS" -> "YonSound OS"
+        "ANDROID_VR" -> "YonSound VR"
+        "ANDROID_KIDS" -> "YonSound Kids"
+        "IOS_KIDS" -> "YonSound Kids iOS"
+        "TV_AUTH", "TV_ANON", "TVHTML5", "TV" -> "YonSound TV"
+        "IOS", "IOS_MUSIC" -> "YonSound iOS"
+        "WEB_EMBEDDED", "WEB_EMBEDDED_PLAYER" -> "YonSound Embed"
+        "MWEB" -> "YonSound Mobile"
+        "WEB_REMIX", "WEB" -> "YonSound Web"
+        "LOCAL" -> "YonSound Lokal"
+        "OFFLINE" -> "YonSound Offline"
+        "FALLBACK", "SECONDARY", "BACKUP" -> "YonSound Cadangan"
+        else -> when {
+            normalized.contains("VISION") -> "YonSound OS"
+            normalized.contains("VR") -> "YonSound VR"
+            normalized.contains("IOS") && normalized.contains("KID") -> "YonSound Kids iOS"
+            normalized.contains("KID") -> "YonSound Kids"
+            normalized.contains("TV") -> "YonSound TV"
+            normalized.contains("IOS") -> "YonSound iOS"
+            normalized.contains("EMBED") -> "YonSound Embed"
+            normalized.contains("MWEB") || normalized.contains("MOBILE") -> "YonSound Mobile"
+            normalized.contains("LOCAL") -> "YonSound Lokal"
+            normalized.contains("OFFLINE") -> "YonSound Offline"
+            normalized.contains("WEB") -> "YonSound Web"
+            else -> "YonSound Cadangan"
+        }
+    }
+}
 
 /**
  * Reusable minimalist Solid Pastel Blue Mist Song & Audio Info sheet/dialog
@@ -351,7 +393,11 @@ internal fun TrackInfoSheet(
     sampleRateHz: Int? = track.sampleRateHz,
     onOpenArtist: ((String) -> Unit)? = null,
     onOpenAlbum: ((String) -> Unit)? = null,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    streamSource: String? = null,
+    usedProxy: Boolean? = null,
+    onRefreshStream: (() -> Unit)? = null,
+    onShareTrack: (() -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
     var artistPickerChoices by remember { mutableStateOf<List<String>?>(null) }
@@ -377,7 +423,23 @@ internal fun TrackInfoSheet(
         else String.format(java.util.Locale.US, "%.1f kHz", hz / 1000f)
     }
 
-    val rows = remember(track, isLocal, format, bitrateKbps, sampleRateLabel, strings.isIndonesian) {
+    val brandedSourceLabel = remember(streamSource, isLocal, usedProxy, strings.isIndonesian, strings.streaming) {
+        val base = formatYonsoundStreamLabel(
+            rawSource = streamSource,
+            isLocal = isLocal,
+            fallbackStreamingLabel = strings.streaming
+        )
+        if (!isLocal && usedProxy == true) "$base · Relay" else base
+    }
+
+    val localQualityBadge = remember(isLocal, format, bitrateKbps, strings.local) {
+        if (!isLocal) return@remember null
+        val fmt = format?.trim()?.uppercase(java.util.Locale.US)?.takeIf { it.isNotBlank() }
+        val kbps = bitrateKbps?.takeIf { it > 0 }?.let { "$it kbps" }
+        listOfNotNull(fmt ?: strings.local, kbps).joinToString(" · ")
+    }
+
+    val rows = remember(track, isLocal, brandedSourceLabel, format, bitrateKbps, sampleRateLabel, strings.isIndonesian) {
         buildList {
             add(TrackInfoRowData(strings.titleLabel, track.title))
             add(TrackInfoRowData(strings.artistLabel, track.artist, TrackInfoRowAction.ARTIST))
@@ -387,9 +449,9 @@ internal fun TrackInfoSheet(
             if (track.durationMs > 0L) {
                 add(TrackInfoRowData(strings.durationLabel, formatDuration(track.durationMs)))
             }
-            add(TrackInfoRowData(strings.sourceLabel, if (isLocal) strings.local else strings.streaming))
+            add(TrackInfoRowData(strings.sourceLabel, brandedSourceLabel, TrackInfoRowAction.STREAM_SOURCE))
             format?.takeIf { it.isNotBlank() }?.let {
-                add(TrackInfoRowData(strings.formatLabel, it.uppercase()))
+                add(TrackInfoRowData(strings.formatLabel, it.uppercase(java.util.Locale.US)))
             }
             bitrateKbps?.takeIf { it > 0 }?.let {
                 add(TrackInfoRowData(strings.bitrateLabel, "$it kbps"))
@@ -421,12 +483,38 @@ internal fun TrackInfoSheet(
                     smartCenterSquare = true
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = strings.trackInfo,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = strings.trackInfo,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (localQualityBadge != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                    .border(
+                                        width = 0.75.dp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = localQualityBadge,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = track.title,
                         style = MaterialTheme.typography.titleSmall,
@@ -470,8 +558,11 @@ internal fun TrackInfoSheet(
                                 onOpenAlbum(row.value)
                             }
                         } else null
-                        TrackInfoRowAction.NONE -> null
+                        TrackInfoRowAction.STREAM_SOURCE, TrackInfoRowAction.NONE -> null
                     }
+                    val showSwitchRoute = row.action == TrackInfoRowAction.STREAM_SOURCE &&
+                        !isLocal &&
+                        onRefreshStream != null
                     val rowContent: @Composable () -> Unit = {
                         Row(
                             modifier = Modifier
@@ -489,7 +580,7 @@ internal fun TrackInfoSheet(
                             Row(
                                 modifier = Modifier.weight(1f, fill = false),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
                                     text = row.value,
@@ -503,6 +594,38 @@ internal fun TrackInfoSheet(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (showSwitchRoute) {
+                                    PastelClickableSurface(
+                                        onClick = { onRefreshStream?.invoke() },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f),
+                                        contentColor = MaterialTheme.colorScheme.primary,
+                                        border = BorderStroke(
+                                            0.75.dp,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
+                                        ),
+                                        pressedScale = 0.92f,
+                                        hapticOnTap = true
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = YonsoundIcons.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = strings.t("Ganti jalur", "Switch route"),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
                                 if (onRowClick != null) {
                                     Icon(
                                         imageVector = YonsoundIcons.ChevronRight,
@@ -540,8 +663,38 @@ internal fun TrackInfoSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                if (onShareTrack != null) {
+                    val palette = rememberGlassPalette()
+                    PastelClickableSurface(
+                        onClick = onShareTrack,
+                        shape = CircleShape,
+                        color = palette.fillBase,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(0.85.dp, palette.borderColor),
+                        pressedScale = 0.94f,
+                        hapticOnTap = true
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = YonsoundIcons.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = strings.share,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
                 PastelClickableSurface(
                     onClick = onDismiss,
                     shape = CircleShape,

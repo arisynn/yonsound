@@ -233,6 +233,7 @@ import com.yonsound.app.ui.theme.PressableDualStateIcon
 import com.yonsound.app.ui.theme.ProvideClampedFontScale
 import com.yonsound.app.ui.theme.YonsoundIcons
 import com.yonsound.app.ui.theme.YonsoundMotion
+import com.yonsound.app.ui.theme.floatingGlassDock
 import com.yonsound.app.ui.theme.isDarkSurface
 import com.yonsound.app.ui.theme.liquidGlass
 import com.yonsound.app.ui.theme.pressBounceClickable
@@ -254,11 +255,10 @@ internal fun FloatingGlassNavigationBar(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 5.dp)
-            .liquidGlass(
+            .floatingGlassDock(
                 shape = dockShape,
-                emphasized = true,
                 borderWidth = 1.dp,
-                elevation = 8.dp
+                elevation = 10.dp
             )
     ) {
         val density = LocalDensity.current
@@ -387,8 +387,9 @@ internal fun CompactUnifiedBottomDock(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val swipeOffsetX = remember { Animatable(0f) }
-    val targetProgress = if (playback.durationMs > 0L) {
-        (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
+    val effectiveDurationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs.coerceAtLeast(0L)
+    val targetProgress = if (effectiveDurationMs > 0L) {
+        (playback.positionMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
     val smoothProgress by animateFloatAsState(
         targetValue = targetProgress,
@@ -404,20 +405,41 @@ internal fun CompactUnifiedBottomDock(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        val dockCirclePalette = rememberGlassPalette(emphasized = true)
+        val dockCircleIsDark = dockCirclePalette.isDark
+        val dockCircleFill = dockCirclePalette.fillBase.copy(alpha = if (dockCircleIsDark) 0.90f else 0.92f)
+        val dockCircleBorder = BorderStroke(
+            width = 0.95.dp,
+            brush = Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = if (dockCircleIsDark) 0.18f else 0.72f),
+                0.45f to dockCirclePalette.borderColor.copy(alpha = 0.85f),
+                1.0f to dockCirclePalette.borderColor.copy(alpha = 0.55f)
+            )
+        )
+        val dockCircleShadowColor = if (dockCircleIsDark) {
+            Color(0xFF060E18).copy(alpha = 0.40f)
+        } else {
+            Color(0xFF537596).copy(alpha = 0.18f)
+        }
         // Left circular button: Active Tab (tap expands full dock)
         val leftDockInteraction = remember { MutableInteractionSource() }
         PastelClickableSurface(
             onClick = onExpandDock,
             interactionSource = leftDockInteraction,
             shape = CircleShape,
-            color = rememberGlassPalette(emphasized = true).fillBase,
+            color = dockCircleFill,
             contentColor = MaterialTheme.colorScheme.primary,
-            border = BorderStroke(1.dp, rememberGlassPalette(emphasized = true).borderColor),
+            border = dockCircleBorder,
             pressedScale = 0.91f,
             hapticOnTap = true,
             modifier = Modifier
                 .size(46.dp)
-                .shadow(8.dp, CircleShape)
+                .shadow(
+                    elevation = 8.dp,
+                    shape = CircleShape,
+                    ambientColor = dockCircleShadowColor,
+                    spotColor = dockCircleShadowColor
+                )
         ) {
             PressableDualStateIcon(
                 icon = currentTab.dualIcon,
@@ -435,7 +457,7 @@ internal fun CompactUnifiedBottomDock(
                 .weight(1f)
                 .height(48.dp)
                 .pressBounceClickable(pressedScale = 0.98f, onClick = onOpenPlayer)
-                .liquidGlass(shape = RoundedCornerShape(24.dp), emphasized = true, borderWidth = 1.dp, elevation = 8.dp)
+                .floatingGlassDock(shape = RoundedCornerShape(24.dp), borderWidth = 1.dp, elevation = 10.dp)
                 .pointerInput(track.id) {
                     var totalDragX = 0f
                     detectHorizontalDragGestures(
@@ -563,14 +585,19 @@ internal fun CompactUnifiedBottomDock(
             onClick = onQuickRightAction,
             interactionSource = rightDockInteraction,
             shape = CircleShape,
-            color = rememberGlassPalette(emphasized = true).fillBase,
+            color = dockCircleFill,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            border = BorderStroke(1.dp, rememberGlassPalette(emphasized = true).borderColor),
+            border = dockCircleBorder,
             pressedScale = 0.91f,
             hapticOnTap = true,
             modifier = Modifier
                 .size(46.dp)
-                .shadow(8.dp, CircleShape)
+                .shadow(
+                    elevation = 8.dp,
+                    shape = CircleShape,
+                    ambientColor = dockCircleShadowColor,
+                    spotColor = dockCircleShadowColor
+                )
         ) {
             PressableDualStateIcon(
                 icon = rightTab.dualIcon,
@@ -606,8 +633,9 @@ internal fun MiniPlayerBar(
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     var miniNavForward by remember { mutableStateOf(true) }
 
-    val targetProgress = if (playback.durationMs > 0L) {
-        (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
+    val effectiveDurationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs.coerceAtLeast(0L)
+    val targetProgress = if (effectiveDurationMs > 0L) {
+        (playback.positionMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
     val smoothProgress by animateFloatAsState(
         targetValue = targetProgress,
@@ -694,11 +722,10 @@ internal fun MiniPlayerBar(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 2.dp)
             .pressBounceClickable(pressedScale = 0.982f, onClick = onOpen)
-            .liquidGlass(
+            .floatingGlassDock(
                 shape = capsuleShape,
-                emphasized = true,
                 borderWidth = 1.dp,
-                elevation = 8.dp
+                elevation = 10.dp
             )
             .pointerInput(track.id) {
                 var totalDragX = 0f

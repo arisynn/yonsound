@@ -18,8 +18,10 @@ import com.yonsound.engine.api.FolderEntryRef
 import com.yonsound.engine.api.FolderEntryType
 import com.yonsound.engine.api.IdentityConfig
 import com.yonsound.engine.api.LibraryFolder
+import com.yonsound.engine.api.ListeningEvent
 import com.yonsound.engine.api.OfflineDownloadEntry
 import com.yonsound.engine.api.PlaybackContextType
+import com.yonsound.engine.api.PlaybackDiagnosticInfo
 import com.yonsound.engine.api.QueueMoodChip
 import com.yonsound.engine.api.RadioMood
 import com.yonsound.engine.api.RepeatMode
@@ -172,6 +174,7 @@ internal class YonsoundEngineImpl(
     override val offlineDownloads = offlineDownloadManager.state
     override val playbackState = playback.state
     override val authState = account.state
+    override val lastPlaybackDiagnostic = YonsoundDiagnostics.lastPlaybackDiagnostic
 
     private fun networkAudioQuality(): AudioQuality =
         effectiveAudioQuality(selectedAudioQuality, connectivity?.activeNetwork != null && connectivity.isActiveNetworkMetered)
@@ -243,6 +246,7 @@ internal class YonsoundEngineImpl(
                 }
             },
             onStreamOpened = { stream ->
+                playback.onStreamOpened(stream)
                 _flags.update {
                     it.copy(
                         routeHealth = it.routeHealth.copy(
@@ -691,11 +695,21 @@ internal class YonsoundEngineImpl(
 
     override fun getEngineMetrics(): EngineMetricsSnapshot = YonsoundDiagnostics.snapshotMetrics()
     override fun getStreamSourceHealth(): List<StreamSourceHealth> = sourceProvider.streamSourceHealth()
+    override fun getLastPlaybackDiagnostic(): PlaybackDiagnosticInfo? = YonsoundDiagnostics.lastPlaybackDiagnostic.value
+    override fun refreshCurrentStream() {
+        if (!isReleased) playback.refreshCurrentStream()
+    }
 
     override fun resetStreamingRoutes() {
         if (isReleased) return
         YonsoundSourceBridge.provider.clearFailedClients()
         YonsoundSourceBridge.verificationPending = false
+    }
+
+    override fun getListeningHistorySnapshot(): List<ListeningEvent> = historyStore.snapshot()
+
+    override fun restoreListeningHistory(events: List<ListeningEvent>) {
+        if (!isReleased && events.isNotEmpty()) historyStore.mergeEvents(events)
     }
 
     override fun release() {

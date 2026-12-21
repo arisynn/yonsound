@@ -11,6 +11,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
@@ -19,10 +20,41 @@ import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlin.random.Random
 
 internal const val ACTION_TOGGLE_LIKE = "com.yonsound.action.TOGGLE_LIKE"
 internal const val ACTION_TOGGLE_SHUFFLE = "com.yonsound.action.TOGGLE_SHUFFLE"
+internal const val EXTRA_SHUFFLE_ENABLED = "shuffle_enabled"
 internal const val ACTION_CYCLE_REPEAT = "com.yonsound.action.CYCLE_REPEAT"
+
+/**
+ * Builds a shuffle permutation that anchors [currentIndex] at slot 0 so turning shuffle ON
+ * while playing never places the active track at the end of the shuffle order.
+ */
+internal fun buildAnchoredShuffleOrder(
+    itemCount: Int,
+    currentIndex: Int,
+    random: Random = Random.Default
+): IntArray {
+    if (itemCount <= 0) return IntArray(0)
+    val result = IntArray(itemCount) { it }
+    fun shuffleFrom(startInclusive: Int) {
+        for (i in result.lastIndex downTo startInclusive + 1) {
+            val j = startInclusive + random.nextInt(i - startInclusive + 1)
+            val tmp = result[i]
+            result[i] = result[j]
+            result[j] = tmp
+        }
+    }
+    if (currentIndex in 0 until itemCount) {
+        result[0] = currentIndex
+        result[currentIndex] = 0
+        shuffleFrom(1)
+    } else {
+        shuffleFrom(0)
+    }
+    return result
+}
 
 internal fun MediaSession.ControllerInfo.isOwnApp(): Boolean = uid == Process.myUid()
 
@@ -217,7 +249,21 @@ internal class MediaSessionCallbackHandler(
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             ACTION_TOGGLE_SHUFFLE -> {
-                player.shuffleModeEnabled = !player.shuffleModeEnabled
+                val target = if (controller.isOwnApp() && args.containsKey(EXTRA_SHUFFLE_ENABLED)) {
+                    args.getBoolean(EXTRA_SHUFFLE_ENABLED)
+                } else {
+                    !player.shuffleModeEnabled
+                }
+                val wasPlayWhenReady = player.playWhenReady
+                if (target && !player.shuffleModeEnabled && player.mediaItemCount > 1) {
+                    val order = buildAnchoredShuffleOrder(player.mediaItemCount, player.currentMediaItemIndex)
+                    player.setShuffleOrder(DefaultShuffleOrder(order, System.nanoTime()))
+                }
+                player.shuffleModeEnabled = target
+                // Defensive invariant: toggling shuffle must never clear active playback intent.
+                if (wasPlayWhenReady && !player.playWhenReady) {
+                    player.playWhenReady = true
+                }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             ACTION_CYCLE_REPEAT -> {

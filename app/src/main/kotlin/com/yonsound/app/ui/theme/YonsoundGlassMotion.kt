@@ -66,6 +66,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -397,6 +398,57 @@ internal fun Modifier.liquidGlass(
             drawRect(brush = mistBrush, alpha = grainAlpha)
         }
         .border(BorderStroke(borderWidth, tokens.borderBrush), shape)
+}
+
+/**
+ * Elevated frosted glass surface for floating navigation & mini player docks.
+ * Keeps foreground content razor-sharp (never blurs child text/icons) while adding a
+ * translucent layered fill, soft elevation shadow, mist grain, and top specular hairline.
+ */
+internal fun Modifier.floatingGlassDock(
+    shape: Shape,
+    tintedAccent: Color? = null,
+    borderWidth: Dp = 0.95.dp,
+    elevation: Dp = 10.dp
+): Modifier = composed {
+    val tokens = rememberGlassPalette(emphasized = true, tintedAccent = tintedAccent)
+    val mistBrush = rememberMistTextureBrush()
+    val isDark = tokens.isDark
+    val supportsRichFrost = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val topAlpha = if (supportsRichFrost) (if (isDark) 0.86f else 0.89f) else (if (isDark) 0.93f else 0.95f)
+    val botAlpha = if (supportsRichFrost) (if (isDark) 0.91f else 0.93f) else (if (isDark) 0.96f else 0.97f)
+    val fillTop = tokens.containerColor.copy(alpha = topAlpha)
+    val fillBot = lerp(
+        tokens.containerColor,
+        if (isDark) Color(0xFF0C1520) else YonsoundBrandColors.LightBgEdge,
+        0.18f
+    ).copy(alpha = botAlpha)
+    val sheenColor = Color.White.copy(alpha = if (isDark) 0.16f else 0.72f)
+    val specularBorder = Brush.verticalGradient(
+        0.0f to sheenColor,
+        0.35f to tokens.borderColor.copy(alpha = if (isDark) 0.85f else 0.90f),
+        1.0f to tokens.borderColor.copy(alpha = if (isDark) 0.55f else 0.65f)
+    )
+    val shadowTint = if (isDark) Color(0xFF060E18).copy(alpha = 0.42f) else Color(0xFF537596).copy(alpha = 0.18f)
+    val grainAlpha = if (isDark) 0.042f else 0.028f
+    val topHighlightBrush = Brush.verticalGradient(
+        0.0f to Color.White.copy(alpha = if (isDark) 0.08f else 0.34f),
+        0.42f to Color.Transparent
+    )
+    this
+        .shadow(
+            elevation = elevation,
+            shape = shape,
+            ambientColor = shadowTint,
+            spotColor = shadowTint
+        )
+        .clip(shape)
+        .background(brush = Brush.verticalGradient(listOf(fillTop, fillBot)), shape = shape)
+        .drawBehind {
+            drawRect(brush = topHighlightBrush)
+            drawRect(brush = mistBrush, alpha = grainAlpha)
+        }
+        .border(BorderStroke(borderWidth, specularBorder), shape)
 }
 
 /**

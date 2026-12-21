@@ -6,6 +6,7 @@ import com.yonsound.engine.api.AudioQuality
 import com.yonsound.engine.api.FolderEntryRef
 import com.yonsound.engine.api.FolderEntryType
 import com.yonsound.engine.api.LibraryFolder
+import com.yonsound.engine.api.ListeningEvent
 import com.yonsound.engine.api.PlaybackContextType
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.api.YonsoundEngine
@@ -320,21 +321,43 @@ internal class LibraryAndFoldersController(
     fun exportLibraryBackupJson(): Result<String> = engine.exportLibraryBackupJson()
 
     fun restoreLibraryBackupJson(json: String) {
+        restoreFullBackup(libraryJson = json, historyEvents = emptyList(), restoredPrefsNote = null)
+    }
+
+    fun restoreFullBackup(
+        libraryJson: String,
+        historyEvents: List<ListeningEvent> = emptyList(),
+        restoredPrefsNote: String? = null
+    ) {
         if (_backupBusy.value) return
         scope.launch {
             _backupBusy.value = true
             try {
-                engine.restoreLibraryBackupJson(json).fold(
+                engine.restoreLibraryBackupJson(libraryJson).fold(
                     onSuccess = { report ->
+                        if (historyEvents.isNotEmpty()) {
+                            engine.restoreListeningHistory(historyEvents)
+                        }
+                        val historySuffix = if (historyEvents.isNotEmpty()) {
+                            s(", +${historyEvents.size} riwayat", ", +${historyEvents.size} history")
+                        } else ""
+                        val prefsSuffix = restoredPrefsNote?.let { " · $it" }.orEmpty()
                         emitMessage(
-                            "Cadangan dipulihkan: +${report.addedPlaylists} playlist, " +
-                                "+${report.addedLikedTracks} lagu disukai, " +
-                                "+${report.addedLikedArtists} artis, +${report.addedSavedAlbums} album."
+                            s(
+                                "Cadangan dipulihkan: +${report.addedPlaylists} playlist, " +
+                                    "+${report.addedLikedTracks} lagu disukai, " +
+                                    "+${report.addedLikedArtists} artis, +${report.addedSavedAlbums} album" +
+                                    "$historySuffix$prefsSuffix.",
+                                "Backup restored: +${report.addedPlaylists} playlists, " +
+                                    "+${report.addedLikedTracks} liked songs, " +
+                                    "+${report.addedLikedArtists} artists, +${report.addedSavedAlbums} albums" +
+                                    "$historySuffix$prefsSuffix."
+                            )
                         )
                         explore.refreshHomeRecommendations(force = true)
                     },
                     onFailure = { err ->
-                        emitMessage(err.message ?: "Gagal memulihkan file cadangan.")
+                        emitMessage(err.message ?: s("Gagal memulihkan file cadangan.", "Failed to restore backup file."))
                     }
                 )
             } finally {

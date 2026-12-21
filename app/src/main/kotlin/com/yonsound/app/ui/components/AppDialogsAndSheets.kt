@@ -86,6 +86,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -130,6 +131,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -180,6 +182,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -254,41 +257,197 @@ internal fun QueueSheetContent(
     onSaveQueueToPlaylist: (() -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
+    val sheetPalette = rememberGlassPalette()
+    val sheetListState = rememberLazyListState()
+    LaunchedEffect(Unit) {
+        sheetListState.scrollToItem(0)
+    }
+
+    val currentIndex = playback.currentIndex
+    val currentPair = remember(playback.queue, currentIndex, playback.queueOccurrenceIds) {
+        if (currentIndex in playback.queue.indices) {
+            Triple(currentIndex, playback.queueOccurrenceIds.getOrNull(currentIndex), playback.queue[currentIndex])
+        } else null
+    }
+    val upcomingPairs = remember(playback.queue, currentIndex, playback.queueOccurrenceIds) {
+        val range = if (currentIndex in playback.queue.indices) {
+            (currentIndex + 1)..playback.queue.lastIndex
+        } else {
+            playback.queue.indices
+        }
+        range.map { idx -> Triple(idx, playback.queueOccurrenceIds.getOrNull(idx), playback.queue[idx]) }
+    }
+    val previousPairs = remember(playback.queue, currentIndex, playback.queueOccurrenceIds) {
+        if (currentIndex > 0 && currentIndex in playback.queue.indices) {
+            ((currentIndex - 1) downTo 0).map { idx ->
+                Triple(idx, playback.queueOccurrenceIds.getOrNull(idx), playback.queue[idx])
+            }
+        } else emptyList()
+    }
+
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Row(
+        // 2-tier breathable header matching VinylQueuePanel
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Antrean & Radio", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.t("Antrean & Radio", "Queue & Radio"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                val accent = MaterialTheme.colorScheme.primary
+                val autoplayBg by animateColorAsState(
+                    targetValue = if (flags.isRadioActive) accent.copy(alpha = 0.14f) else sheetPalette.fillBase,
+                    animationSpec = tween(200),
+                    label = "sheet_autoplay_bg"
+                )
+                val autoplayBorder by animateColorAsState(
+                    targetValue = if (flags.isRadioActive) accent.copy(alpha = 0.34f) else sheetPalette.borderColor,
+                    animationSpec = tween(200),
+                    label = "sheet_autoplay_border"
+                )
+                Row(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(CircleShape)
+                        .background(autoplayBg)
+                        .border(0.85.dp, autoplayBorder, CircleShape)
+                        .toggleable(
+                            value = flags.isRadioActive,
+                            role = Role.Switch,
+                            onValueChange = onToggleAutoplay
+                        )
+                        .padding(start = 10.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = strings.t("Autoplay", "Autoplay"),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (flags.isRadioActive) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    Box(
+                        modifier = Modifier.size(width = 38.dp, height = 22.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Switch(
+                            checked = flags.isRadioActive,
+                            onCheckedChange = null,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = accent,
+                                checkedBorderColor = Color.Transparent,
+                                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f),
+                                uncheckedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier.scale(0.68f)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 val activeNativeLabel = flags.activeMoodChipId?.let { id ->
                     flags.availableMoodChips.firstOrNull { it.id == id }?.label
                 }
                 Text(
-                    if (flags.isRadioActive) "Autoplay aktif · ${activeNativeLabel ?: flags.radioMood.label}" else "Autoplay nonaktif",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = buildString {
+                        append(strings.songCount(playback.queue.size))
+                        append(" · ")
+                        if (flags.isRadioActive) {
+                            append(activeNativeLabel ?: flags.radioMood.label)
+                        } else {
+                            append(strings.autoplayOff)
+                        }
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (playback.queue.isNotEmpty() && onSaveQueueToPlaylist != null) {
-                    val saveInteraction = remember { MutableInteractionSource() }
-                    IconButton(
-                        onClick = onSaveQueueToPlaylist,
-                        interactionSource = saveInteraction,
-                        modifier = Modifier.pressBounceScale(saveInteraction, pressedScale = 0.88f)
-                    ) {
-                        Icon(
-                            imageVector = YonsoundIcons.PlaylistAdd,
-                            contentDescription = strings.t("Simpan ke playlist", "Save to playlist"),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                Switch(checked = flags.isRadioActive, onCheckedChange = onToggleAutoplay)
                 if (playback.queue.isNotEmpty()) {
-                    TextButton(onClick = onClear) { Text("Bersihkan") }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onSaveQueueToPlaylist != null) {
+                            val accent = MaterialTheme.colorScheme.primary
+                            PastelClickableSurface(
+                                onClick = onSaveQueueToPlaylist,
+                                shape = CircleShape,
+                                color = accent.copy(alpha = 0.12f),
+                                contentColor = accent,
+                                border = BorderStroke(0.85.dp, accent.copy(alpha = 0.28f)),
+                                pressedScale = 0.94f,
+                                hapticOnTap = true,
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = YonsoundIcons.PlaylistAdd,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = strings.t("Simpan", "Save"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        val clearTint = MaterialTheme.colorScheme.error
+                        PastelClickableSurface(
+                            onClick = onClear,
+                            shape = CircleShape,
+                            color = clearTint.copy(alpha = 0.10f),
+                            contentColor = clearTint,
+                            border = BorderStroke(0.85.dp, clearTint.copy(alpha = 0.25f)),
+                            pressedScale = 0.94f,
+                            hapticOnTap = true,
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = YonsoundIcons.Delete,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = strings.t("Bersihkan", "Clear"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -342,49 +501,125 @@ internal fun QueueSheetContent(
         }
         Spacer(Modifier.height(10.dp))
 
+        @Composable
+        fun SheetQueueRow(
+            rowKey: String?,
+            item: TrackItem,
+            isCurrent: Boolean,
+            isPrevious: Boolean,
+            rowModifier: Modifier
+        ) {
+            val queueItemShape = RoundedCornerShape(15.dp)
+            Row(
+                modifier = rowModifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = if (isPrevious) 0.88f else 1f }
+                    .pressBounceClickable(pressedScale = 0.978f) { rowKey?.let(onPlayRow) }
+                    .liquidGlass(
+                        shape = queueItemShape,
+                        emphasized = isCurrent,
+                        tintedAccent = if (isCurrent) MaterialTheme.colorScheme.primary else null,
+                        borderWidth = if (isCurrent) 1.1.dp else 0.75.dp
+                    )
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ArtworkThumb(item.thumbnailUrl, 40)
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (isCurrent) {
+                            AnimatedEqualizerBars(isPlaying = playback.status == PlaybackStatus.PLAYING)
+                        }
+                        Text(
+                            item.title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                    Text(
+                        item.artist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!isCurrent) {
+                    IconButton(onClick = { rowKey?.let(onRemoveRow) }) {
+                        Icon(YonsoundIcons.Delete, contentDescription = strings.t("Hapus dari antrean", "Remove from queue"))
+                    }
+                }
+            }
+        }
+
         LazyColumn(
+            state = sheetListState,
             modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            itemsIndexed(playback.queue, key = { idx, item ->
-                playback.queueOccurrenceIds.getOrNull(idx) ?: "sheet_q_${idx}_${item.id}"
-            }) { idx, item ->
-                val rowKey = playback.queueOccurrenceIds.getOrNull(idx)
-                val isCurrent = idx == playback.currentIndex
-                val queueItemShape = RoundedCornerShape(15.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem()
-                        .pressBounceClickable(pressedScale = 0.978f) { rowKey?.let(onPlayRow) }
-                        .liquidGlass(
-                            shape = queueItemShape,
-                            emphasized = isCurrent,
-                            tintedAccent = if (isCurrent) MaterialTheme.colorScheme.primary else null,
-                            borderWidth = if (isCurrent) 1.1.dp else 0.75.dp
+            if (currentPair != null) {
+                val (idx, occId, item) = currentPair
+                item(key = occId ?: "sheet_q_${idx}_${item.id}") {
+                    SheetQueueRow(
+                        rowKey = occId,
+                        item = item,
+                        isCurrent = true,
+                        isPrevious = false,
+                        rowModifier = Modifier.animateItem()
+                    )
+                }
+            }
+            items(
+                items = upcomingPairs,
+                key = { (idx, occId, item) -> occId ?: "sheet_q_${idx}_${item.id}" }
+            ) { (_, occId, item) ->
+                SheetQueueRow(
+                    rowKey = occId,
+                    item = item,
+                    isCurrent = false,
+                    isPrevious = false,
+                    rowModifier = Modifier.animateItem()
+                )
+            }
+            if (previousPairs.isNotEmpty()) {
+                item(key = "__sheet_previously_played_divider__") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                         )
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ArtworkThumb(item.thumbnailUrl, 40)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (isCurrent) {
-                                AnimatedEqualizerBars(isPlaying = playback.status == PlaybackStatus.PLAYING)
-                            }
-                            Text(
-                                item.title,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                        Text(item.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text(
+                            text = strings.t("Sebelumnya diputar", "Previously played"),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        )
                     }
-                    IconButton(onClick = { rowKey?.let(onRemoveRow) }) {
-                        Icon(YonsoundIcons.Delete, contentDescription = "Hapus dari antrean")
-                    }
+                }
+                items(
+                    items = previousPairs,
+                    key = { (idx, occId, item) -> occId ?: "sheet_q_${idx}_${item.id}" }
+                ) { (_, occId, item) ->
+                    SheetQueueRow(
+                        rowKey = occId,
+                        item = item,
+                        isCurrent = false,
+                        isPrevious = true,
+                        rowModifier = Modifier.animateItem()
+                    )
                 }
             }
         }
@@ -512,7 +747,8 @@ internal fun AudioControlsSheetContent(
     onToggleNormalizeAudio: (Boolean) -> Unit,
     onSelectEqPreset: (EqPreset) -> Unit,
     onChangeEqBand: (Int, Int) -> Unit,
-    onSelectPreferredAudioDevice: (Int?) -> Unit = {}
+    onSelectPreferredAudioDevice: (Int?) -> Unit = {},
+    onShowTrackInfo: (() -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
     val scrollState = rememberScrollState()
@@ -622,6 +858,56 @@ internal fun AudioControlsSheetContent(
                 LocalAudioQualityRow(track = currentTrack)
             } else {
                 AudioQualityRow(strings.streamingQuality, flags.preferredQuality, onSelectQuality)
+            }
+        }
+
+        // 5. Info Lagu (dipindahkan dari action row Now Playing ke Kontrol Audio)
+        if (onShowTrackInfo != null) {
+            val infoRowShape = RoundedCornerShape(18.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressBounceClickable(pressedScale = 0.98f, hapticOnTap = true, shape = infoRowShape) {
+                        onShowTrackInfo()
+                    }
+                    .liquidGlass(shape = infoRowShape, borderWidth = 0.9.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = YonsoundIcons.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = strings.trackInfo,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = strings.t(
+                            "Lihat format, kualitas & jalur stream",
+                            "View format, quality & stream route"
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = YonsoundIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
         Spacer(Modifier.height(6.dp))
