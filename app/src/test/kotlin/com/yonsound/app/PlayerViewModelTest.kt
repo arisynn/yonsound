@@ -409,7 +409,7 @@ class PlayerViewModelTest {
         var lastAudioCacheLimitBytes: Long? = null
         var cacheStats = AudioCacheStats()
         var clearEngineCachesCount = 0
-        var sabrFallbackEnabled: Boolean = false
+        var sabrFallbackFlag: Boolean = false
         var lastYouTubeClientConfig: YouTubeClientConfig? = null
         val completedVerificationVisitors = mutableListOf<String?>()
 
@@ -429,7 +429,7 @@ class PlayerViewModelTest {
             lastYouTubeClientConfig = config
         }
         override fun setSabrFallbackEnabled(enabled: Boolean) {
-            sabrFallbackEnabled = enabled
+            sabrFallbackFlag = enabled
         }
         override fun onVerificationConsentCompleted(poToken: PoTokenResult?, visitorData: String?) {
             completedVerificationVisitors += visitorData
@@ -1029,13 +1029,13 @@ class PlayerViewModelTest {
 
             assertFalse(StreamingSettings().enableSabrFallback)
             assertFalse(viewModel.streamingSettings.value.enableSabrFallback)
-            assertFalse(engine.sabrFallbackEnabled)
+            assertFalse(engine.sabrFallbackFlag)
 
             viewModel.updateStreamingSettings(viewModel.streamingSettings.value.copy(enableSabrFallback = true))
             runCurrent()
 
             assertTrue(viewModel.streamingSettings.value.enableSabrFallback)
-            assertTrue(engine.sabrFallbackEnabled)
+            assertTrue(engine.sabrFallbackFlag)
             assertEquals(true, engine.lastYouTubeClientConfig?.enableSabrFallback)
         } finally {
             store.clear()
