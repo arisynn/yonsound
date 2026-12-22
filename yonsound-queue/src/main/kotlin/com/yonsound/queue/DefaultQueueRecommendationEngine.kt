@@ -185,8 +185,19 @@ class DefaultQueueRecommendationEngine(
                 context.seedTrack.id != lastRequestedSeedId &&
                 context.seedTrack.id != rollingSeed?.id
 
+            if (moodChanged || manualNewSeed) {
+                storedContinuationToken = null
+                storedAutomixPlaylistId = null
+                rollingSeed = null
+                if (manualNewSeed) {
+                    storedMoodChips = emptyList()
+                }
+            }
+            lastMoodSignature = moodSig
+            lastRequestedSeedId = context.seedTrack.id
+
             // Rolling seed: gently anchor to the latest genuinely enjoyed track when present
-            val effectiveSeed = if (moodChanged || manualNewSeed) context.seedTrack else (rollingSeed ?: context.seedTrack)
+            val effectiveSeed = rollingSeed ?: context.seedTrack
 
             // Merge caller taste profile with live session feedback
             val mergedTaste = context.tasteProfile.copy(
@@ -344,14 +355,6 @@ class DefaultQueueRecommendationEngine(
         request.ensureActive()
         return synchronized(lock) {
             if (activeRequest !== request || discardCursor) throw CancellationException("Stale queue")
-            if (moodChanged || manualNewSeed) {
-                rollingSeed = null
-                if (manualNewSeed) {
-                    storedMoodChips = emptyList()
-                }
-            }
-            lastMoodSignature = moodSig
-            lastRequestedSeedId = context.seedTrack.id
             // Empty/repeated pages cannot advance this cursor. Do not retry the same page.
             storedContinuationToken = nextContinuation?.takeUnless {
                 it == effectiveContext.continuationToken || fromProviders.isEmpty()

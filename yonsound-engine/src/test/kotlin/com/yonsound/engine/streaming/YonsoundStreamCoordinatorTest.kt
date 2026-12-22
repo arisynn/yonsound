@@ -436,17 +436,17 @@ class YonsoundStreamCoordinatorTest {
         var now = 1_000L
         val circuit = ClientCircuitBreaker(failureThreshold = 1, openDurationMs = 10_000L, clockMs = { now })
         circuit.recordFailure("PRIMARY")
-        assertFalse(circuit.allowRequest("PRIMARY"))
+        assertFalse(circuit.allowAttempt("PRIMARY"))
 
         // Advance past cooldown -> HALF_OPEN allows exactly one probe
         now += 10_500L
-        assertTrue(circuit.allowRequest("PRIMARY"))
-        assertFalse(circuit.allowRequest("PRIMARY"))
+        assertTrue(circuit.allowAttempt("PRIMARY"))
+        assertFalse(circuit.allowAttempt("PRIMARY"))
 
         // Release probe on non-circuit error (e.g. StreamUnavailableException) -> next probe can proceed
         circuit.releaseProbe("PRIMARY")
-        assertTrue(circuit.allowRequest("PRIMARY"))
+        assertTrue(circuit.allowAttempt("PRIMARY"))
         circuit.recordSuccess("PRIMARY")
-        assertTrue(circuit.allowRequest("PRIMARY"))
+        assertTrue(circuit.allowAttempt("PRIMARY"))
     }
 }
