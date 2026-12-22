@@ -1236,6 +1236,7 @@ internal class YonsoundPlayback(
         }
     }
 
+    @OptIn(UnstableApi::class)
     private fun isParserException(error: PlaybackException): Boolean {
         if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
             error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
