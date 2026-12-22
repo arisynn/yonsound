@@ -348,46 +348,11 @@ internal fun formatYonsoundStreamLabel(
     rawSource: String?,
     isLocal: Boolean,
     fallbackStreamingLabel: String = "Streaming"
-): String {
-    if (isLocal) return "YonSound Lokal"
-    val normalized = rawSource?.trim()?.uppercase(java.util.Locale.US).orEmpty()
-    if (normalized.isEmpty()) return fallbackStreamingLabel
-    return when (normalized) {
-        "VISIONOS" -> "YonSound OS"
-        "IOS_PRODUCER" -> "YonSound Studio"
-        "TV_SAMSUNG", "TV_ANON", "TVHTML5", "TV" -> "YonSound TV"
-        "TV_AUTH" -> "YonSound TV (Akun)"
-        "WEB_REMIX_AUTH" -> "YonSound Music (Akun)"
-        "ANDROID_VR" -> "YonSound VR"
-        "ANDROID_KIDS" -> "YonSound Kids"
-        "IOS_KIDS" -> "YonSound Kids iOS"
-        "IOS", "IOS_MUSIC" -> "YonSound iOS"
-        "WEB_EMBEDDED", "WEB_EMBEDDED_PLAYER" -> "YonSound Embed"
-        "MWEB" -> "YonSound Mobile"
-        "WEB_REMIX", "WEB" -> "YonSound Web"
-        "LOCAL", "LOCAL_FALLBACK" -> "YonSound Lokal"
-        "OFFLINE_DOWNLOAD", "OFFLINE" -> "YonSound Offline"
-        "FALLBACK", "SECONDARY", "BACKUP" -> "YonSound Cadangan"
-        else -> when {
-            normalized.startsWith("SECONDARY") -> "YonSound Cadangan"
-            normalized.contains("VISION") -> "YonSound OS"
-            normalized.contains("PRODUCER") -> "YonSound Studio"
-            normalized.contains("REMIX_AUTH") -> "YonSound Music (Akun)"
-            normalized.contains("TV_AUTH") -> "YonSound TV (Akun)"
-            normalized.contains("VR") -> "YonSound VR"
-            normalized.contains("IOS") && normalized.contains("KID") -> "YonSound Kids iOS"
-            normalized.contains("KID") -> "YonSound Kids"
-            normalized.contains("TV") -> "YonSound TV"
-            normalized.contains("IOS") -> "YonSound iOS"
-            normalized.contains("EMBED") -> "YonSound Embed"
-            normalized.contains("MWEB") || normalized.contains("MOBILE") -> "YonSound Mobile"
-            normalized.contains("LOCAL") -> "YonSound Lokal"
-            normalized.contains("OFFLINE") -> "YonSound Offline"
-            normalized.contains("WEB") -> "YonSound Web"
-            else -> "YonSound Cadangan"
-        }
-    }
-}
+): String = com.yonsound.app.ui.settings.resolveUnifiedYonsoundStreamLabel(
+    rawSource = rawSource,
+    isLocal = isLocal,
+    fallbackLabel = fallbackStreamingLabel
+)
 
 /**
  * Reusable minimalist Solid Pastel Blue Mist Song & Audio Info sheet/dialog
@@ -410,7 +375,8 @@ internal fun TrackInfoSheet(
     streamRouteOptions: List<StreamRouteOption> = emptyList(),
     isProbingStreamRoutes: Boolean = false,
     onLoadStreamRoutes: ((Boolean) -> Unit)? = null,
-    onSelectStreamRoute: ((String) -> Unit)? = null
+    onSelectStreamRoute: ((String) -> Unit)? = null,
+    onOpenLogin: (() -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
     var artistPickerChoices by remember { mutableStateOf<List<String>?>(null) }
@@ -757,6 +723,13 @@ internal fun TrackInfoSheet(
                 showRoutePicker = false
                 onSelectStreamRoute(clientId)
             },
+            onOpenLogin = onOpenLogin?.let { loginCb ->
+                {
+                    showRoutePicker = false
+                    onDismiss()
+                    loginCb()
+                }
+            },
             onDismiss = { showRoutePicker = false }
         )
     }
@@ -773,6 +746,7 @@ internal fun StreamRoutePickerDialog(
     onAutoLoad: () -> Unit,
     onRefresh: () -> Unit,
     onSelectRoute: (String) -> Unit,
+    onOpenLogin: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val strings = LocalYonsoundStrings.current
@@ -892,6 +866,7 @@ internal fun StreamRoutePickerDialog(
                     routes.forEachIndexed { idx, option ->
                         val needsSignIn = option.requiresAuth && !option.isAuthAvailable
                         val canSelect = !needsSignIn
+                        val canTapForLogin = needsSignIn && onOpenLogin != null
                         val dotColor = when (option.status) {
                             StreamRouteStatus.HEALTHY -> healthyGreen
                             StreamRouteStatus.RECOVERING -> recoveringAmber
@@ -900,6 +875,7 @@ internal fun StreamRoutePickerDialog(
                         val displayTitle = option.displayName.takeIf { it.isNotBlank() }
                             ?: formatYonsoundStreamLabel(option.clientId, isLocal = false)
                         val defaultStatusHint = when {
+                            canTapForLogin -> strings.t("Ketuk untuk masuk akun", "Tap to sign in")
                             needsSignIn -> strings.t("Perlu login", "Sign in required")
                             option.isActive -> strings.t("Sedang dipakai", "Currently playing")
                             option.status == StreamRouteStatus.HEALTHY -> strings.t("Siap", "Ready")
@@ -907,7 +883,11 @@ internal fun StreamRoutePickerDialog(
                             else -> strings.t("Tidak tersedia", "Unavailable")
                         }
                         val subtitleText = buildString {
-                            val hint = option.detailHint?.takeIf { it.isNotBlank() } ?: defaultStatusHint
+                            val hint = if (canTapForLogin) {
+                                defaultStatusHint
+                            } else {
+                                option.detailHint?.takeIf { it.isNotBlank() } ?: defaultStatusHint
+                            }
                             append(hint)
                             option.latencyMs?.takeIf { it > 0L }?.let { ms ->
                                 append(" · ~")
@@ -929,7 +909,7 @@ internal fun StreamRoutePickerDialog(
                                     modifier = Modifier
                                         .size(10.dp)
                                         .clip(CircleShape)
-                                        .background(dotColor.copy(alpha = if (canSelect) 1f else 0.65f))
+                                        .background(dotColor.copy(alpha = if (canSelect || canTapForLogin) 1f else 0.65f))
                                 )
                                 Column(
                                     modifier = Modifier.weight(1f),
@@ -944,7 +924,7 @@ internal fun StreamRoutePickerDialog(
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = if (option.isActive) FontWeight.Bold else FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface.copy(
-                                                alpha = if (canSelect) 1f else 0.55f
+                                                alpha = if (canSelect || canTapForLogin) 1f else 0.55f
                                             ),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -975,9 +955,13 @@ internal fun StreamRoutePickerDialog(
                                     Text(
                                         text = subtitleText,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                            alpha = if (canSelect) 0.9f else 0.6f
-                                        ),
+                                        color = if (canTapForLogin) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                                alpha = if (canSelect) 0.9f else 0.6f
+                                            )
+                                        },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -997,13 +981,39 @@ internal fun StreamRoutePickerDialog(
                                         },
                                         modifier = Modifier.size(16.dp)
                                     )
+                                } else if (canTapForLogin) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                                            .border(
+                                                width = 0.75.dp,
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
+                                                shape = CircleShape
+                                            )
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.signIn,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        if (canSelect) {
+                        if (canSelect || canTapForLogin) {
                             PastelClickableSurface(
-                                onClick = { onSelectRoute(option.clientId) },
+                                onClick = {
+                                    if (canSelect) {
+                                        onSelectRoute(option.clientId)
+                                    } else {
+                                        onOpenLogin?.invoke()
+                                    }
+                                },
                                 shape = RoundedCornerShape(0.dp),
                                 color = if (option.isActive) {
                                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f)

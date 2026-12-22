@@ -155,6 +155,20 @@ internal class YonsoundCatalogClient(
         emptyList()
     }
 
+    suspend fun fetchHomeFeedBundle(
+        session: YonsoundSession? = null,
+        quickPicksLimit: Int = 24,
+        albumsLimit: Int = 12,
+        gl: String = defaultGl(),
+        hl: String = defaultHl()
+    ): Pair<List<TrackItem>, List<AlbumItem>> = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("browseId", "FEmusic_home")
+        val responseJson = postCatalogRequest("browse", body, session, defaultGl = gl, defaultHl = hl)
+        val picks = parseHomeQuickPicks(responseJson).take(quickPicksLimit.coerceAtLeast(1))
+        val albums = parseHomeAlbums(responseJson).take(albumsLimit.coerceAtLeast(1))
+        picks to albums
+    }
+
     suspend fun fetchHomeQuickPicks(
         session: YonsoundSession? = null,
         limit: Int = 24,
@@ -402,20 +416,51 @@ internal class YonsoundCatalogClient(
         parsed.copy(popularTracks = fullTracks)
     }
 
-    suspend fun fetchDiscoverFeed(
+    /**
+     * Fetches ONLY `FEmusic_explore` (hot artists, new releases, hot albums, explore songs)
+     * without duplicating `FEmusic_charts` requests (ECC-2).
+     */
+    suspend fun fetchExploreFeed(
         session: YonsoundSession? = null,
         gl: String = defaultGl(),
         hl: String = defaultHl()
     ): DiscoverFeed = withContext(Dispatchers.IO) {
         val effectiveGl = if (gl.equals("ZZ", ignoreCase = true)) "US" else gl.uppercase(Locale.ROOT)
-        val exploreJson = runCatching {
-            postCatalogRequest("browse", JSONObject().put("browseId", "FEmusic_explore"), session, defaultGl = effectiveGl, defaultHl = hl)
-        }.getOrNull()
-        val chartsJson = runCatching {
-            postChartsBrowse(gl.uppercase(Locale.ROOT), session, hl)
-        }.getOrNull()
-
+        val exploreJson = try {
+            postCatalogRequest(
+                "browse",
+                JSONObject().put("browseId", "FEmusic_explore"),
+                session,
+                defaultGl = effectiveGl,
+                defaultHl = hl
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         val exploreFeed = exploreJson?.let(::parseDiscoverFeed) ?: DiscoverFeed()
+        DiscoverFeed(
+            hotArtists = exploreFeed.hotArtists.distinctBy { it.id }.take(16),
+            hotSongs = exploreFeed.hotSongs.distinctBy { it.id }.take(24),
+            newReleases = exploreFeed.newReleases.distinctBy { it.id }.take(14),
+            hotAlbums = exploreFeed.hotAlbums.distinctBy { it.id }.take(14)
+        )
+    }
+
+    suspend fun fetchDiscoverFeed(
+        session: YonsoundSession? = null,
+        gl: String = defaultGl(),
+        hl: String = defaultHl()
+    ): DiscoverFeed = withContext(Dispatchers.IO) {
+        val exploreFeed = fetchExploreFeed(session = session, gl = gl, hl = hl)
+        val chartsJson = try {
+            postChartsBrowse(gl.uppercase(Locale.ROOT), session, hl)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         val chartsFeed = chartsJson?.let(::parseDiscoverFeed) ?: DiscoverFeed()
 
         DiscoverFeed(

@@ -2,7 +2,7 @@
 # Read a file's top KDoc header (`head -n 15`) before modifying it.
 # Do NOT break invariants listed under `invariants`.
 
-version: "1.1.0"
+version: "1.2.0"
 modules:
   app:
     role: "Android Jetpack Compose UI shell, ViewModel state/controllers, widget, updater"
@@ -104,15 +104,16 @@ modules:
           ArtworkTransformations.kt: "Coil bitmap transformations"
       root_and_system:
         files:
-          MainActivity.kt: "Single-activity host, deeplinks, SharedPreferences `yonsound_ui_prefs`"
-          YonsoundWidgetProvider.kt: "AppWidgetProvider + `com.yonsound.app.WIDGET_STATE_CHANGED`"
+          MainActivity.kt: "Single-activity host, deeplinks, .yonsound ACTION_VIEW handler, SharedPreferences `yonsound_ui_prefs`"
+          YonsoundWidgetProvider.kt: "Exported APPWIDGET_UPDATE provider + non-exported YonsoundWidgetActionReceiver + RAM/disk artwork cache"
           audio/AudioOutputMonitor.kt: "Playback audio output device monitor"
           update/GitHubUpdate.kt: "SemVer update policy (optional vs force), changelog UI redirecting to yonsound.my.id, leftover APK cleanup"
-          backup/YonsoundBackupCodec.kt: "Single-file .yonsound backup/restore codec with SHA-256 integrity (legacy .json compatible)"
+          backup/YonsoundBackupCodec.kt: "GZIP-compressed .yonsound backup/restore codec with SHA-256 integrity & legacy JSON compatibility"
           session/SesiClient.kt: "Listen Together (Sesi) REST + RTDB SSE sync client (zero Firebase SDK) & local display name prefs"
           session/SesiSheet.kt: "Sesi modal sheet UI (link-primary create/share, collapsible code join, participant list)"
           share/YonsoundShareLinks.kt: "Universal yonsound.my.id share URL builders, App Link parser, playlist snapshot uploader"
           ui/components/PlaybackDiagnosticDialog.kt: "Copyable playback diagnostic dialog with email chooser & YonSound-branded route labels"
+          ui/components/VerificationConsentDialog.kt: "Play-Protect-safe opt-in verification consent dialog, background notification helper & hardened visible WebView modal"
 
   yonsound-engine:
     role: "Core audio playback, Media3 service, InnerTube catalog/streaming/cipher, local library/audio, smart radio"
@@ -161,8 +162,8 @@ modules:
         - "YonsoundCatalogClient.kt: InnerTube search, artist/album/playlist HTTP calls + Companion test delegators"
         - "DiscoveryRanking.kt: Pure-JVM bridge delegating discovery ranking to yonsound-queue"
         - "SearchArtwork.kt: Search-sized thumbnail URL rendition selector (non-destructive)"
-        - "InnerTubeBrowseParsers.kt: Pure-JVM JSON parsers for InnerTube browse/search responses"
-        - "InnerTubeJsonHelpers.kt: Pure-JVM recursive JSON traversal & continuation helpers"
+        - "YonsoundBrowseParsers.kt: Pure-JVM JSON parsers for InnerTube browse/search responses"
+        - "YonsoundJsonHelpers.kt: Pure-JVM recursive JSON traversal & continuation helpers"
         - "YonsoundSmartFeed.kt: Personalized Home mixes & Discover feed curator"
         - "TasteRegionProfiler.kt: Pure-JVM taste signature, region detection, scoring"
         - "SmartFeedParsers.kt: Pure-JVM Home/Discover chip & shelf parsers"
@@ -172,6 +173,11 @@ modules:
       library:
         - "LocalLibraryStore.kt: Library state persistence; callers choose the platform-specific file"
         - "LocalLibraryJsonCodec.kt: Pure-JVM JSON serializer/deserializer for tracks, playlists, folders"
+      sabr:
+        - "UmpReader.kt: Streaming binary UMP varint frame reader"
+        - "SabrProto.kt: Lightweight audio-only SABR protobuf encoder/decoder"
+        - "SabrAudioSession.kt: Per-track SABR request/redirect/context/seek state machine"
+        - "SabrAudioDataSource.kt: Media3 BaseDataSource feeding extracted SABR audio behind SimpleCache"
 
   desktop:
     role: "Compose Multiplatform (Studio) + JavaFX (audio/classic fallback) desktop client reusing yonsound-engine pure-JVM core and yonsound-queue"
@@ -208,6 +214,7 @@ invariants:
   android_manifest_fqcns:
     - "com.yonsound.app.MainActivity"
     - "com.yonsound.app.YonsoundWidgetProvider"
+    - "com.yonsound.app.YonsoundWidgetActionReceiver"
     - "com.yonsound.engine.playback.YonsoundMediaService"
     - "com.yonsound.engine.session.YonsoundLoginActivity"
   persistence_contracts:

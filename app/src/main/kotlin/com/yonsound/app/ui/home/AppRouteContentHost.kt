@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import coil.imageLoader
 import com.yonsound.app.YonsoundApplication
+import com.yonsound.app.YonsoundWidgetProvider
 import com.yonsound.app.state.AlbumCatalogState
 import com.yonsound.app.state.ArtistCatalogState
 import com.yonsound.app.state.CacheBreakdown
@@ -407,6 +408,7 @@ internal fun AppRouteContentHost(
                         onClearCache = {
                             viewModel.clearTemporaryCache(appContext.cacheDir) {
                                 YonsoundApplication.clearCoilImageCaches(appContext)
+                                YonsoundWidgetProvider.clearArtworkMemoryCache()
                             }
                         },
                         onDeleteAllDownloads = viewModel::deleteAllDownloads,

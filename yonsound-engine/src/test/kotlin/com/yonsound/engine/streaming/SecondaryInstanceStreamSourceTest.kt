@@ -136,6 +136,7 @@ class SecondaryInstanceStreamSourceTest {
         val stream = source.resolveStream("dQw4w9WgXcQ", AudioQuality.MEDIUM, deadlineMs = 10_000L, config = config)
         assertNotNull(stream)
         assertEquals("audio/mp4", stream!!.mimeType)
+        assertEquals("AUD-11: Cobalt fallback bitrate without metadata must be 0 (unknown)", 0, stream.bitrateKbps)
         assertEquals(listOf("Api-Key secret-token-123"), seenAuthHeaders)
         assertTrue("API key must never appear in request URL", seenUrls.none { it.contains("secret-token-123") })
 

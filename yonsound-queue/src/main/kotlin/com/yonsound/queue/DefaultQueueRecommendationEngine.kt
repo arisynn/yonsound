@@ -37,6 +37,7 @@ class DefaultQueueRecommendationEngine(
     private val lock = Any()
     private var activeRequest: Job? = null
     private var discardCursor = false
+    private var discardCursorGeneration = 0
     private val skipped = LinkedHashMap<String, Pair<String, String>>()
     private val dismissed = LinkedHashMap<String, Pair<String, String>>()
     private var undoableDismissal: String? = null
@@ -84,6 +85,7 @@ class DefaultQueueRecommendationEngine(
                     storedContinuationToken = null
                     storedAutomixPlaylistId = null
                     discardCursor = true
+                    discardCursorGeneration++
                 }
             } else {
                 consecutiveFastSkips = 0
@@ -154,6 +156,7 @@ class DefaultQueueRecommendationEngine(
             lastMoodSignature = null
             lastRequestedSeedId = null
             discardCursor = false
+            discardCursorGeneration++
             activeRequest.also { activeRequest = null }
         }
         previous?.cancel()
@@ -179,6 +182,7 @@ class DefaultQueueRecommendationEngine(
 
         var moodChanged = false
         var manualNewSeed = false
+        var requestDiscardGen = 0
         val (effectiveContext, feedback, rejectedSongs) = synchronized(lock) {
             if (activeRequest !== request) throw CancellationException("Superseded queue")
             moodChanged = lastMoodSignature != null && lastMoodSignature != moodSig
@@ -206,8 +210,9 @@ class DefaultQueueRecommendationEngine(
                 dismissedTrackIds = context.tasteProfile.dismissedTrackIds + dismissed.keys
             )
 
+            // QUE-3: keep discardCursor=true until commit succeeds so cancelled fetches never lose it.
             val startFresh = moodChanged || manualNewSeed || discardCursor
-            discardCursor = false
+            requestDiscardGen = discardCursorGeneration
             val useContinuation = if (startFresh) null else context.continuationToken ?: storedContinuationToken
             val useAutomix = if (startFresh) null else context.automixPlaylistId ?: storedAutomixPlaylistId
 
@@ -358,7 +363,10 @@ class DefaultQueueRecommendationEngine(
 
         request.ensureActive()
         return synchronized(lock) {
-            if (activeRequest !== request || discardCursor) throw CancellationException("Stale queue")
+            if (activeRequest !== request || discardCursorGeneration != requestDiscardGen) {
+                throw CancellationException("Stale queue")
+            }
+            discardCursor = false
             // Empty/repeated pages cannot advance this cursor. Do not retry the same page.
             storedContinuationToken = nextContinuation?.takeUnless {
                 it == effectiveContext.continuationToken || fromProviders.isEmpty()

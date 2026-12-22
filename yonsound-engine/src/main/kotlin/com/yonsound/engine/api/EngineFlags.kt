@@ -56,7 +56,9 @@ data class EngineFlags(
     val activePlaybackSampleRateHz: Int? = null,
     /** True if preferredQuality follows the network rather than a saved manual override. */
     val automaticAudioQuality: Boolean = true,
-    val radioRefillFailed: Boolean = false
+    val radioRefillFailed: Boolean = false,
+    /** Feature flag enabling anonymous SABR audio-only fallback when direct URLs fail. */
+    val enableSabrFallback: Boolean = false
 ) {
     val isRadioActive: Boolean get() = autoplayEnabled
 }
@@ -140,5 +142,15 @@ sealed interface EngineEvent {
     data class IdentityRotated(
         val stage: IdentityStage,
         val proxyLabel: String?
+    ) : EngineEvent
+
+    /**
+     * Emitted ONLY when all direct, rotation, SABR, proxy, account, and secondary backup stages
+     * fail due to verification / PO-Token enforcement, requesting explicit user consent.
+     */
+    data class VerificationConsentRequired(
+        val trackId: String?,
+        val trackTitle: String?,
+        val reason: String
     ) : EngineEvent
 }

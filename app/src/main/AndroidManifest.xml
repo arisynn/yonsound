@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:name=".YonsoundApplication"
         android:label="@string/app_name"
@@ -48,20 +50,38 @@
                     android:host="yonsound.my.id"
                     android:pathPrefix="/ar/" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:pathPattern=".*\\.yonsound" />
+                <data android:pathPattern=".*\\..*\\.yonsound" />
+                <data android:pathPattern=".*\\..*\\..*\\.yonsound" />
+            </intent-filter>
         </activity>
         <receiver
             android:name=".YonsoundWidgetProvider"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/yonsound_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".YonsoundWidgetActionReceiver"
+            android:exported="false">
+            <intent-filter>
                 <action android:name="com.yonsound.app.WIDGET_STATE_CHANGED" />
                 <action android:name="com.yonsound.engine.WIDGET_PLAY_PAUSE" />
                 <action android:name="com.yonsound.engine.WIDGET_NEXT" />
                 <action android:name="com.yonsound.engine.WIDGET_PREV" />
             </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/yonsound_widget_info" />
         </receiver>
     </application>
 </manifest>

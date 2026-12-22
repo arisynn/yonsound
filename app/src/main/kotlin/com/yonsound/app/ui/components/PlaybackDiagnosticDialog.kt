@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yonsound.app.BuildConfig
+import com.yonsound.app.ui.settings.resolveUnifiedYonsoundStreamLabel
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.YonsoundGlassDialog
 import com.yonsound.app.ui.theme.YonsoundIcons
@@ -74,7 +75,8 @@ private val RAW_ROUTE_LABELS = listOf(
     "OFFLINE_DOWNLOAD" to "YonSound Offline",
     "LOCAL_FALLBACK" to "YonSound Lokal",
     "LOCAL" to "YonSound Lokal",
-    "SECONDARY" to "YonSound Cadangan"
+    "SECONDARY" to "YonSound Cadangan",
+    "SABR" to "YonSound SABR"
 )
 
 internal data class PlaybackDiagnosticInfo(
@@ -95,14 +97,12 @@ internal data class PlaybackDiagnosticInfo(
 internal fun brandStreamRouteName(rawClient: String): String {
     val trimmed = rawClient.trim()
     if (trimmed.isEmpty()) return "YonSound Route"
-    val upper = trimmed.uppercase(Locale.ROOT)
-    RAW_ROUTE_LABELS.firstOrNull { (key, _) -> key == upper }?.let { return it.second }
-    if (upper.startsWith("SECONDARY")) return "YonSound Cadangan"
-    return if (trimmed.startsWith("YonSound", ignoreCase = true)) {
-        trimmed
-    } else {
-        "YonSound Route"
-    }
+    if (trimmed.startsWith("YonSound", ignoreCase = true)) return trimmed
+    return resolveUnifiedYonsoundStreamLabel(
+        rawSource = trimmed,
+        isLocal = false,
+        fallbackLabel = "YonSound Route"
+    )
 }
 
 /** Replaces raw internal client names inside error text with YonSound-branded route names. */

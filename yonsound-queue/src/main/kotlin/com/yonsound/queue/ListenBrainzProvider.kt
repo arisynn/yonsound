@@ -181,7 +181,7 @@ class ListenBrainzProvider(
             "https://labs.api.listenbrainz.org/similar-artists/json"
         private const val SIMILAR_ARTISTS_ALGORITHM =
             "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_true_skip_30"
-        private const val USER_AGENT = "YonSound/1.1.2 (https://github.com/arisynn/yonsound)"
+        private const val USER_AGENT = "YonSound/1.2.0 (https://github.com/arisynn/yonsound)"
         private const val MAX_MBID_CACHE_ENTRIES = 200
         private const val MAX_SIMILAR_CACHE_ENTRIES = 100
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

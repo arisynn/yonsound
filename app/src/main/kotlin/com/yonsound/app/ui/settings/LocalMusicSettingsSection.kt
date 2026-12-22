@@ -701,9 +701,9 @@ internal fun rememberPlaylistFileImportLauncher(
 private const val MAX_SAF_TEXT_BYTES = 15 * 1024 * 1024
 
 /**
- * Safely reads UTF-8 text from an Android SAF [Uri] with a strict size cap to prevent OOM.
+ * Safely reads raw bytes from an Android SAF [Uri] with a strict size cap to prevent OOM.
  */
-internal fun readTextFromUri(context: Context, uri: Uri, maxBytes: Int = MAX_SAF_TEXT_BYTES): Result<String> = runCatching {
+internal fun readBytesFromUri(context: Context, uri: Uri, maxBytes: Int = MAX_SAF_TEXT_BYTES): Result<ByteArray> = runCatching {
     val stream = context.contentResolver.openInputStream(uri)
         ?: error("Gagal membuka file untuk dibaca.")
     stream.use { input ->
@@ -719,9 +719,28 @@ internal fun readTextFromUri(context: Context, uri: Uri, maxBytes: Int = MAX_SAF
             }
             out.write(buf, 0, read)
         }
-        out.toString(StandardCharsets.UTF_8.name())
+        out.toByteArray()
     }
 }
+
+/**
+ * Safely writes raw bytes to an Android SAF [Uri], truncating any previous contents.
+ */
+internal fun writeBytesToUri(context: Context, uri: Uri, bytes: ByteArray): Result<Unit> = runCatching {
+    val stream = context.contentResolver.openOutputStream(uri, "wt")
+        ?: context.contentResolver.openOutputStream(uri)
+        ?: error("Gagal membuka file untuk disimpan.")
+    stream.use { output ->
+        output.write(bytes)
+        output.flush()
+    }
+}
+
+/**
+ * Safely reads UTF-8 text from an Android SAF [Uri] with a strict size cap to prevent OOM.
+ */
+internal fun readTextFromUri(context: Context, uri: Uri, maxBytes: Int = MAX_SAF_TEXT_BYTES): Result<String> =
+    readBytesFromUri(context, uri, maxBytes).map { String(it, StandardCharsets.UTF_8) }
 
 /**
  * Safely writes UTF-8 text to an Android SAF [Uri], truncating any previous contents.

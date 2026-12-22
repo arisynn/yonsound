@@ -54,6 +54,8 @@ internal object SmartMixCurator {
         zoneId: ZoneId = ZoneId.systemDefault()
     ): HomeRecommendations = coroutineScope {
         val topSeeds = rankUserSeeds(library, maxSeeds = 3)
+        // ECC-3: fetch FEmusic_home once via smartFeed.fetchRichHomeFeed and reuse its quickPicks
+        // & albums shelves instead of issuing 3 separate FEmusic_home requests.
         val richHomeDeferred = async {
             if (smartFeed != null) {
                 try {
@@ -67,7 +69,6 @@ internal object SmartMixCurator {
                 RichHomeFeed()
             }
         }
-        val homeAlbumsDeferred = async { safeCall { source.getHomeAlbums(12) } }
         val favoriteReleasesDeferred = async {
             fetchFavoriteArtistReleases(
                 source = source,
@@ -83,15 +84,17 @@ internal object SmartMixCurator {
         val localDeviceMixes = listOfNotNull(onRepeatMix, forgottenMix, deepCatalogMix)
 
         if (topSeeds.isEmpty() && library.likedArtists.isEmpty()) {
-            val quickPicksDeferred = async {
-                safeCall { source.getHomeQuickPicks(28) }
-                    .ifEmpty { safeCall { source.searchTracks("lagu pop indonesia hits terbaru", 20) } }
-            }
             val indieChillDeferred = async {
                 safeCall { source.searchTracks("indie akustik santai indonesia", 12) }
             }
             val richHome = richHomeDeferred.await()
-            val rawQuickPicks = (richHome.quickPicks + richHome.listenAgain + quickPicksDeferred.await())
+            val fallbackQuickPicks = if (richHome.quickPicks.isEmpty() && richHome.listenAgain.isEmpty()) {
+                safeCall { source.getHomeQuickPicks(28) }
+                    .ifEmpty { safeCall { source.searchTracks("lagu pop indonesia hits terbaru", 20) } }
+            } else {
+                emptyList()
+            }
+            val rawQuickPicks = (richHome.quickPicks + richHome.listenAgain + fallbackQuickPicks)
                 .distinctBy { it.id }
             val indiePicks = indieChillDeferred.await()
             val quickPicks = filterCleanTracks(rawQuickPicks).ifEmpty { rawQuickPicks }
@@ -105,7 +108,8 @@ internal object SmartMixCurator {
             val combinedMixes = (localDeviceMixes + remoteHomeMixes + defaultMixes)
                 .distinctBy { it.id }
                 .take(6)
-            val albums = (richHome.albums + homeAlbumsDeferred.await())
+            val albums = richHome.albums
+                .ifEmpty { safeCall { source.getHomeAlbums(12) } }
                 .distinctBy { it.id }
                 .ifEmpty { safeCall { source.searchAlbums("top pop albums", 8) } }
             val favoriteReleases = favoriteReleasesDeferred.await()
@@ -119,7 +123,6 @@ internal object SmartMixCurator {
             )
         }
 
-        val quickPicksDeferred = async { safeCall { source.getHomeQuickPicks(16) } }
         val radioPools = topSeeds.map { seed ->
             async { seed to safeCall { source.getRadioTracks(seed.id, 24) } }
         }.awaitAll()
@@ -128,8 +131,13 @@ internal object SmartMixCurator {
         }.awaitAll()
 
         val richHome = richHomeDeferred.await()
+        val fallbackQuickPicks = if (richHome.quickPicks.isEmpty() && richHome.listenAgain.isEmpty()) {
+            safeCall { source.getHomeQuickPicks(16) }
+        } else {
+            emptyList()
+        }
         val rawHomeQuickPicks = filterCleanTracks(
-            (richHome.quickPicks + richHome.listenAgain + quickPicksDeferred.await()).distinctBy { it.id }
+            (richHome.quickPicks + richHome.listenAgain + fallbackQuickPicks).distinctBy { it.id }
         )
 
         val allCandidates = collectInterleavedCandidates(
@@ -271,7 +279,8 @@ internal object SmartMixCurator {
         )
 
         val primarySeed = topSeeds.firstOrNull()
-        val albums = (richHome.albums + homeAlbumsDeferred.await())
+        val albums = richHome.albums
+            .ifEmpty { safeCall { source.getHomeAlbums(12) } }
             .distinctBy { it.id }
             .ifEmpty {
                 val seedArtist = primarySeed?.artist?.let(::cleanArtist)

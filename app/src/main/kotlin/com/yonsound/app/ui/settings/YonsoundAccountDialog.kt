@@ -8,6 +8,7 @@ import android.annotation.SuppressLint
 import android.net.Uri
 import android.os.Build
 import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedVisibility
@@ -47,6 +48,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.net.URI
+import java.util.Locale
 
 private const val YTM_LOGIN_URL =
     "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F"
@@ -54,6 +57,32 @@ private const val YTM_HOST = "music.youtube.com"
 private val WEBVIEW_WV_MARKER = Regex(";\\s*wv\\b", RegexOption.IGNORE_CASE)
 private val WEBVIEW_VERSION_TOKEN = Regex("\\bVersion/\\S+\\s*", RegexOption.IGNORE_CASE)
 private val MULTI_WHITESPACE = Regex("\\s{2,}")
+
+private val ALLOWED_AUTH_WEBVIEW_DOMAINS = listOf(
+    "google.com",
+    "youtube.com",
+    "gstatic.com",
+    "googleapis.com",
+    "googleusercontent.com"
+)
+
+/**
+ * Pure-JVM HTTPS allowlist validator for hardened Google/YouTube auth & verification WebViews.
+ * Allows only `https://` URLs on trusted Google/YouTube domains and blocks `http://`, `file://`,
+ * `content://`, `intent:`, `javascript:`, `data:`, userinfo spoofing, and unknown external hosts.
+ */
+internal fun isAllowedAuthWebViewUrl(rawUrl: String?): Boolean {
+    val trimmed = rawUrl?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed.length > 4096) return false
+    val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+    if (!"https".equals(uri.scheme, ignoreCase = true)) return false
+    if (!uri.rawUserInfo.isNullOrEmpty()) return false
+    val host = uri.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT).orEmpty()
+    if (host.isEmpty()) return false
+    return ALLOWED_AUTH_WEBVIEW_DOMAINS.any { domain ->
+        host == domain || host.endsWith(".$domain")
+    }
+}
 
 /**
  * Derives a Google Sign-In compatible User-Agent from the device's real WebView User-Agent
@@ -75,7 +104,7 @@ internal fun buildSanitizedDeviceWebViewUserAgent(rawUserAgent: String?): String
 }
 
 /**
- * Full-screen WebView sign-in modal for YonSound YouTube Music account synchronization.
+ * Full-screen hardened WebView sign-in modal for YonSound YouTube Music account synchronization.
  * Captures SAPISID cookies automatically once Google redirects to music.youtube.com.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -173,10 +202,24 @@ internal fun YonsoundAccountDialog(
                         WebView(context).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.javaScriptCanOpenWindowsAutomatically = false
+                            settings.setSupportMultipleWindows(false)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                settings.safeBrowsingEnabled = true
+                            }
                             settings.userAgentString =
                                 buildSanitizedDeviceWebViewUserAgent(settings.userAgentString)
                             cookieManager.setAcceptThirdPartyCookies(this, true)
                             webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    return !isAllowedAuthWebViewUrl(request?.url?.toString())
+                                }
+
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     loading = false
                                     val page = url?.let(Uri::parse)

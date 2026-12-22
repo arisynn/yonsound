@@ -1,9 +1,12 @@
 package com.yonsound.queue
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -129,5 +132,67 @@ class QueueResilienceTest {
         assertFalse(ListenBrainzProvider(trackResolver = { _, _ -> emptyList() }).supports(context))
         assertEquals(listOf(song("generic")), source.fetch(context.copy(activeMoodChip = null)).tracks)
         assertEquals(listOf(QueueMoodMode.DISCOVERY), fallbackMoods)
+    }
+
+    @Test
+    fun `QUE-3 cancelled refill after fast skips preserves discardCursor for next fetch`() = runTest {
+        val seenTokens = mutableListOf<String?>()
+        var callIndex = 0
+        val radio = DefaultQueueRecommendationEngine(listOf(provider { request ->
+            seenTokens += request.continuationToken
+            callIndex++
+            if (callIndex == 1) {
+                QueueBatch(listOf(song("first")), continuationToken = "cursor-1")
+            } else if (callIndex == 2) {
+                awaitCancellation()
+            } else {
+                QueueBatch(listOf(song("fresh-after-skip")), continuationToken = "cursor-2")
+            }
+        }))
+
+        // 1. First fetch stores cursor-1
+        val initial = radio.nextBatch(QueueContext(seed))
+        assertEquals("cursor-1", initial.continuationToken)
+
+        // 2. Two consecutive fast skips set discardCursor = true
+        radio.recordSkip(song("s1"), 3_000L)
+        radio.recordSkip(song("s2"), 3_000L)
+
+        // 3. Second fetch starts and is cancelled mid-flight BEFORE commit
+        val cancelledJob = async {
+            radio.nextBatch(QueueContext(seed, continuationToken = "stale-external-cursor"))
+        }
+        testScheduler.runCurrent()
+        cancelledJob.cancel()
+        testScheduler.runCurrent()
+
+        // 4. Third fetch must STILL discard stale cursor because commit never happened on call #2
+        val recovered = radio.nextBatch(QueueContext(seed, continuationToken = "stale-external-cursor"))
+        assertEquals(listOf(song("fresh-after-skip")), recovered.tracks)
+        assertEquals(listOf(null, null, null), seenTokens)
+    }
+
+    @Test
+    fun `QUE-1 ListenBrainzProvider sends updated YonSound 1_2_0 User-Agent`() = runTest {
+        val seenAgents = mutableListOf<String?>()
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            seenAgents += req.header("User-Agent")
+            okhttp3.Response.Builder()
+                .request(req)
+                .protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(
+                    """{"artists":[{"id":"mbid-1"}]}""".toResponseBody("application/json".toMediaType())
+                )
+                .build()
+        }.build()
+        val provider = ListenBrainzProvider(trackResolver = { _, _ -> emptyList() }, client = http)
+        assertEquals("mbid-1", provider.lookupArtistMbid("Tulus"))
+        assertTrue(
+            "Expected YonSound/1.2.0 User-Agent, got $seenAgents",
+            seenAgents.firstOrNull()?.startsWith("YonSound/1.2.0 ") == true
+        )
     }
 }

@@ -12,17 +12,23 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.yonsound.engine.api.AudioQuality
 import com.yonsound.engine.api.DiagnosticOperation
+import com.yonsound.engine.api.DiagnosticReason
 import com.yonsound.engine.api.ResolvedStream
+import com.yonsound.engine.api.SabrStreamDescriptor
 import com.yonsound.engine.core.StreamRateLimitedException
 import com.yonsound.engine.core.StreamSignInRequiredException
 import com.yonsound.engine.core.StreamUnavailableException
 import com.yonsound.engine.core.YonsoundDiagnostics
+import com.yonsound.engine.core.YonsoundHttp
 import com.yonsound.engine.network.IdentityCallFactory
+import com.yonsound.engine.sabr.SabrAudioDataSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Media3 data-source layer for YonSound background playback.
@@ -105,8 +111,29 @@ internal class YonsoundDataSource(
     private val resolveStream: suspend (String, AudioQuality) -> ResolvedStream =
         { id, quality -> YonsoundSourceBridge.provider.resolveStream(id, quality) },
     private val invalidateStream: (AudioQuality, ResolvedStream) -> Unit =
-        { quality, expired -> YonsoundSourceBridge.provider.invalidate(quality, expired) }
-) : DataSource by upstream {
+        { quality, expired -> YonsoundSourceBridge.provider.invalidate(quality, expired) },
+    private val sabrDataSourceFactory: (
+        descriptor: SabrStreamDescriptor,
+        onProtectionStatus: (Int) -> Unit,
+        onSabrError: (Throwable) -> Unit
+    ) -> DataSource = { descriptor, onProtectionStatus, onSabrError ->
+        val routedClient = descriptor.identityId
+            ?.let { YonsoundSourceBridge.identities.clientForId(it) }
+            ?: YonsoundHttp.defaultClient()
+        SabrAudioDataSource(
+            descriptor = descriptor,
+            okHttpClient = routedClient,
+            poTokenProvider = YonsoundSourceBridge::getPoTokenProvider,
+            visitorDataProvider = YonsoundSourceBridge::resolveVisitorData,
+            onProtectionStatus = onProtectionStatus,
+            onSabrError = onSabrError
+        )
+    },
+    private val onSabrProtectionRequired: (trackId: String, sourceClient: String) -> Unit =
+        YonsoundSourceBridge::markSabrProtectionRequired
+) : DataSource {
+    private val transferListeners = mutableListOf<TransferListener>()
+    private var activeDelegate: DataSource = upstream
     private var currentTrackId: String? = null
     private var currentQuality = AudioQuality.HIGH
     private var activeDataSpec: DataSpec? = null
@@ -114,6 +141,21 @@ internal class YonsoundDataSource(
     private var bytesRead: Long = 0L
     private var remainingExpiredRetries: Int = MAX_EXPIRED_URL_RETRIES
     private val attemptedRawClients = LinkedHashSet<String>()
+    private val sabrProtectionRequired = AtomicBoolean(false)
+    private val lastSabrError = AtomicReference<Throwable?>(null)
+    private var poToken403Encountered: Boolean = false
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        transferListeners += transferListener
+        upstream.addTransferListener(transferListener)
+        if (activeDelegate !== upstream) {
+            activeDelegate.addTransferListener(transferListener)
+        }
+    }
+
+    override fun getUri(): Uri? = activeDelegate.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = activeDelegate.responseHeaders
 
     override fun open(dataSpec: DataSpec): Long {
         val uri = dataSpec.uri
@@ -126,10 +168,13 @@ internal class YonsoundDataSource(
             currentQuality = YonsoundSourceBridge.getQuality()
             attemptedRawClients.clear()
             YonsoundDiagnostics.clearAttemptedClients()
+            poToken403Encountered = false
         }
         bytesRead = 0L
         activeDataSpec = dataSpec
         activeStream = null
+        sabrProtectionRequired.set(false)
+        lastSabrError.set(null)
         remainingExpiredRetries = MAX_EXPIRED_URL_RETRIES
         return openWithFallback(dataSpec, trackId, currentQuality)
     }
@@ -138,27 +183,49 @@ internal class YonsoundDataSource(
         while (true) {
             val stream = resolve(trackId, quality)
             recordAttempt(stream.sourceClient)
+            sabrProtectionRequired.set(false)
+            lastSabrError.set(null)
             try {
-                val length = openStream(dataSpec, stream)
+                val length = openStream(dataSpec, stream, trackId)
                 activeStream = stream
                 activeDataSpec = dataSpec
                 return length
             } catch (error: IOException) {
                 val httpStatus = findInvalidResponseCode(error)?.responseCode
-                if (httpStatus != null && isRecoverableHttpStatus(httpStatus) && remainingExpiredRetries > 0) {
+                val isPoToken403 = isPoToken403Signal(httpStatus, bytesRead = 0L)
+                val isSabrSps3 = error is SabrProtectionRequiredException || sabrProtectionRequired.get()
+                if (isPoToken403) {
+                    poToken403Encountered = true
+                    reportPoToken403(stream.sourceClient, bytesRead = 0L)
+                }
+                val isSabrFailure = stream.sabrDescriptor != null
+                if ((isSabrSps3 || isSabrFailure || (httpStatus != null && isRecoverableHttpStatus(httpStatus))) &&
+                    remainingExpiredRetries > 0
+                ) {
                     remainingExpiredRetries--
-                    runCatching { upstream.close() }
+                    closeActiveDelegate()
                     invalidateStream(quality, stream)
                     continue
+                }
+                val reason = when {
+                    isSabrSps3 -> "SABR_SPS_3"
+                    isPoToken403 -> "PO_TOKEN_403 (HTTP 403)"
+                    httpStatus != null -> "HTTP $httpStatus"
+                    else -> error.javaClass.simpleName
                 }
                 YonsoundDiagnostics.recordPlaybackDiagnostic(
                     trackId = trackId,
                     trackTitle = null,
-                    reason = httpStatus?.let { "HTTP $it" } ?: error.javaClass.simpleName,
+                    reason = reason,
                     httpStatus = httpStatus,
                     attemptedClients = attemptedRawClients.toList(),
                     activeClient = stream.sourceClient
                 )
+                if (isSabrSps3 || poToken403Encountered) {
+                    YonsoundSourceBridge.verificationPending = true
+                    YonsoundSourceBridge.verificationReason = reason
+                    throw TerminalStreamException("Verification required ($reason)", error)
+                }
                 throw error
             }
         }
@@ -167,7 +234,10 @@ internal class YonsoundDataSource(
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         while (true) {
             try {
-                val count = upstream.read(buffer, offset, length)
+                val count = activeDelegate.read(buffer, offset, length)
+                if (sabrProtectionRequired.get()) {
+                    throw SabrProtectionRequiredException("SABR stream protection status 3 (PO-Token required)")
+                }
                 if (count > 0) bytesRead += count
                 return count
             } catch (error: IOException) {
@@ -175,49 +245,80 @@ internal class YonsoundDataSource(
                 val spec = activeDataSpec
                 val failed = activeStream
                 val trackId = currentTrackId
-                if (httpStatus == null || !isRecoverableHttpStatus(httpStatus) ||
-                    remainingExpiredRetries <= 0 || spec == null || failed == null || trackId == null
-                ) {
+                val isPoToken403 = isPoToken403Signal(httpStatus, bytesRead)
+                val isSabrSps3 = error is SabrProtectionRequiredException || sabrProtectionRequired.get()
+                if (isPoToken403 && failed != null) {
+                    poToken403Encountered = true
+                    reportPoToken403(failed.sourceClient, bytesRead)
+                }
+                val canRecover = (isSabrSps3 || (failed?.sabrDescriptor != null) ||
+                    (httpStatus != null && isRecoverableHttpStatus(httpStatus))) &&
+                    remainingExpiredRetries > 0 && spec != null && failed != null && trackId != null
+                if (!canRecover) {
+                    val reason = when {
+                        isSabrSps3 -> "SABR_SPS_3"
+                        isPoToken403 -> "PO_TOKEN_403 (HTTP 403)"
+                        httpStatus != null -> "HTTP $httpStatus"
+                        else -> error.javaClass.simpleName
+                    }
                     if (trackId != null) {
                         YonsoundDiagnostics.recordPlaybackDiagnostic(
                             trackId = trackId,
                             trackTitle = null,
-                            reason = httpStatus?.let { "HTTP $it" } ?: error.javaClass.simpleName,
+                            reason = reason,
                             httpStatus = httpStatus,
                             attemptedClients = attemptedRawClients.toList(),
                             activeClient = failed?.sourceClient
                         )
                     }
+                    if (isSabrSps3 || poToken403Encountered) {
+                        YonsoundSourceBridge.verificationPending = true
+                        YonsoundSourceBridge.verificationReason = reason
+                        throw TerminalStreamException("Verification required ($reason)", error)
+                    }
                     throw error
                 }
-                val nextPosition = spec.position + bytesRead
-                val nextLength = if (spec.length != C.LENGTH_UNSET.toLong()) {
-                    (spec.length - bytesRead).coerceAtLeast(0L)
+                val safeSpec = spec!!
+                val safeFailed = failed!!
+                val safeTrackId = trackId!!
+                val nextPosition = safeSpec.position + bytesRead
+                val nextLength = if (safeSpec.length != C.LENGTH_UNSET.toLong()) {
+                    (safeSpec.length - bytesRead).coerceAtLeast(0L)
                 } else {
                     C.LENGTH_UNSET.toLong()
                 }
                 if (nextLength == 0L) return C.RESULT_END_OF_INPUT
                 remainingExpiredRetries--
-                runCatching { upstream.close() }
-                invalidateStream(currentQuality, failed)
-                val resumedSpec = spec.buildUpon()
+                closeActiveDelegate()
+                invalidateStream(currentQuality, safeFailed)
+                val resumedSpec = safeSpec.buildUpon()
                     .setPosition(nextPosition)
                     .setLength(nextLength)
                     .build()
                 bytesRead = 0L
                 activeDataSpec = resumedSpec
-                openWithFallback(resumedSpec, trackId, currentQuality)
+                openWithFallback(resumedSpec, safeTrackId, currentQuality)
             }
         }
     }
 
     override fun close() {
         try {
-            upstream.close()
+            closeActiveDelegate()
         } finally {
+            activeDelegate = upstream
             activeDataSpec = null
             activeStream = null
             bytesRead = 0L
+            sabrProtectionRequired.set(false)
+            lastSabrError.set(null)
+        }
+    }
+
+    private fun closeActiveDelegate() {
+        runCatching { activeDelegate.close() }
+        if (activeDelegate !== upstream) {
+            activeDelegate = upstream
         }
     }
 
@@ -236,13 +337,71 @@ internal class YonsoundDataSource(
 
     private fun isRecoverableHttpStatus(code: Int): Boolean = code == 403 || code == 410
 
+    private fun reportPoToken403(sourceClient: String, bytesRead: Long) {
+        val tag = if (bytesRead == 0L) "PO_TOKEN_403_START" else "PO_TOKEN_403_MIDSTREAM"
+        YonsoundDiagnostics.report(
+            operation = DiagnosticOperation.OPEN_STREAM,
+            reason = DiagnosticReason.VERIFICATION_REQUIRED,
+            client = "${sourceClient}:$tag",
+            httpStatus = 403
+        )
+    }
+
     private fun findInvalidResponseCode(error: Throwable): HttpDataSource.InvalidResponseCodeException? =
         generateSequence(error) { it.cause }
             .take(6)
             .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
             .firstOrNull()
 
-    private fun openStream(dataSpec: DataSpec, stream: ResolvedStream): Long {
+    private fun openStream(dataSpec: DataSpec, stream: ResolvedStream, trackId: String): Long {
+        val descriptor = stream.sabrDescriptor
+        if (descriptor != null) {
+            val sabrSource = sabrDataSourceFactory(
+                descriptor,
+                { sps ->
+                    when (sps) {
+                        2 -> YonsoundDiagnostics.report(
+                            operation = DiagnosticOperation.OPEN_STREAM,
+                            reason = DiagnosticReason.OTHER,
+                            client = "${descriptor.sourceClient}:SABR_SPS_2"
+                        )
+                        3 -> {
+                            sabrProtectionRequired.set(true)
+                            YonsoundDiagnostics.report(
+                                operation = DiagnosticOperation.OPEN_STREAM,
+                                reason = DiagnosticReason.VERIFICATION_REQUIRED,
+                                client = "${descriptor.sourceClient}:SABR_SPS_3"
+                            )
+                            onSabrProtectionRequired(trackId, descriptor.sourceClient)
+                        }
+                    }
+                },
+                { err ->
+                    lastSabrError.set(err)
+                    YonsoundDiagnostics.failure(DiagnosticOperation.OPEN_STREAM, err, descriptor.sourceClient)
+                }
+            )
+            transferListeners.forEach { sabrSource.addTransferListener(it) }
+            activeDelegate = sabrSource
+            return try {
+                val len = sabrSource.open(dataSpec)
+                if (sabrProtectionRequired.get()) {
+                    throw SabrProtectionRequiredException("SABR stream protection status 3 (PO-Token required)")
+                }
+                YonsoundSourceBridge.notifyStreamOpened(stream)
+                len
+            } catch (error: IOException) {
+                YonsoundDiagnostics.failure(
+                    DiagnosticOperation.OPEN_STREAM,
+                    error,
+                    stream.sourceClient,
+                    httpStatus = findInvalidResponseCode(error)?.responseCode
+                )
+                throw error
+            }
+        }
+
+        activeDelegate = upstream
         // Penanda internal agar IdentityCallFactory mengirim lewat proxy yang sama dengan saat resolve.
         val headers = stream.identityId
             ?.let { stream.requestHeaders + (IdentityCallFactory.IDENTITY_HEADER to it) }
@@ -286,8 +445,11 @@ internal class YonsoundDataSource(
             throw IOException("Audio stream resolution timed out", error)
         } catch (error: StreamSignInRequiredException) {
             YonsoundSourceBridge.verificationPending = true
+            YonsoundSourceBridge.verificationReason = "LOGIN_REQUIRED"
             throw TerminalStreamException("Source requires verification", error)
         } catch (error: StreamRateLimitedException) {
+            YonsoundSourceBridge.verificationPending = true
+            YonsoundSourceBridge.verificationReason = "HTTP_429"
             throw TerminalStreamException("Source is rate limited", error)
         } catch (error: StreamUnavailableException) {
             throw TerminalStreamException("Track unavailable", error)
@@ -298,12 +460,21 @@ internal class YonsoundDataSource(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val INTERACTIVE_RESOLVE_TIMEOUT_MS = 15_000L
         const val MAX_EXPIRED_URL_RETRIES = 2
         const val MAX_ATTEMPTED_CLIENTS = 12
+        const val PO_TOKEN_MIDSTREAM_CUTOFF_MAX_BYTES = 2L * 1024L * 1024L
+
+        internal fun isPoToken403Signal(httpStatus: Int?, bytesRead: Long): Boolean {
+            if (httpStatus != 403) return false
+            // Byte 0 rejection or mid-stream cutoff (~1-1.5 MB) signals PO-Token enforcement (distinct from HTTP 410 expiry).
+            return bytesRead == 0L || bytesRead <= PO_TOKEN_MIDSTREAM_CUTOFF_MAX_BYTES
+        }
     }
 }
+
+internal class SabrProtectionRequiredException(message: String) : IOException(message)
 
 internal class TerminalStreamException(message: String, cause: Throwable? = null) : IOException(message, cause)
 

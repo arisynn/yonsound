@@ -2,8 +2,13 @@ package com.yonsound.engine.streaming
 
 import com.yonsound.engine.api.AudioQuality
 import com.yonsound.engine.api.DiagnosticOperation
+import com.yonsound.engine.api.DiagnosticReason
 import com.yonsound.engine.api.IdentityStage
+import com.yonsound.engine.api.NoOpPoTokenProvider
+import com.yonsound.engine.api.PoTokenProvider
+import com.yonsound.engine.api.PoTokenResult
 import com.yonsound.engine.api.ResolvedStream
+import com.yonsound.engine.api.SabrStreamDescriptor
 import com.yonsound.engine.api.StreamRouteStatus
 import com.yonsound.engine.api.YouTubeClient
 import com.yonsound.engine.api.YouTubeClientConfig
@@ -20,6 +25,8 @@ import com.yonsound.engine.network.SessionIdentity
 import com.yonsound.engine.network.YonsoundClientVersions
 import com.yonsound.engine.session.YonsoundAuthSigner
 import com.yonsound.engine.session.YonsoundSession
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -257,7 +264,11 @@ internal class YonsoundStreamResolver(
     /** Dipanggil saat klien akun ditolak LOGIN_REQUIRED/401/403, untuk mengecek apakah sesinya masih hidup. */
     private val onAuthRejected: () -> Unit = {},
     /** Pure-JVM lambda untuk mengecek jaringan berbayar/seluler agar video fallback (`itag 18`) diblokir. */
-    private val isMeteredNetwork: () -> Boolean = { false }
+    private val isMeteredNetwork: () -> Boolean = { false },
+    /** Penyedia PO-Token opsional (default no-op). */
+    private val poTokenProvider: () -> PoTokenProvider = { NoOpPoTokenProvider },
+    /** Feature flag SABR audio-only backup (default mati). */
+    private val sabrFallbackEnabled: () -> Boolean = { false }
 ) {
 
     fun resolveAudioStream(
@@ -271,11 +282,13 @@ internal class YonsoundStreamResolver(
         clientConfig: YouTubeClientConfig = ClientProfileConfigs.current,
         identityStage: IdentityStage = if (identity == null) IdentityStage.DEFAULT else IdentityStage.PROXY,
         deadlineMs: Long = Long.MAX_VALUE,
-        preferredClient: String? = null
+        preferredClient: String? = null,
+        allowSabrFallback: Boolean = sabrFallbackEnabled() || clientConfig.enableSabrFallback,
+        includeAuthClients: Boolean = true
     ): ResolvedStream {
         val videoId = requireNotNull(YonsoundStreamCoordinator.extractVideoId(trackId)) { "Invalid video ID" }
         val remaining = clientOrder(
-            hasSession = session != null,
+            hasSession = session != null && includeAuthClients,
             excludedClients = excludedClients,
             preferAuth = preferAuth,
             clientConfig = clientConfig,
@@ -286,6 +299,17 @@ internal class YonsoundStreamResolver(
         var deadlineExceeded = false
         var kidsPrioritized = false
         val allowVideoFallback = !runCatching { isMeteredNetwork() }.getOrDefault(false)
+        val capturedSabrCandidates = mutableListOf<SabrStreamDescriptor>()
+        var poTokenLoaded = false
+        var cachedPoToken: PoTokenResult? = null
+
+        fun resolvePoTokenFor(visitor: String?): PoTokenResult? {
+            if (!poTokenLoaded) {
+                poTokenLoaded = true
+                cachedPoToken = fetchPoTokenSafe(videoId, visitor)
+            }
+            return cachedPoToken
+        }
 
         while (remaining.isNotEmpty()) {
             val profile = remaining.removeAt(0)
@@ -303,8 +327,22 @@ internal class YonsoundStreamResolver(
                 val overrides = clientConfig[profile.configKey]
                 val version = overrides?.clientVersion ?: profile.clientVersion
                 val userAgent = overrides?.userAgent ?: profile.userAgent
+                val activeVisitor = if (profile.requiresAuth) {
+                    session?.visitorData
+                } else {
+                    identity?.visitorData ?: visitorData()
+                }
+                val poToken = if (profile.requiresAuth) null else resolvePoTokenFor(activeVisitor)
                 val response = playerFetcher?.invoke(profile, videoId, session)
-                    ?: fetchPlayerJson(profile, videoId, session, identity, version, userAgent)
+                    ?: fetchPlayerJson(
+                        profile = profile,
+                        videoId = videoId,
+                        session = session,
+                        identity = identity,
+                        version = version,
+                        userAgent = userAgent,
+                        playerPoToken = poToken?.playerPoToken
+                    )
                 val stream = parsePlayerResponse(
                     root = response,
                     trackId = videoId,
@@ -315,7 +353,8 @@ internal class YonsoundStreamResolver(
                     cipher = cipher.takeIf { profile.usesCipher },
                     userAgent = userAgent,
                     throttlingCipher = cipher,
-                    allowVideoProgressiveFallback = allowVideoFallback
+                    allowVideoProgressiveFallback = allowVideoFallback,
+                    gvsPoToken = poToken?.gvsPoToken
                 )
                 if (stream != null) {
                     circuitBreaker.recordSuccess(profile.name)
@@ -323,11 +362,34 @@ internal class YonsoundStreamResolver(
                     // Invariant keamanan: klien akun selalu lewat koneksi langsung; hanya klien anonim yang ikut proxy.
                     return stream.copy(identityId = if (profile.requiresAuth) null else identity?.id)
                 }
-                circuitBreaker.recordFailure(profile.name)
-                YonsoundDiagnostics.failure(
-                    DiagnosticOperation.RESOLVE_AUDIO, StreamUnavailableException("No playable audio"),
-                    profile.name, identityStage
+                // Deteksi SABR_ONLY: status OK dengan 0 URL langsung tetapi tersedia serverAbrStreamingUrl.
+                val sabrCandidate = extractSabrDescriptor(
+                    root = response,
+                    trackId = videoId,
+                    quality = quality,
+                    profile = profile,
+                    userAgent = userAgent,
+                    allowsMimeType = allowsMimeType,
+                    identityId = if (profile.requiresAuth) null else identity?.id,
+                    gvsPoToken = poToken?.gvsPoToken
                 )
+                if (sabrCandidate != null) {
+                    // Jangan anggap klien mati bila hanya SABR_ONLY; simpan sebagai kandidat Tahap 3.
+                    circuitBreaker.releaseProbe(profile.name)
+                    YonsoundDiagnostics.report(
+                        operation = DiagnosticOperation.RESOLVE_AUDIO,
+                        reason = DiagnosticReason.NO_PLAYABLE_AUDIO,
+                        client = "SABR_ONLY_${profile.name}",
+                        identityStage = identityStage
+                    )
+                    capturedSabrCandidates += sabrCandidate
+                } else {
+                    circuitBreaker.recordFailure(profile.name)
+                    YonsoundDiagnostics.failure(
+                        DiagnosticOperation.RESOLVE_AUDIO, StreamUnavailableException("No playable audio"),
+                        profile.name, identityStage
+                    )
+                }
             } catch (error: Throwable) {
                 circuitBreaker.rethrowCancellation(profile.name, error)
                 if (shouldTripCircuit(error)) {
@@ -355,10 +417,167 @@ internal class YonsoundStreamResolver(
             }
         }
 
+        // Tahap 3 (Backup Protokol SABR Anonim): hanya aktif bila direct URL gagal & flag aktif.
+        if (allowSabrFallback && !deadlineExceeded && clockMs() < deadlineMs && SABR_ALL_EXCLUDED_KEY !in excludedClients) {
+            val reusable = capturedSabrCandidates.firstOrNull { candidate ->
+                candidate.sourceClient !in excludedClients
+            }
+            if (reusable != null) {
+                circuitBreaker.recordSuccess(reusable.sourceClient)
+                return sabrDescriptorToStream(reusable, clockMs())
+            }
+            val fromBackup = resolveSabrBackupClients(
+                videoId = videoId,
+                quality = quality,
+                excludedClients = excludedClients,
+                allowsMimeType = allowsMimeType,
+                identity = identity,
+                clientConfig = clientConfig,
+                identityStage = identityStage,
+                deadlineMs = deadlineMs,
+                allowVideoFallback = allowVideoFallback
+            )
+            if (fromBackup != null) return fromBackup
+        }
+
         if (deadlineExceeded) {
             throw lastError ?: SocketTimeoutException("Stream resolution deadline exceeded")
         }
         throw lastError ?: StreamUnavailableException("No playable audio stream from active clients")
+    }
+
+    /**
+     * Tahap 3 eksplisit: coba klien backup SABR anonim (`IOS`, `TV_ANON`, `MWEB`) tanpa menyentuh klien akun.
+     */
+    internal fun resolveSabrFallbackOnly(
+        trackId: String,
+        quality: AudioQuality,
+        excludedClients: Set<String> = emptySet(),
+        allowsMimeType: (String) -> Boolean = { true },
+        identity: SessionIdentity? = null,
+        clientConfig: YouTubeClientConfig = ClientProfileConfigs.current,
+        identityStage: IdentityStage = if (identity == null) IdentityStage.DEFAULT else IdentityStage.PROXY,
+        deadlineMs: Long = Long.MAX_VALUE
+    ): ResolvedStream? {
+        if (SABR_ALL_EXCLUDED_KEY in excludedClients || clockMs() >= deadlineMs) return null
+        val videoId = YonsoundStreamCoordinator.extractVideoId(trackId) ?: return null
+        val allowVideoFallback = !runCatching { isMeteredNetwork() }.getOrDefault(false)
+        return resolveSabrBackupClients(
+            videoId = videoId,
+            quality = quality,
+            excludedClients = excludedClients,
+            allowsMimeType = allowsMimeType,
+            identity = identity,
+            clientConfig = clientConfig,
+            identityStage = identityStage,
+            deadlineMs = deadlineMs,
+            allowVideoFallback = allowVideoFallback
+        )
+    }
+
+    private fun resolveSabrBackupClients(
+        videoId: String,
+        quality: AudioQuality,
+        excludedClients: Set<String>,
+        allowsMimeType: (String) -> Boolean,
+        identity: SessionIdentity?,
+        clientConfig: YouTubeClientConfig,
+        identityStage: IdentityStage,
+        deadlineMs: Long,
+        allowVideoFallback: Boolean
+    ): ResolvedStream? {
+        val activeVisitor = identity?.visitorData ?: visitorData()
+        val poToken = fetchPoTokenSafe(videoId, activeVisitor)
+        for (profile in SABR_BACKUP_CLIENTS) {
+            if (clockMs() >= deadlineMs) break
+            val sabrKey = sabrClientKey(profile)
+            if (sabrKey in excludedClients || profile.name in excludedClients) continue
+            if (!clientConfig.isClientEnabled(profile.configKey)) continue
+            if (!circuitBreaker.allowAttempt(sabrKey)) {
+                YonsoundDiagnostics.recordCircuitSkip(sabrKey)
+                continue
+            }
+            val attemptStart = clockMs()
+            try {
+                val overrides = clientConfig[profile.configKey]
+                val defaultVersion = if (profile == YonsoundStreamClient.TV_ANON) {
+                    SABR_TV_ANON_VERSION
+                } else {
+                    profile.clientVersion
+                }
+                val version = overrides?.clientVersion ?: defaultVersion
+                val userAgent = overrides?.userAgent ?: profile.userAgent
+                val response = playerFetcher?.invoke(profile, videoId, null)
+                    ?: fetchPlayerJson(
+                        profile = profile,
+                        videoId = videoId,
+                        session = null,
+                        identity = identity,
+                        version = version,
+                        userAgent = userAgent,
+                        playerPoToken = poToken?.playerPoToken
+                    )
+                // Prefer SABR descriptor on SABR backup pass; fall back to direct URL if returned.
+                val descriptor = extractSabrDescriptor(
+                    root = response,
+                    trackId = videoId,
+                    quality = quality,
+                    profile = profile,
+                    userAgent = userAgent,
+                    allowsMimeType = allowsMimeType,
+                    identityId = identity?.id,
+                    gvsPoToken = poToken?.gvsPoToken
+                )
+                if (descriptor != null) {
+                    circuitBreaker.recordSuccess(sabrKey)
+                    YonsoundDiagnostics.recordSuccess(sabrKey, (clockMs() - attemptStart).coerceAtLeast(0L))
+                    return sabrDescriptorToStream(descriptor, clockMs())
+                }
+                val direct = parsePlayerResponse(
+                    root = response,
+                    trackId = videoId,
+                    quality = quality,
+                    profile = profile,
+                    nowMs = clockMs(),
+                    allowsMimeType = allowsMimeType,
+                    cipher = cipher.takeIf { profile.usesCipher },
+                    userAgent = userAgent,
+                    throttlingCipher = cipher,
+                    allowVideoProgressiveFallback = allowVideoFallback,
+                    gvsPoToken = poToken?.gvsPoToken
+                )
+                if (direct != null) {
+                    circuitBreaker.recordSuccess(sabrKey)
+                    YonsoundDiagnostics.recordSuccess(sabrKey, (clockMs() - attemptStart).coerceAtLeast(0L))
+                    return direct.copy(identityId = identity?.id)
+                }
+                circuitBreaker.recordFailure(sabrKey)
+            } catch (error: Throwable) {
+                circuitBreaker.rethrowCancellation(sabrKey, error)
+                if (shouldTripCircuit(error)) {
+                    circuitBreaker.recordFailure(sabrKey)
+                } else {
+                    circuitBreaker.releaseProbe(sabrKey)
+                }
+                YonsoundDiagnostics.failure(DiagnosticOperation.RESOLVE_AUDIO, error, sabrKey, identityStage)
+            }
+        }
+        return null
+    }
+
+    private fun fetchPoTokenSafe(videoId: String, visitor: String?): PoTokenResult? {
+        val provider = runCatching { poTokenProvider() }.getOrNull() ?: return null
+        if (provider === NoOpPoTokenProvider) return null
+        val token = runCatching {
+            runBlocking {
+                withTimeoutOrNull(PO_TOKEN_TIMEOUT_MS) {
+                    provider.getToken(videoId, visitor)
+                }
+            }
+        }.getOrNull() ?: return null
+        if (token.expiresAtEpochMs > 0L && token.expiresAtEpochMs <= clockMs()) return null
+        if (token.playerPoToken.isNullOrBlank() && token.gvsPoToken.isNullOrBlank()) return null
+        return token
     }
 
     /**
@@ -446,7 +665,8 @@ internal class YonsoundStreamResolver(
         session: YonsoundSession?,
         identity: SessionIdentity?,
         version: String,
-        userAgent: String
+        userAgent: String,
+        playerPoToken: String? = null
     ): JSONObject {
         val auth = session?.takeIf { profile.requiresAuth }
         // Invariant keamanan: klien akun TIDAK PERNAH melalui proxy.
@@ -463,7 +683,8 @@ internal class YonsoundStreamResolver(
             visitorData = visitor,
             signatureTimestamp = if (profile.usesCipher) cipher.signatureTimestamp(videoId) else null,
             version = version,
-            userAgent = userAgent
+            userAgent = userAgent,
+            poToken = if (profile.requiresAuth) null else playerPoToken
         )
         val requestBuilder = Request.Builder()
             .url("${profile.endpointHost}/youtubei/v1/player?prettyPrint=false")
@@ -537,12 +758,47 @@ internal class YonsoundStreamResolver(
     }
 
     companion object {
+        internal const val SABR_ALL_EXCLUDED_KEY = "SABR_ALL"
+        internal const val SABR_TV_ANON_VERSION = "7.20260707.07.00"
+        private const val PO_TOKEN_TIMEOUT_MS = 2_000L
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val KIDS_CLIENTS = listOf(
             YonsoundStreamClient.IOS_PRODUCER,
             YonsoundStreamClient.ANDROID_KIDS,
             YonsoundStreamClient.IOS_KIDS
         )
+        internal val SABR_BACKUP_CLIENTS = listOf(
+            YonsoundStreamClient.IOS,
+            YonsoundStreamClient.TV_ANON,
+            YonsoundStreamClient.MWEB
+        )
+
+        private data class SabrAudioCandidate(
+            val itag: Int,
+            val mimeType: String,
+            val bitrateKbps: Int,
+            val durationMs: Long
+        )
+
+        internal fun sabrClientKey(profile: YonsoundStreamClient): String = "SABR_${profile.name}"
+
+        private fun sabrDescriptorToStream(descriptor: SabrStreamDescriptor, nowMs: Long): ResolvedStream {
+            val parsedUrl = descriptor.serverAbrStreamingUrl.toHttpUrlOrNull()
+            return ResolvedStream(
+                trackId = descriptor.trackId,
+                url = descriptor.serverAbrStreamingUrl,
+                mimeType = descriptor.mimeType,
+                bitrateKbps = descriptor.bitrateKbps,
+                expiresAtEpochMs = YonsoundStreamCoordinator.streamExpiryMs(
+                    parsedUrl?.queryParameter("expire"),
+                    nowMs
+                ),
+                sourceClient = descriptor.sourceClient,
+                requestHeaders = descriptor.requestHeaders,
+                identityId = descriptor.identityId,
+                sabrDescriptor = descriptor
+            )
+        }
 
         private fun isKidsOrEmbedRestrictedCue(message: String?): Boolean {
             if (message.isNullOrBlank()) return false
@@ -602,7 +858,8 @@ internal class YonsoundStreamResolver(
             visitorData: String? = null,
             signatureTimestamp: Int? = null,
             version: String = profile.clientVersion,
-            userAgent: String = profile.userAgent
+            userAgent: String = profile.userAgent,
+            poToken: String? = null
         ): JSONObject {
             val clientObj = JSONObject()
                 .put("clientName", profile.clientName)
@@ -633,7 +890,108 @@ internal class YonsoundStreamResolver(
                     JSONObject().put("contentPlaybackContext", JSONObject().put("signatureTimestamp", it))
                 )
             }
+            poToken?.takeIf { it.isNotBlank() }?.let { token ->
+                payload.put(
+                    "serviceIntegrityDimensions",
+                    JSONObject().put("poToken", token)
+                )
+            }
             return payload
+        }
+
+        internal fun extractSabrDescriptor(
+            root: JSONObject,
+            trackId: String,
+            quality: AudioQuality,
+            profile: YonsoundStreamClient,
+            userAgent: String = profile.userAgent,
+            allowsMimeType: (String) -> Boolean = { true },
+            identityId: String? = null,
+            gvsPoToken: String? = null
+        ): SabrStreamDescriptor? {
+            val playability = root.optJSONObject("playabilityStatus")
+            val status = playability?.optString("status").orEmpty()
+            if (status.isNotEmpty() && !status.equals("OK", ignoreCase = true)) return null
+
+            val streamingData = root.optJSONObject("streamingData") ?: return null
+            val rawAbrUrl = streamingData.optString("serverAbrStreamingUrl")
+                .takeIf { it.toHttpUrlOrNull()?.isHttps == true }
+                ?: return null
+            val ustreamerConfig = root.optJSONObject("playerConfig")
+                ?.optJSONObject("mediaCommonConfig")
+                ?.optJSONObject("mediaUstreamerRequestConfig")
+                ?.optString("videoPlaybackUstreamerConfig")
+                ?.takeIf { it.isNotBlank() }
+                ?: return null
+
+            val abrUrl = appendGvsPoToken(rawAbrUrl, gvsPoToken)
+            val adaptive = streamingData.optJSONArray("adaptiveFormats") ?: JSONArray()
+            val sabrCandidates = mutableListOf<SabrAudioCandidate>()
+            for (i in 0 until adaptive.length()) {
+                val fmt = adaptive.optJSONObject(i) ?: continue
+                val rawMime = fmt.optString("mimeType")
+                if (!rawMime.startsWith("audio/", ignoreCase = true)) continue
+                if (fmt.has("drmFamilies")) continue
+                val itag = fmt.optInt("itag", 0)
+                if (itag <= 0) continue
+                val mimeBase = rawMime.substringBefore(";").trim().ifBlank { "audio/mp4" }
+                if (!allowsMimeType(mimeBase)) continue
+                val bitrateBps = fmt.optInt("averageBitrate", 0).takeIf { it > 0 }
+                    ?: fmt.optInt("bitrate", 0)
+                val approxDurationMs = fmt.optString("approxDurationMs").toLongOrNull()
+                    ?: fmt.optLong("approxDurationMs", 0L)
+                sabrCandidates += SabrAudioCandidate(
+                    itag = itag,
+                    mimeType = mimeBase,
+                    bitrateKbps = (bitrateBps / 1000).coerceAtLeast(0),
+                    durationMs = approxDurationMs.coerceAtLeast(0L)
+                )
+            }
+
+            val chosen = if (sabrCandidates.isEmpty()) {
+                null
+            } else if (quality == AudioQuality.BEST) {
+                sabrCandidates.maxWithOrNull(
+                    compareBy<SabrAudioCandidate> { it.bitrateKbps }
+                        .thenBy { if (it.mimeType.startsWith("audio/mp4", ignoreCase = true)) 1 else 0 }
+                )
+            } else {
+                sabrCandidates.minWithOrNull(
+                    compareBy<SabrAudioCandidate> { abs(it.bitrateKbps - quality.targetBitrateKbps) }
+                        .thenBy { it.bitrateKbps }
+                        .thenByDescending { if (it.mimeType.startsWith("audio/mp4", ignoreCase = true)) 1 else 0 }
+                )
+            }
+
+            val fallbackDurationMs = root.optJSONObject("videoDetails")
+                ?.optString("lengthSeconds")
+                ?.toLongOrNull()
+                ?.coerceAtLeast(0L)
+                ?.times(1000L)
+                ?: 0L
+
+            return SabrStreamDescriptor(
+                trackId = trackId,
+                serverAbrStreamingUrl = abrUrl,
+                ustreamerConfigBase64 = ustreamerConfig,
+                sourceClient = sabrClientKey(profile),
+                preferredItag = chosen?.itag,
+                mimeType = chosen?.mimeType ?: "audio/mp4",
+                bitrateKbps = chosen?.bitrateKbps?.takeIf { it > 0 } ?: 128,
+                durationMs = chosen?.durationMs?.takeIf { it > 0L } ?: fallbackDurationMs,
+                requestHeaders = mapOf("User-Agent" to userAgent),
+                identityId = if (profile.requiresAuth) null else identityId
+            )
+        }
+
+        private fun appendGvsPoToken(url: String, gvsPoToken: String?): String {
+            if (gvsPoToken.isNullOrBlank()) return url
+            val parsed = url.toHttpUrlOrNull() ?: return url
+            if (!parsed.queryParameter("pot").isNullOrBlank()) return url
+            return parsed.newBuilder()
+                .addQueryParameter("pot", gvsPoToken)
+                .build()
+                .toString()
         }
 
         internal fun parsePlayerResponse(
@@ -646,7 +1004,8 @@ internal class YonsoundStreamResolver(
             cipher: YonsoundCipher? = null,
             userAgent: String = profile.userAgent,
             throttlingCipher: YonsoundCipher? = cipher,
-            allowVideoProgressiveFallback: Boolean = true
+            allowVideoProgressiveFallback: Boolean = true,
+            gvsPoToken: String? = null
         ): ResolvedStream? {
             val playability = root.optJSONObject("playabilityStatus")
             val status = playability?.optString("status").orEmpty()
@@ -686,9 +1045,9 @@ internal class YonsoundStreamResolver(
             }
 
             val selected = selectAudioFormat(candidates, quality)
-                ?: progressiveFallback(streamingData, allowsMimeType, allowVideoProgressiveFallback)
+                ?: progressiveFallback(streamingData, allowsMimeType, allowVideoProgressiveFallback, profile.name)
                 ?: return null
-            val finalUrl = when {
+            val rawFinalUrl = when {
                 selected.isCiphered -> {
                     val activeCipher = cipher ?: return null
                     val plain = decipher(activeCipher, trackId, selected.url)
@@ -708,6 +1067,7 @@ internal class YonsoundStreamResolver(
                     }
                 }
             }
+            val finalUrl = appendGvsPoToken(rawFinalUrl, gvsPoToken)
             val parsedUrl = finalUrl.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return null
 
             return ResolvedStream(
@@ -729,7 +1089,8 @@ internal class YonsoundStreamResolver(
         private fun progressiveFallback(
             streamingData: JSONObject,
             allowsMimeType: (String) -> Boolean,
-            allowVideoFallback: Boolean = true
+            allowVideoFallback: Boolean = true,
+            profileName: String = "YONSOUND"
         ): AudioFormatCandidate? {
             val formats = streamingData.optJSONArray("formats") ?: return null
             return (0 until formats.length())
@@ -747,11 +1108,21 @@ internal class YonsoundStreamResolver(
                         allowsMimeType(mime.substringBefore(";").trim())
                 }
                 .minByOrNull { it.optInt("bitrate", Int.MAX_VALUE) }
-                ?.let {
+                ?.let { fmt ->
+                    val mime = fmt.optString("mimeType").substringBefore(";").trim()
+                    val bitrateBps = fmt.optInt("averageBitrate", 0).takeIf { it > 0 }
+                        ?: fmt.optInt("bitrate", 0)
+                    if (allowVideoFallback && mime.startsWith("video/", ignoreCase = true)) {
+                        YonsoundDiagnostics.report(
+                            operation = DiagnosticOperation.RESOLVE_AUDIO,
+                            reason = DiagnosticReason.OTHER,
+                            client = "${profileName}_PROGRESSIVE_VIDEO_WIFI"
+                        )
+                    }
                     AudioFormatCandidate(
-                        url = it.optString("url"),
-                        mimeType = it.optString("mimeType").substringBefore(";").trim(),
-                        bitrateKbps = 0
+                        url = fmt.optString("url"),
+                        mimeType = mime,
+                        bitrateKbps = (bitrateBps / 1000).coerceAtLeast(0)
                     )
                 }
         }
@@ -783,8 +1154,8 @@ internal class YonsoundStreamResolver(
             }
             return candidates.minWithOrNull(
                 compareBy<AudioFormatCandidate> { abs(it.bitrateKbps - quality.targetBitrateKbps) }
-                    .thenByDescending { if (it.mimeType.equals("audio/mp4", ignoreCase = true)) 1 else 0 }
                     .thenBy { it.bitrateKbps }
+                    .thenByDescending { if (it.mimeType.startsWith("audio/mp4", ignoreCase = true)) 1 else 0 }
             )
         }
 

@@ -11,7 +11,8 @@ internal fun sanitizeAudioCacheLimitMb(rawMb: Int): Int =
 internal data class StreamingSettings(
     val rotationEnabled: Boolean = true,
     val secondarySourceUrl: String = "",
-    val audioCacheLimitMb: Int = DEFAULT_AUDIO_CACHE_LIMIT_MB
+    val audioCacheLimitMb: Int = DEFAULT_AUDIO_CACHE_LIMIT_MB,
+    val enableSabrFallback: Boolean = false
 ) {
     val secondarySourceUrls: List<String>
         get() = secondarySourceUrl
@@ -32,7 +33,8 @@ internal class StreamingSettingsStore(context: Context) {
         secondarySourceUrl = prefs.getString(KEY_SECONDARY_URL, "").orEmpty(),
         audioCacheLimitMb = sanitizeAudioCacheLimitMb(
             prefs.getInt(KEY_AUDIO_CACHE_LIMIT_MB, DEFAULT_AUDIO_CACHE_LIMIT_MB)
-        )
+        ),
+        enableSabrFallback = prefs.getBoolean(KEY_ENABLE_SABR_FALLBACK, false)
     )
 
     fun save(settings: StreamingSettings) {
@@ -40,6 +42,7 @@ internal class StreamingSettingsStore(context: Context) {
             .putBoolean(KEY_ROTATION_ENABLED, settings.rotationEnabled)
             .putString(KEY_SECONDARY_URL, settings.secondarySourceUrl.trim())
             .putInt(KEY_AUDIO_CACHE_LIMIT_MB, sanitizeAudioCacheLimitMb(settings.audioCacheLimitMb))
+            .putBoolean(KEY_ENABLE_SABR_FALLBACK, settings.enableSabrFallback)
             .apply()
     }
 
@@ -48,5 +51,6 @@ internal class StreamingSettingsStore(context: Context) {
         const val KEY_ROTATION_ENABLED = "rotation_enabled"
         const val KEY_SECONDARY_URL = "secondary_url"
         const val KEY_AUDIO_CACHE_LIMIT_MB = "audio_cache_limit_mb"
+        const val KEY_ENABLE_SABR_FALLBACK = "enable_sabr_fallback"
     }
 }

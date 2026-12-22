@@ -164,7 +164,8 @@ internal fun VinylNowPlayingScreen(
     streamRouteOptions: List<StreamRouteOption> = emptyList(),
     isProbingStreamRoutes: Boolean = false,
     onLoadStreamRoutes: ((Boolean) -> Unit)? = null,
-    onSelectStreamRoute: ((String) -> Unit)? = null
+    onSelectStreamRoute: ((String) -> Unit)? = null,
+    onOpenLogin: (() -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
     val haptics = LocalHapticFeedback.current
@@ -936,6 +937,7 @@ internal fun VinylNowPlayingScreen(
                     isProbingStreamRoutes = if (isCurrentTrack && !infoIsLocal) isProbingStreamRoutes else false,
                     onLoadStreamRoutes = if (isCurrentTrack && !infoIsLocal) onLoadStreamRoutes else null,
                     onSelectStreamRoute = if (isCurrentTrack && !infoIsLocal) onSelectStreamRoute else null,
+                    onOpenLogin = if (isCurrentTrack && !infoIsLocal) onOpenLogin else null,
                     onOpenArtist = { selectedArtist ->
                         localInfoTrack = null
                         handleArtistTap(selectedArtist, infoTrack.thumbnailUrl)

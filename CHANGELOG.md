@@ -1,5 +1,27 @@
 # Catatan rilis YonSound
 
+## [1.2.0-beta2] · Android
+
+Pembaruan pra-rilis **YonSound v1.2.0-beta2** (`versionCode 37`) yang memoles seluruh temuan audit `v1.2.0-beta`, memperkenalkan jalur cadangan **SABR Anonim (Beta)**, alur verifikasi *opt-in* aman Google Play Protect, kompresi cadangan `.yonsound` GZIP + buka langsung dari File Manager, serta halaman **Lisensi Open Source** lengkap di aplikasi.
+
+### Fitur & Peningkatan Baru
+
+- **Jalur Backup SABR Anonim (Beta)**: sakelar opt-in **Jalur backup SABR (Beta)** di *Status YonSound Stream → Sumber cadangan & diagnostik* (mati secara default) yang aktif otomatis hanya ketika seluruh jalur Direct URL utama buntu, tetap anonim dan terintegrasi dengan label **`YonSound SABR`**.
+- **Alur Verifikasi Opt-In Aman Play Protect**: ketika seluruh jalur normal benar-benar terblokir, YonSound menampilkan dialog persetujuan di dalam aplikasi (atau notifikasi *Lanjutkan / Verifikasi* saat di latar belakang) sebelum membuka modal `WebView` berukuran normal yang terlihat & diperketat, dengan *overlay* loading yang otomatis menghilang setelah 3,5 detik jika butuh interaksi langsung.
+- **Cadangan `.yonsound` Lebih Ringkas (GZIP) & Buka dari File Manager**: berkas cadangan `.yonsound` kini dikompresi GZIP (*lossless*, hemat ~80–90%) dan menghapus `thumbnailUrl` berulang di riwayat (tetap 100% kompatibel dengan cadangan lama), serta mendukung ketuk file `.yonsound` langsung dari pengelola berkas dengan dialog konfirmasi pratinjau sebelum pemulihan.
+- **Halaman Lisensi Open Source di Pengaturan → Tentang**: menampilkan seluruh 9 komponen Android yang dibundel (termasuk **Mozilla Rhino 1.8.1** MPL-2.0 dan **YonSound Sans** OFL-1.1), tautan cepat repositori/lapor bug/usul fitur GitHub, serta catatan merek dagang resmi YonSound.
+
+### Perbaikan Keamanan, Rute & Keandalan
+
+- **Perbaikan Route Picker Reaktif (`ROUTE-UI-01`) & Pintasan Login (`UI-01`)**: mengetuk jalur di pemilih rute kini langsung memperbarui status aktif dan menyelaraskan ulang secara reaktif saat stream baru terbuka, menyatukan pemetaan label jalur (`YonSound SABR`, dll.), serta menambahkan pintasan **Masuk** langsung pada baris jalur yang membutuhkan akun.
+- **Isolasi Broadcast Widget (`SEC-01`) & Bersihkan Cache RAM Widget (`CACHE-02`)**: memisahkan aksi internal widget ke receiver `YonsoundWidgetActionReceiver` (`exported="false"`) agar tidak dapat dipicu aplikasi luar, dan mengosongkan cache memori sampul widget saat tombol *Bersihkan Cache* ditekan.
+- **Hardening WebView Login (`SEC-02`)**: menonaktifkan akses `file://`/`content://` dan multi-window, mengaktifkan Safe Browsing (Android 8+), serta menerapkan allowlist host HTTPS khusus Google/YouTube di `shouldOverrideUrlLoading`.
+- **Pengerasan CI (`CI-1`)**: seluruh GitHub Actions dipin ke commit SHA terverifikasi dengan penamaan artefak APK beta dinamis dari `app/build.gradle.kts` serta opsi `run_device_tests` pada `workflow_dispatch`.
+
+## [1.2.0-beta] · Android
+
+Pembaruan pra-rilis **YonSound v1.2.0-beta** (`versionCode 36`) dengan pemilih jalur streaming langsung (*Route Picker*), pembaruan pembersihan cache 3-kategori (`Audio`, `Sampul`, `Lainnya`) dengan batas cache audio terkonfigurasi (`Mati` / `50` / `150` / `300 MB`), serta pembaruan mesin streaming dan diagnostik `yonsound-engine`.
+
 ## [1.1.2](https://github.com/arisynn/yonsound/releases/tag/v1.1.2) · Android
 
 Pembaruan minor (opsional) **YonSound v1.1.2**. Sangat disarankan memperbarui untuk perbaikan tampilan tautan bagikan lagu, popup verifikasi bagi pengguna yang sudah masuk akun, serta peningkatan stabilitas streaming, mode offline, keamanan, dan performa di balik layar.

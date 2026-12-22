@@ -3,9 +3,13 @@ package com.yonsound.app.backup
 import com.yonsound.engine.api.ListeningEvent
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 
 internal const val BACKUP_FORMAT = "yonsound-backup"
 internal const val BACKUP_SCHEMA_VERSION = 1
@@ -37,6 +41,20 @@ internal data class YonsoundBackupEnvelope(
     val queueSessionJson: String?,
     val isLegacyJson: Boolean = false
 )
+
+internal data class YonsoundBackupPreview(
+    val envelope: YonsoundBackupEnvelope,
+    val historyEvents: List<ListeningEvent>,
+    val playlistCount: Int,
+    val likedTrackCount: Int,
+    val folderCount: Int,
+    val historyCount: Int,
+    val hasPreferences: Boolean
+)
+
+/** Checks whether raw bytes begin with the standard GZIP magic header (`0x1F 0x8B`). */
+internal fun isGzipBytes(bytes: ByteArray): Boolean =
+    bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()
 
 /**
  * Encodes library, listening history, sanitized preferences, and optional queue session
@@ -77,7 +95,7 @@ internal fun encodeBackup(
         put("appVersion", appVersion.trim())
         put("exportedAtEpochMs", nowMs)
         put("checksumSha256", checksumHex)
-        put("payload", JSONObject(canonicalPayload))
+        put("payload", payload)
     }
 
     val encoded = envelope.toString()
@@ -89,16 +107,94 @@ internal fun encodeBackup(
 }
 
 /**
+ * Encodes a `.yonsound` backup into lossless GZIP-compressed UTF-8 bytes (~80-90% smaller).
+ */
+internal fun encodeBackupBytes(
+    appVersion: String,
+    libraryJson: String,
+    history: List<ListeningEvent>,
+    preferences: JSONObject,
+    queueSessionJson: String? = null,
+    nowMs: Long = System.currentTimeMillis()
+): ByteArray {
+    val json = encodeBackup(
+        appVersion = appVersion,
+        libraryJson = libraryJson,
+        history = history,
+        preferences = preferences,
+        queueSessionJson = queueSessionJson,
+        nowMs = nowMs
+    )
+    val out = ByteArrayOutputStream()
+    GZIPOutputStream(out).use { gzip ->
+        gzip.write(json.toByteArray(StandardCharsets.UTF_8))
+    }
+    return out.toByteArray()
+}
+
+/**
+ * Decodes `.yonsound` bytes, transparently supporting both GZIP-compressed backups (`0x1F 0x8B`)
+ * with strict [MAX_BACKUP_BYTES] decompression protection (zip-bomb guard) and legacy raw UTF-8 JSON.
+ */
+internal fun decodeBackupBytes(bytes: ByteArray): Result<YonsoundBackupEnvelope> = runCatching {
+    require(bytes.isNotEmpty()) { "File cadangan kosong" }
+    require(bytes.size <= MAX_BACKUP_BYTES) {
+        "Ukuran file cadangan melebihi batas 10 MB"
+    }
+    val rawText = if (isGzipBytes(bytes)) {
+        GZIPInputStream(ByteArrayInputStream(bytes)).use { gzip ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val n = gzip.read(buf)
+                if (n < 0) break
+                total += n
+                require(total <= MAX_BACKUP_BYTES) {
+                    "Ukuran file cadangan setelah diekstrak melebihi batas aman 10 MB"
+                }
+                out.write(buf, 0, n)
+            }
+            out.toString(StandardCharsets.UTF_8.name())
+        }
+    } else {
+        String(bytes, StandardCharsets.UTF_8).removePrefix("\uFEFF")
+    }
+    decodeBackup(rawText).getOrThrow()
+}
+
+/** Builds a lightweight confirmation preview summary from a decoded backup envelope. */
+internal fun buildBackupPreview(envelope: YonsoundBackupEnvelope): YonsoundBackupPreview {
+    val historyEvents = decodeListeningHistoryJson(envelope.historyJson)
+    val libObj = runCatching { JSONObject(envelope.libraryJson) }.getOrNull()
+    val playlistCount = libObj?.optJSONArray("playlists")?.length() ?: 0
+    val likedTrackCount = libObj?.optJSONArray("likedTracks")?.length() ?: 0
+    val folderCount = libObj?.optJSONArray("folders")?.length() ?: 0
+    val hasPreferences = !envelope.preferencesJson.isNullOrBlank() &&
+        runCatching { JSONObject(envelope.preferencesJson).length() > 0 }.getOrDefault(false)
+    return YonsoundBackupPreview(
+        envelope = envelope,
+        historyEvents = historyEvents,
+        playlistCount = playlistCount,
+        likedTrackCount = likedTrackCount,
+        folderCount = folderCount,
+        historyCount = historyEvents.size,
+        hasPreferences = hasPreferences
+    )
+}
+
+/**
  * Decodes either a checksum-verified `.yonsound` backup envelope or a legacy `.json` library backup.
  */
 internal fun decodeBackup(rawText: String): Result<YonsoundBackupEnvelope> = runCatching {
-    require(rawText.isNotBlank()) { "File cadangan kosong" }
-    val sizeBytes = rawText.toByteArray(StandardCharsets.UTF_8).size
+    val cleanText = rawText.removePrefix("\uFEFF")
+    require(cleanText.isNotBlank()) { "File cadangan kosong" }
+    val sizeBytes = cleanText.toByteArray(StandardCharsets.UTF_8).size
     require(sizeBytes <= MAX_BACKUP_BYTES) {
         "Ukuran file cadangan melebihi batas 10 MB"
     }
 
-    val root = JSONObject(rawText)
+    val root = JSONObject(cleanText)
     if (root.has("format")) {
         val format = root.optString("format").trim()
         require(format == BACKUP_FORMAT) {
@@ -178,7 +274,10 @@ internal fun decodeBackup(rawText: String): Result<YonsoundBackupEnvelope> = run
     }
 }
 
-/** Pure serializer for [ListeningEvent] lists. */
+/**
+ * Pure serializer for [ListeningEvent] lists.
+ * Omits `thumbnailUrl` to save ~500-900 KB on 5,000-row histories (resolved lazily or from library).
+ */
 internal fun encodeListeningHistory(events: List<ListeningEvent>): JSONArray = JSONArray().apply {
     events.forEach { event ->
         put(
@@ -186,9 +285,6 @@ internal fun encodeListeningHistory(events: List<ListeningEvent>): JSONArray = J
                 put("trackId", event.trackId)
                 put("title", event.title)
                 put("artist", event.artist)
-                if (!event.thumbnailUrl.isNullOrBlank()) {
-                    put("thumbnailUrl", event.thumbnailUrl)
-                }
                 put("listenedMs", event.listenedMs.coerceAtLeast(0L))
                 put("timestampMs", event.timestampMs.coerceAtLeast(0L))
                 put("trackDurationMs", event.trackDurationMs.coerceAtLeast(0L))
@@ -200,7 +296,7 @@ internal fun encodeListeningHistory(events: List<ListeningEvent>): JSONArray = J
 internal fun encodeListeningHistoryJson(events: List<ListeningEvent>): String =
     encodeListeningHistory(events).toString()
 
-/** Pure deserializer for [ListeningEvent] arrays. Skips malformed rows defensively. */
+/** Pure deserializer for [ListeningEvent] arrays. Preserves `thumbnailUrl` if present in legacy backups. */
 internal fun decodeListeningHistory(array: JSONArray?): List<ListeningEvent> {
     if (array == null) return emptyList()
     val result = ArrayList<ListeningEvent>(array.length())

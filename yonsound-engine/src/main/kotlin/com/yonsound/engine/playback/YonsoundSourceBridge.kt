@@ -5,12 +5,16 @@ import android.net.ConnectivityManager
 import android.os.Bundle
 import androidx.media3.session.SessionCommand
 import com.yonsound.engine.api.AudioQuality
+import com.yonsound.engine.api.NoOpPoTokenProvider
 import com.yonsound.engine.api.OfflineDownloadEntry
 import com.yonsound.engine.api.OfflineDownloadStatus
+import com.yonsound.engine.api.PoTokenProvider
+import com.yonsound.engine.api.PoTokenResult
 import com.yonsound.engine.api.ResolvedStream
 import com.yonsound.engine.catalog.YonsoundCatalogGateway
 import com.yonsound.engine.cipher.YonsoundPlayerCipher
 import com.yonsound.engine.core.YonsoundHttp
+import com.yonsound.engine.network.ClientProfileConfigs
 import com.yonsound.engine.network.IdentityRotator
 import com.yonsound.engine.network.VisitorDataStore
 import com.yonsound.engine.session.YonsoundSession
@@ -67,6 +71,74 @@ object YonsoundSourceBridge {
     @Volatile
     private var meteredNetworkSupplier: () -> Boolean = { false }
 
+    @Volatile
+    private var sabrFallbackEnabledFlag: Boolean = false
+
+    @Volatile
+    private var poTokenProviderRef: PoTokenProvider = NoOpPoTokenProvider
+
+    @Volatile
+    private var consentPoToken: PoTokenResult? = null
+
+    @Volatile
+    private var consentVisitorData: String? = null
+
+    private val effectivePoTokenProvider = object : PoTokenProvider {
+        override suspend fun getToken(videoId: String, visitorData: String?): PoTokenResult? {
+            val override = consentPoToken
+            if (override != null) {
+                val now = System.currentTimeMillis()
+                if (override.expiresAtEpochMs <= 0L || override.expiresAtEpochMs > now) {
+                    return override
+                }
+                consentPoToken = null
+            }
+            return poTokenProviderRef.getToken(videoId, visitorData)
+        }
+
+        override fun invalidate() {
+            consentPoToken = null
+            poTokenProviderRef.invalidate()
+        }
+    }
+
+    internal fun setSabrFallbackEnabled(enabled: Boolean) {
+        sabrFallbackEnabledFlag = enabled
+    }
+
+    internal fun isSabrFallbackEnabled(): Boolean =
+        sabrFallbackEnabledFlag || ClientProfileConfigs.current.enableSabrFallback
+
+    internal fun setPoTokenProvider(provider: PoTokenProvider) {
+        poTokenProviderRef = provider
+    }
+
+    internal fun getPoTokenProvider(): PoTokenProvider =
+        if (consentPoToken != null) effectivePoTokenProvider else poTokenProviderRef
+
+    internal fun applyVerificationConsent(poToken: PoTokenResult?, visitorData: String?) {
+        if (poToken != null) {
+            consentPoToken = poToken
+        }
+        if (!visitorData.isNullOrBlank()) {
+            consentVisitorData = visitorData.trim()
+        }
+    }
+
+    internal fun resolveVisitorData(): String? =
+        consentVisitorData?.takeIf { it.isNotBlank() } ?: VisitorDataStore.get()
+
+    internal fun selectStreamRoute(trackId: String?, clientId: String) {
+        streamCoordinator.selectStreamRoute(trackId, clientId)
+        if (!trackId.isNullOrBlank()) {
+            YonsoundAudioCache.evictTrack(trackId)
+        }
+    }
+
+    internal fun markSabrProtectionRequired(trackId: String, sourceClient: String) {
+        streamCoordinator.markSabrProtectionRequired(trackId, sourceClient)
+    }
+
     internal fun initializeContext(appContext: Context) {
         val ctx = appContext.applicationContext
         configureCacheDir(ctx.cacheDir)
@@ -122,11 +194,13 @@ object YonsoundSourceBridge {
     internal val streamResolver: YonsoundStreamResolver by lazy {
         YonsoundStreamResolver(
             cipher = playerCipher,
-            visitorData = VisitorDataStore::get,
+            visitorData = ::resolveVisitorData,
             identities = identities,
             onResponseCookies = ::absorbAccountCookies,
             onAuthRejected = { accountRejectedSink() },
-            isMeteredNetwork = { meteredNetworkSupplier() }
+            isMeteredNetwork = { meteredNetworkSupplier() },
+            poTokenProvider = ::getPoTokenProvider,
+            sabrFallbackEnabled = ::isSabrFallbackEnabled
         )
     }
 
@@ -138,7 +212,8 @@ object YonsoundSourceBridge {
             onAccountCookies = ::absorbAccountCookies,
             onAccountRejected = { accountRejectedSink() },
             resolver = streamResolver,
-            sourceChain = streamSourceChain
+            sourceChain = streamSourceChain,
+            sabrFallbackEnabled = ::isSabrFallbackEnabled
         )
     }
 
@@ -177,6 +252,9 @@ object YonsoundSourceBridge {
     /** Set by the playback thread when YouTube asked for verification; read by the engine. */
     @Volatile
     internal var verificationPending = false
+
+    @Volatile
+    internal var verificationReason: String? = null
 
     /** Lets the engine-owned login screen hand the web session back to the live engine. */
     @Volatile

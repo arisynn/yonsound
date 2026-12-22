@@ -30,13 +30,17 @@ import com.yonsound.engine.search.SearchHistoryStore
 import com.yonsound.engine.session.YonsoundSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -73,10 +77,11 @@ internal class EngineCatalogCoordinator(
     @Volatile
     private var cachedDiscoverRegionSignature: List<String> = emptyList()
 
+    private val fetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val regionChartCache = ConcurrentHashMap<String, Pair<Long, ChartPlaylist>>()
     private val catalogChartCache = ConcurrentHashMap<String, Pair<Long, ChartPlaylist>>()
-    private val inFlightRegionCharts = ConcurrentHashMap<String, CompletableDeferred<ChartPlaylist>>()
-    private val inFlightDiscoverFeeds = ConcurrentHashMap<String, CompletableDeferred<DiscoverFeed>>()
+    private val regionChartFlight = CatalogSingleFlight<String, ChartPlaylist>(fetchScope)
+    private val discoverFeedFlight = CatalogSingleFlight<String, DiscoverFeed>(fetchScope)
     private val resolvedExternalTracks = ConcurrentHashMap<String, TrackItem>()
     private val externalChartClient = ExternalChartClient()
     private val chartsDiskCacheFile: File by lazy { File(appContext.cacheDir, "yonsound_charts_cache_v2.json") }
@@ -84,6 +89,10 @@ internal class EngineCatalogCoordinator(
 
     @Volatile
     private var chartsDiskCacheLoaded = false
+
+    fun release() {
+        fetchScope.cancel()
+    }
 
     fun invalidateHomeCache() {
         cachedHomeRecs = null
@@ -235,106 +244,118 @@ internal class EngineCatalogCoordinator(
                 return@withContext Result.success(cached.second)
             }
             val dedupKey = regionSignature.joinToString(",")
-            if (!forceRefresh) {
-                inFlightDiscoverFeeds[dedupKey]?.let { existing ->
-                    return@withContext runCatching { existing.await() }
-                }
-            }
-            val flight = if (!forceRefresh) {
-                val created = CompletableDeferred<DiscoverFeed>()
-                val race = inFlightDiscoverFeeds.putIfAbsent(dedupKey, created)
-                if (race != null) {
-                    return@withContext runCatching { race.await() }
-                }
-                created
-            } else {
-                null
-            }
             try {
-                val session = activeSession()
-                val primaryRegions = preferredRegions.take(3)
-                val primaryExploreRegion = primaryRegions.firstOrNull { it != "ZZ" } ?: "US"
+                val feed = discoverFeedFlight.run(key = dedupKey, forceRefresh = forceRefresh) {
+                    val session = activeSession()
+                    val primaryRegions = preferredRegions.take(3)
+                    val primaryExploreRegion = primaryRegions.firstOrNull { it != "ZZ" } ?: "US"
 
-                val feed = coroutineScope {
-                    val regionFeedsDeferred = primaryRegions.take(2).distinct().map { region ->
-                        async {
-                            runCatching { catalogClient.fetchDiscoverFeed(session = session, gl = region) }
-                                .getOrDefault(DiscoverFeed())
-                        }
-                    }
-                    val moodsDeferred = async {
-                        runCatching { smartFeed.fetchMoodsAndGenres(session = session, gl = primaryExploreRegion) }
-                            .getOrDefault(emptyList())
-                    }
-                    val topChartsDeferred = primaryRegions.distinct().map { region ->
-                        async { loadRegionChartInternal(region, forceRefresh = forceRefresh, session = session) }
-                    }
-
-                    val regionFeeds = regionFeedsDeferred.awaitAll()
-                    val moods = moodsDeferred.await()
-                    val loadedTopCharts = topChartsDeferred.awaitAll().associateBy { it.regionCode }
-
-                    val nonEmptyRegionFeeds = regionFeeds.filter {
-                        it.hotArtists.isNotEmpty() || it.hotSongs.isNotEmpty() || it.newReleases.isNotEmpty()
-                    }
-                    // Hindari panggilan FEmusic_explore ganda: hanya jalankan fallback bila region feed kosong.
-                    val fallbackFeed = if (nonEmptyRegionFeeds.isEmpty()) {
-                        runCatching { sourceProvider.getDiscoverFeed() }.getOrDefault(DiscoverFeed())
-                    } else {
-                        DiscoverFeed()
-                    }
-                    val allFeeds = nonEmptyRegionFeeds.ifEmpty { listOf(fallbackFeed) }
-
-                    val mergedArtists = interleaveDistinct(allFeeds.map { it.hotArtists }, { it.id }, limit = 16)
-                    val mergedSongs = interleaveDistinct(allFeeds.map { it.hotSongs }, { it.id }, limit = 24)
-                        .map(::matchLocalTrackIfEnabled)
-                    val mergedReleases = interleaveDistinct(allFeeds.map { it.newReleases }, { it.id }, limit = 14)
-                    val mergedAlbums = interleaveDistinct(allFeeds.map { it.hotAlbums }, { it.id }, limit = 14)
-
-                    val allCharts = preferredRegions.map { code ->
-                        val loaded = loadedTopCharts[code]
-                            ?: regionChartCache[code]?.second?.let { cachedChart ->
-                                cachedChart.copy(tracks = cachedChart.tracks.map(::matchLocalTrackIfEnabled))
+                    val built = coroutineScope {
+                        // ECC-2: fetch FEmusic_explore only (never FEmusic_charts) so charts are not fetched twice.
+                        val regionFeedsDeferred = primaryRegions.take(2).distinct().map { region ->
+                            async {
+                                try {
+                                    catalogClient.fetchExploreFeed(session = session, gl = region)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    DiscoverFeed()
+                                }
                             }
-                        if (loaded != null) {
-                            loaded
-                        } else {
-                            val (title, subtitle) = YonsoundCatalogClient.chartMetadataForRegion(code)
-                            ChartPlaylist(
-                                id = "chart_${code.lowercase()}",
-                                regionCode = code,
-                                title = title,
-                                subtitle = subtitle,
-                                tracks = emptyList()
-                            )
                         }
-                    }
+                        val moodsDeferred = async {
+                            try {
+                                smartFeed.fetchMoodsAndGenres(session = session, gl = primaryExploreRegion)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                        }
+                        val topChartsDeferred = primaryRegions.distinct().map { region ->
+                            async {
+                                try {
+                                    loadRegionChartInternal(region, forceRefresh = forceRefresh, session = session)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            }
+                        }
 
-                    DiscoverFeed(
-                        hotArtists = mergedArtists,
-                        hotSongs = mergedSongs,
-                        newReleases = mergedReleases,
-                        hotAlbums = mergedAlbums,
-                        moodsAndGenres = moods.ifEmpty { fallbackFeed.moodsAndGenres },
-                        globalCharts = allCharts,
-                        preferredRegions = preferredRegions
-                    )
+                        val regionFeeds = regionFeedsDeferred.awaitAll()
+                        val moods = moodsDeferred.await()
+                        val loadedTopCharts = topChartsDeferred.awaitAll().filterNotNull().associateBy { it.regionCode }
+
+                        val nonEmptyRegionFeeds = regionFeeds.filter {
+                            it.hotArtists.isNotEmpty() || it.hotSongs.isNotEmpty() || it.newReleases.isNotEmpty()
+                        }
+                        // Hindari panggilan FEmusic_explore ganda: hanya jalankan fallback bila region feed kosong.
+                        val fallbackFeed = if (nonEmptyRegionFeeds.isEmpty()) {
+                            try {
+                                sourceProvider.getDiscoverFeed()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                DiscoverFeed()
+                            }
+                        } else {
+                            DiscoverFeed()
+                        }
+                        val allFeeds = nonEmptyRegionFeeds.ifEmpty { listOf(fallbackFeed) }
+
+                        val mergedArtists = interleaveDistinct(allFeeds.map { it.hotArtists }, { it.id }, limit = 16)
+                        val chartTrackLists = primaryRegions.mapNotNull { code ->
+                            loadedTopCharts[code]?.tracks?.takeIf { it.isNotEmpty() }
+                        }
+                        val mergedSongs = interleaveDistinct(
+                            chartTrackLists + allFeeds.map { it.hotSongs },
+                            { it.id },
+                            limit = 24
+                        ).map(::matchLocalTrackIfEnabled)
+                        val mergedReleases = interleaveDistinct(allFeeds.map { it.newReleases }, { it.id }, limit = 14)
+                        val mergedAlbums = interleaveDistinct(allFeeds.map { it.hotAlbums }, { it.id }, limit = 14)
+
+                        val allCharts = preferredRegions.map { code ->
+                            val loaded = loadedTopCharts[code]
+                                ?: regionChartCache[code]?.second?.let { cachedChart ->
+                                    cachedChart.copy(tracks = cachedChart.tracks.map(::matchLocalTrackIfEnabled))
+                                }
+                            if (loaded != null) {
+                                loaded
+                            } else {
+                                val (title, subtitle) = YonsoundCatalogClient.chartMetadataForRegion(code)
+                                ChartPlaylist(
+                                    id = "chart_${code.lowercase()}",
+                                    regionCode = code,
+                                    title = title,
+                                    subtitle = subtitle,
+                                    tracks = emptyList()
+                                )
+                            }
+                        }
+
+                        DiscoverFeed(
+                            hotArtists = mergedArtists,
+                            hotSongs = mergedSongs,
+                            newReleases = mergedReleases,
+                            hotAlbums = mergedAlbums,
+                            moodsAndGenres = moods.ifEmpty { fallbackFeed.moodsAndGenres },
+                            globalCharts = allCharts,
+                            preferredRegions = preferredRegions
+                        )
+                    }
+                    cachedDiscoverRegionSignature = regionSignature
+                    cachedDiscoverFeed = System.currentTimeMillis() to built
+                    built
                 }
-                cachedDiscoverRegionSignature = regionSignature
-                cachedDiscoverFeed = now to feed
-                flight?.complete(feed)
                 Result.success(feed)
             } catch (cancelled: CancellationException) {
-                flight?.completeExceptionally(cancelled)
                 throw cancelled
             } catch (error: Exception) {
-                flight?.completeExceptionally(error)
                 YonsoundDiagnostics.failure(DiagnosticOperation.CATALOG, error)
                 Result.failure(error)
-            } finally {
-                if (flight != null) {
-                    inFlightDiscoverFeeds.remove(dedupKey, flight)
-                }
             }
         }
 
@@ -540,19 +561,14 @@ internal class EngineCatalogCoordinator(
         if (!forceRefresh && cached != null && (now - cached.first) < CHARTS_CACHE_TTL_MS && cached.second.tracks.isNotEmpty()) {
             return cached.second.copy(tracks = cached.second.tracks.map(::matchLocalTrackIfEnabled))
         }
-        val mine = CompletableDeferred<ChartPlaylist>()
-        val existing = if (!forceRefresh) inFlightRegionCharts.putIfAbsent(code, mine) else null
-        if (existing != null) {
-            val shared = existing.await()
-            return shared.copy(tracks = shared.tracks.map(::matchLocalTrackIfEnabled))
-        }
-        try {
+        val shared = regionChartFlight.run(key = code, forceRefresh = forceRefresh) {
             val fetched = catalogClient.fetchRegionChart(regionCode = code, session = session)
             val matched = fetched.copy(tracks = fetched.tracks.map(::matchLocalTrackIfEnabled))
-            val result = if (matched.tracks.isNotEmpty()) {
-                regionChartCache[code] = now to matched
+            val fetchedAt = System.currentTimeMillis()
+            if (matched.tracks.isNotEmpty()) {
+                regionChartCache[code] = fetchedAt to matched
                 OfficialChartCatalog.findCountryEntry(code)?.let { entry ->
-                    catalogChartCache[entry.id] = now to matched.copy(
+                    catalogChartCache[entry.id] = fetchedAt to matched.copy(
                         id = entry.id,
                         title = entry.title,
                         subtitle = entry.subtitle,
@@ -567,14 +583,8 @@ internal class EngineCatalogCoordinator(
             } else {
                 matched
             }
-            mine.complete(result)
-            return result
-        } catch (error: Throwable) {
-            mine.completeExceptionally(error)
-            throw error
-        } finally {
-            inFlightRegionCharts.remove(code, mine)
         }
+        return shared.copy(tracks = shared.tracks.map(::matchLocalTrackIfEnabled))
     }
 
     private fun matchLocalTrackIfEnabled(track: TrackItem): TrackItem {
@@ -724,5 +734,47 @@ internal class EngineCatalogCoordinator(
     private companion object {
         const val HOME_CACHE_TTL_MS = 10L * 60L * 1000L
         const val CHARTS_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+    }
+}
+
+/**
+ * Cancellation-safe single-flight deduplicator (ECC-1).
+ * Runs each shared fetch on [scope] (decoupled from individual callers) so cancelling one caller
+ * never aborts in-flight work awaited by other callers, and CancellationException is never swallowed.
+ */
+internal class CatalogSingleFlight<K : Any, V>(
+    private val scope: CoroutineScope
+) {
+    private val inFlight = ConcurrentHashMap<K, CompletableDeferred<V>>()
+
+    suspend fun run(
+        key: K,
+        forceRefresh: Boolean = false,
+        block: suspend () -> V
+    ): V {
+        if (forceRefresh) {
+            return block()
+        }
+        inFlight[key]?.let { existing ->
+            return existing.await()
+        }
+        val created = CompletableDeferred<V>()
+        val existing = inFlight.putIfAbsent(key, created)
+        if (existing != null) {
+            return existing.await()
+        }
+        scope.launch {
+            try {
+                created.complete(block())
+            } catch (cancelled: CancellationException) {
+                created.completeExceptionally(cancelled)
+                throw cancelled
+            } catch (error: Throwable) {
+                created.completeExceptionally(error)
+            } finally {
+                inFlight.remove(key, created)
+            }
+        }
+        return created.await()
     }
 }

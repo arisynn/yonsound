@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -449,6 +450,7 @@ internal fun AboutCard(
     val uriHandler = LocalUriHandler.current
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    var showLicensesDialog by remember { mutableStateOf(false) }
     val email = "yondev.official@outlook.com"
 
     fun copyAddress() {
@@ -544,6 +546,12 @@ internal fun AboutCard(
                 )
             }
             SettingsPillButton(
+                text = strings.t("Lisensi Open Source", "Open Source Licenses"),
+                onClick = { showLicensesDialog = true },
+                leadingIcon = YonsoundIcons.Dual.Info,
+                modifier = Modifier.fillMaxWidth()
+            )
+            SettingsPillButton(
                 text = strings.t("Dukung YonSound", "Support YonSound"),
                 onClick = {
                     if (onOpenSupportScreen != null) {
@@ -595,6 +603,246 @@ internal fun AboutCard(
                     tint = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(15.dp)
                 )
+            }
+        }
+    }
+
+    if (showLicensesDialog) {
+        OpenSourceLicensesDialog(onDismiss = { showLicensesDialog = false })
+    }
+}
+
+internal data class OpenSourceComponentLicense(
+    val name: String,
+    val license: String,
+    val detailId: String,
+    val detailEn: String,
+    val url: String? = null
+)
+
+internal val ANDROID_OPEN_SOURCE_LICENSES: List<OpenSourceComponentLicense> = listOf(
+    OpenSourceComponentLicense(
+        name = "YonSound & yonsound-engine",
+        license = "MPL-2.0",
+        detailId = "Termasuk ikon UI YonsoundIcons.kt",
+        detailEn = "Includes UI icons (YonsoundIcons.kt)",
+        url = "https://github.com/arisynn/yonsound"
+    ),
+    OpenSourceComponentLicense(
+        name = "YonSound Sans",
+        license = "OFL-1.1",
+        detailId = "Reserved Font Name: \"YonSound Sans\"",
+        detailEn = "Reserved Font Name: \"YonSound Sans\""
+    ),
+    OpenSourceComponentLicense(
+        name = "Mozilla Rhino 1.8.1",
+        license = "MPL-2.0",
+        detailId = "Mesin eksekusi JavaScript open source",
+        detailEn = "Open-source JavaScript engine",
+        url = "https://github.com/mozilla/rhino"
+    ),
+    OpenSourceComponentLicense(
+        name = "AndroidX & Jetpack Compose (BOM 2024.11.00)",
+        license = "Apache 2.0",
+        detailId = "Komponen UI & arsitektur Android",
+        detailEn = "Android UI & architecture components"
+    ),
+    OpenSourceComponentLicense(
+        name = "AndroidX Media3 1.5.1",
+        license = "Apache 2.0",
+        detailId = "Pemutar audio ExoPlayer & MediaSession",
+        detailEn = "ExoPlayer & MediaSession audio playback"
+    ),
+    OpenSourceComponentLicense(
+        name = "Coil 2.7.0",
+        license = "Apache 2.0",
+        detailId = "Pemuat sampul album Compose",
+        detailEn = "Compose artwork image loader"
+    ),
+    OpenSourceComponentLicense(
+        name = "Kotlin Coroutines 1.9.0",
+        license = "Apache 2.0",
+        detailId = "Konkurensi asinkron Kotlin",
+        detailEn = "Kotlin asynchronous concurrency"
+    ),
+    OpenSourceComponentLicense(
+        name = "OkHttp 4.12.0",
+        license = "Apache 2.0",
+        detailId = "Klien HTTP/HTTPS & cache jaringan",
+        detailEn = "HTTP/HTTPS client & network caching"
+    ),
+    OpenSourceComponentLicense(
+        name = "Google desugar_jdk_libs_nio 2.1.2",
+        license = "GPLv2 + Classpath Exception",
+        detailId = "Desugaring pustaka standar Java NIO",
+        detailEn = "Java NIO standard library desugaring"
+    )
+)
+
+@Composable
+internal fun OpenSourceLicensesDialog(
+    onDismiss: () -> Unit
+) {
+    val strings = LocalYonsoundStrings.current
+    val uriHandler = LocalUriHandler.current
+
+    fun openSafeUrl(url: String) {
+        runCatching { uriHandler.openUri(url) }
+    }
+
+    YonsoundGlassDialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = strings.t("Lisensi Open Source", "Open Source Licenses"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = strings.t(
+                        "Komponen yang dibundel di YonSound Android",
+                        "Components bundled in YonSound Android"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Quick GitHub links (Repo, Bug Report, Feature Request)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SettingsPillButton(
+                    text = "github.com/arisynn/yonsound",
+                    onClick = { openSafeUrl("https://github.com/arisynn/yonsound") },
+                    primary = true,
+                    leadingIcon = YonsoundIcons.Dual.Public,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SettingsPillButton(
+                        text = strings.t("Lapor Bug", "Bug Report"),
+                        onClick = { openSafeUrl("https://github.com/arisynn/yonsound/issues/new") },
+                        leadingIcon = YonsoundIcons.Dual.BugReport,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SettingsPillButton(
+                        text = strings.t("Usul Fitur", "Feature Request"),
+                        onClick = { openSafeUrl("https://github.com/arisynn/yonsound/issues/new") },
+                        leadingIcon = YonsoundIcons.Dual.Lightbulb,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ANDROID_OPEN_SOURCE_LICENSES.forEach { item ->
+                    val cardModifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f))
+                        .then(
+                            if (item.url != null) {
+                                Modifier.clickable { openSafeUrl(item.url) }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                    Column(
+                        modifier = cardModifier,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ) {
+                                Text(
+                                    text = item.license,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (strings.isIndonesian) item.detailId else item.detailEn,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (item.url != null) {
+                            Text(
+                                text = item.url.removePrefix("https://"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Trademark & Brand Assets Notice
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = strings.t("Catatan Merek Dagang & Aset Merek", "Trademark & Brand Assets Notice"),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = strings.t(
+                            "Nama \"YonSound\", logo, emblem Vinyl-Wave, ikon aplikasi (launcher), wordmark (YonSoundWordmark-Regular.otf), animasi splash/outro, serta aset merek dilindungi oleh Hak Cipta & Merek Dagang di luar lisensi MPL-2.0.",
+                            "The \"YonSound\" name, logo, Vinyl-Wave emblem, launcher app icon, wordmark (YonSoundWordmark-Regular.otf), splash/outro animations, and brand assets are protected by Copyright & Trademark outside the MPL-2.0 license."
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(strings.close, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

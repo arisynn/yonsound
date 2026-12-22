@@ -47,7 +47,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yonsound.app.backup.YonsoundBackupPreview
 import com.yonsound.app.state.PlayerViewModel
+import com.yonsound.app.state.VerificationConsentRequest
 import com.yonsound.app.state.VerificationPromptState
 import androidx.compose.material3.OutlinedButton
 import android.content.Intent
@@ -66,6 +68,8 @@ import com.yonsound.app.ui.components.PlaybackDiagnosticInfo
 import com.yonsound.app.ui.components.QueueSheetContent
 import com.yonsound.app.ui.components.SleepTimerDialog
 import com.yonsound.app.ui.components.TextInputDialog
+import com.yonsound.app.ui.components.VerificationConsentDialog
+import com.yonsound.app.ui.components.VerificationWebViewModal
 import com.yonsound.app.ui.theme.YonsoundGlassDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -120,6 +124,11 @@ internal fun YonsoundAppOverlays(
     onShowSesiSheetChange: (Boolean) -> Unit = {},
     diagnosticTarget: PlaybackDiagnosticInfo? = null,
     verificationPrompt: VerificationPromptState? = null,
+    verificationConsentRequest: VerificationConsentRequest? = null,
+    showVerificationWebView: Boolean = false,
+    pendingBackupConfirmation: YonsoundBackupPreview? = null,
+    onConfirmBackupRestore: (YonsoundBackupPreview) -> Unit = {},
+    onDismissBackupRestore: () -> Unit = {},
     onOpenProxySettings: () -> Unit = {},
     sharedPlaylistDeepLinkId: String? = null,
     onDismissSharedPlaylistPreview: () -> Unit = {}
@@ -225,7 +234,8 @@ internal fun YonsoundAppOverlays(
                 streamRouteOptions = streamRouteOptions,
                 isProbingStreamRoutes = isProbingStreamRoutes,
                 onLoadStreamRoutes = viewModel::loadStreamRoutes,
-                onSelectStreamRoute = viewModel::selectStreamRoute
+                onSelectStreamRoute = viewModel::selectStreamRoute,
+                onOpenLogin = { uiState.showYtLoginDialog = true }
             )
         }
     }
@@ -462,6 +472,12 @@ internal fun YonsoundAppOverlays(
             } else null,
             onSelectStreamRoute = if (isCurrent && !flags.activePlaybackIsLocal && !infoTrack.isLocal) {
                 viewModel::selectStreamRoute
+            } else null,
+            onOpenLogin = if (isCurrent && !flags.activePlaybackIsLocal && !infoTrack.isLocal) {
+                {
+                    uiState.trackInfoTarget = null
+                    uiState.showYtLoginDialog = true
+                }
             } else null,
             onShareTrack = if (!infoTrack.isLocal && isShareableVideoId(infoTrack.id)) {
                 { shareTrack(infoTrack) }
@@ -917,6 +933,151 @@ internal fun YonsoundAppOverlays(
             },
             onDismiss = { uiState.showYtLoginDialog = false }
         )
+    }
+
+    // Play-Protect-Safe Opt-In Verification Consent Dialog & Hardened Visible WebView Modal
+    verificationConsentRequest?.let { req ->
+        VerificationConsentDialog(
+            request = req,
+            onAccept = viewModel::acceptVerificationConsent,
+            onDismiss = viewModel::dismissVerificationConsent
+        )
+    }
+    if (showVerificationWebView) {
+        VerificationWebViewModal(
+            onCompleted = { visitorData ->
+                viewModel.completeVerificationConsent(visitorData)
+            },
+            onDismiss = viewModel::dismissVerificationConsent
+        )
+    }
+
+    // Confirmation Dialog when opening a .yonsound backup directly from a file manager
+    pendingBackupConfirmation?.let { preview ->
+        val dateText = remember(preview.envelope.exportedAtEpochMs) {
+            if (preview.envelope.exportedAtEpochMs > 0L) {
+                java.text.SimpleDateFormat("dd MMM yyyy, HH:mm", java.util.Locale.getDefault())
+                    .format(java.util.Date(preview.envelope.exportedAtEpochMs))
+            } else null
+        }
+        val versionLabel = preview.envelope.appVersion.takeIf { it.isNotBlank() }?.let { "v$it" }
+        YonsoundGlassDialog(onDismissRequest = onDismissBackupRestore) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = YonsoundIcons.RestoreImport,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.t("Pulihkan cadangan YonSound?", "Restore YonSound backup?"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val metaLine = listOfNotNull(versionLabel, dateText).joinToString(" · ")
+                        if (metaLine.isNotBlank()) {
+                            Text(
+                                text = metaLine,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = strings.t(
+                                "• ${preview.playlistCount} playlist · ${preview.likedTrackCount} lagu disukai",
+                                "• ${preview.playlistCount} playlists · ${preview.likedTrackCount} liked songs"
+                            ),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (preview.folderCount > 0) {
+                            Text(
+                                text = strings.t(
+                                    "• ${preview.folderCount} folder pustaka",
+                                    "• ${preview.folderCount} library folders"
+                                ),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (preview.historyCount > 0) {
+                            Text(
+                                text = strings.t(
+                                    "• ${preview.historyCount} riwayat putar (Rewind)",
+                                    "• ${preview.historyCount} listening history entries"
+                                ),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (preview.hasPreferences) {
+                            Text(
+                                text = strings.t(
+                                    "• Termasuk preferensi tampilan & audio",
+                                    "• Includes appearance & audio preferences"
+                                ),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = strings.t(
+                        "Pustaka dan preferensi dari file cadangan ini akan dipulihkan ke YonSound.",
+                        "Library items and preferences from this backup file will be restored into YonSound."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(
+                        onClick = onDismissBackupRestore,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.cancel, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = { onConfirmBackupRestore(preview) },
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(strings.t("Pulihkan", "Restore"), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
     }
 
     if (uiState.showSplash) {

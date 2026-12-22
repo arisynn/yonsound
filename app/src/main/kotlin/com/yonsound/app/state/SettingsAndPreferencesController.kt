@@ -1,5 +1,6 @@
 package com.yonsound.app.state
 
+import com.yonsound.app.YonsoundWidgetProvider
 import com.yonsound.app.ui.settings.ProxySettings
 import com.yonsound.app.ui.settings.ProxySettingsStore
 import com.yonsound.app.ui.settings.StreamingSettings
@@ -24,6 +25,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -88,6 +93,28 @@ internal class SettingsAndPreferencesController(
     private val _cacheSizeBytes = MutableStateFlow(0L)
     val cacheSizeBytes = _cacheSizeBytes.asStateFlow()
 
+    init {
+        scope.launch {
+            combine(
+                engine.flags
+                    .map { Triple(it.routeHealth.lastSuccessfulClient, it.routeHealth.lastStreamUsedProxy, it.routeHealth.identityStage) }
+                    .distinctUntilChanged(),
+                engine.playbackState
+                    .map { it.currentTrack?.id }
+                    .distinctUntilChanged()
+            ) { _, trackId -> trackId }
+                .drop(1)
+                .collect { trackId ->
+                    val updated = runCatching { engine.getAvailableStreamRoutes(trackId) }
+                        .getOrDefault(emptyList())
+                    if (updated.isNotEmpty()) {
+                        _streamRouteOptions.value = updated
+                    }
+                    refreshStreamingStatus()
+                }
+        }
+    }
+
     fun s(id: String, en: String): String =
         if (resolveIsIndonesian(_appLanguage.value)) id else en
 
@@ -101,6 +128,7 @@ internal class SettingsAndPreferencesController(
             }
         } else {
             runCatching {
+                engine.setSabrFallbackEnabled(_streamingSettings.value.enableSabrFallback)
                 engine.setAudioCacheLimitBytes(_streamingSettings.value.audioCacheLimitBytes)
             }
         }
@@ -221,9 +249,19 @@ internal class SettingsAndPreferencesController(
         if (cleanId.isEmpty()) return
         engine.selectStreamRoute(cleanId)
         val trackId = engine.playbackState.value.currentTrack?.id
-        val updated = runCatching { engine.getAvailableStreamRoutes(trackId) }.getOrDefault(emptyList())
-        if (updated.isNotEmpty()) {
-            _streamRouteOptions.value = updated
+        val fromEngine = runCatching { engine.getAvailableStreamRoutes(trackId) }.getOrDefault(emptyList())
+        val baseList = fromEngine.ifEmpty { _streamRouteOptions.value }
+        if (baseList.isNotEmpty()) {
+            val engineMarkedActive = baseList.any {
+                it.clientId.equals(cleanId, ignoreCase = true) && it.isActive
+            }
+            _streamRouteOptions.value = if (engineMarkedActive) {
+                baseList
+            } else {
+                baseList.map { opt ->
+                    opt.copy(isActive = opt.clientId.equals(cleanId, ignoreCase = true))
+                }
+            }
         }
         refreshStreamingStatus()
         val branded = formatYonsoundStreamLabel(cleanId)
@@ -314,9 +352,11 @@ internal class SettingsAndPreferencesController(
             YouTubeClientConfig(
                 primarySourceEnabled = true,
                 secondarySourceUrls = settings.secondarySourceUrls,
-                rotationEnabled = settings.rotationEnabled
+                rotationEnabled = settings.rotationEnabled,
+                enableSabrFallback = settings.enableSabrFallback
             )
         )
+        engine.setSabrFallbackEnabled(settings.enableSabrFallback)
         engine.setAudioCacheLimitBytes(settings.audioCacheLimitBytes)
     }
 
@@ -340,6 +380,7 @@ internal class SettingsAndPreferencesController(
             withContext(ioDispatcher) {
                 runCatching { engine.clearEngineCaches() }
                 runCatching { onClearImageMemoryCache() }
+                runCatching { YonsoundWidgetProvider.clearArtworkMemoryCache() }
                 SAFE_TEMP_CACHE_DIRS.forEach { dirName ->
                     runCatching {
                         val dir = File(cacheDir, dirName)

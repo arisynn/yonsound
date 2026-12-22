@@ -606,4 +606,117 @@ class YonsoundStreamCoordinatorTest {
         assertEquals(StreamRouteStatus.RECOVERING, probedById[YonsoundStreamClient.IOS_PRODUCER.name]?.status)
         assertEquals(StreamRouteStatus.UNAVAILABLE, probedById[YonsoundStreamClient.TV_SAMSUNG.name]?.status)
     }
+
+    @Test
+    fun `ROUTE-UI-01 selectStreamRoute immediately updates getAvailableRoutes and avoids stale cached stream`() = runBlocking {
+        val now = 50_000L
+        val resolver = YonsoundStreamResolver(
+            cipher = fakeCipher,
+            clockMs = { now },
+            playerFetcher = { profile, _, _ -> okJson("https://cdn.example.test/${profile.name}") }
+        )
+        val coordinator = YonsoundStreamCoordinator(
+            clockMs = { now },
+            resolver = resolver
+        )
+        val trackId = "routeUiTrack"
+        val first = coordinator.resolveStream(trackId, AudioQuality.MEDIUM)
+        assertEquals(YonsoundStreamClient.VISIONOS.name, first.sourceClient)
+
+        // Immediately after selecting IOS_PRODUCER, getAvailableRoutes must mark IOS_PRODUCER active (even with null activeClient)
+        coordinator.selectStreamRoute(trackId, YonsoundStreamClient.IOS_PRODUCER.name)
+        val routes = coordinator.getAvailableRoutes(trackId, activeClient = null, hasAuthSession = false)
+        val byId = routes.associateBy { it.clientId }
+        assertTrue(byId[YonsoundStreamClient.IOS_PRODUCER.name]?.isActive == true)
+        assertFalse(byId[YonsoundStreamClient.VISIONOS.name]?.isActive == true)
+
+        // Next resolve must serve IOS_PRODUCER (never stale cached VISIONOS)
+        val switched = coordinator.resolveStream(trackId, AudioQuality.MEDIUM)
+        assertEquals(YonsoundStreamClient.IOS_PRODUCER.name, switched.sourceClient)
+        assertEquals("https://cdn.example.test/IOS_PRODUCER", switched.url)
+
+        // Sticky route also applies to the next track
+        val nextTrack = coordinator.resolveStream("nextTrack22", AudioQuality.MEDIUM)
+        assertEquals(YonsoundStreamClient.IOS_PRODUCER.name, nextTrack.sourceClient)
+    }
+
+    @Test
+    fun `AUD-03 switchStreamRoute skips identities escalate when only one candidate is enabled`() {
+        val now = 60_000L
+        var escalations = 0
+        val identities = IdentityRotator(
+            clockMs = { now },
+            directIdRotator = {
+                escalations++
+                true
+            }
+        )
+        val coordinator = YonsoundStreamCoordinator(
+            identities = identities,
+            clockMs = { now },
+            resolver = YonsoundStreamResolver(cipher = fakeCipher, clockMs = { now }, playerFetcher = { _, _, _ -> okJson() })
+        )
+        val singleClientConfig = YouTubeClientConfig.fromJson(
+            """{"disabledClients":["IOS_PRODUCER","TV_SAMSUNG","WEB_EMBEDDED","MWEB","ANDROID_KIDS","IOS_KIDS","TV_AUTH","WEB_REMIX_AUTH"]}"""
+        )
+
+        repeat(3) {
+            val chosen = coordinator.switchStreamRoute("singleCand1", YonsoundStreamClient.VISIONOS.name, singleClientConfig)
+            assertEquals(YonsoundStreamClient.VISIONOS.name, chosen)
+        }
+        assertEquals("Must NOT burn identity escalations when allCandidates.size <= 1", 0, escalations)
+    }
+
+    @Test
+    fun `Stage 3 SABR anon fallback activates when direct clients fail and sps 3 excludes SABR for track`() = runBlocking {
+        val now = 70_000L
+        val sabrJson = JSONObject()
+            .put("playabilityStatus", JSONObject().put("status", "OK"))
+            .put(
+                "streamingData",
+                JSONObject()
+                    .put("serverAbrStreamingUrl", "https://rr1---sn-example.googlevideo.com/videoplayback?expire=9000")
+                    .put(
+                        "adaptiveFormats",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("itag", 140)
+                                .put("mimeType", "audio/mp4; codecs=\"mp4a.40.2\"")
+                                .put("averageBitrate", 128_000)
+                        )
+                    )
+            )
+            .put(
+                "playerConfig",
+                JSONObject().put(
+                    "mediaCommonConfig",
+                    JSONObject().put(
+                        "mediaUstreamerRequestConfig",
+                        JSONObject().put("videoPlaybackUstreamerConfig", "dXN0cmVhbWVy")
+                    )
+                )
+            )
+        val resolver = YonsoundStreamResolver(
+            cipher = fakeCipher,
+            clockMs = { now },
+            sabrFallbackEnabled = { true },
+            playerFetcher = { profile, _, _ ->
+                if (profile == YonsoundStreamClient.IOS) sabrJson
+                else JSONObject().put("playabilityStatus", JSONObject().put("status", "UNPLAYABLE"))
+            }
+        )
+        val coordinator = YonsoundStreamCoordinator(
+            clockMs = { now },
+            resolver = resolver,
+            sabrFallbackEnabled = { true }
+        )
+
+        val stream = coordinator.resolveStream("sabrTrack11", AudioQuality.MEDIUM)
+        assertEquals("SABR_IOS", stream.sourceClient)
+        assertTrue(stream.sabrDescriptor != null)
+
+        // Marking sps == 3 blocks SABR for this track so SABR without token is not retried
+        coordinator.markSabrProtectionRequired("sabrTrack11", stream.sourceClient)
+        assertTrue(coordinator.isSabrProtectionBlocked("sabrTrack11"))
+    }
 }

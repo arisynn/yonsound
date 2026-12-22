@@ -40,9 +40,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import com.yonsound.app.BuildConfig
-import com.yonsound.app.backup.decodeBackup
-import com.yonsound.app.backup.decodeListeningHistoryJson
-import com.yonsound.app.backup.encodeBackup
+import com.yonsound.app.backup.YonsoundBackupPreview
+import com.yonsound.app.backup.buildBackupPreview
+import com.yonsound.app.backup.decodeBackupBytes
+import com.yonsound.app.backup.encodeBackupBytes
 import com.yonsound.app.session.SesiClient
 import com.yonsound.app.session.SesiPlaybackSnapshot
 import com.yonsound.app.session.isShareableVideoId
@@ -79,9 +80,10 @@ import com.yonsound.app.ui.components.OfflineDownloadContext
 import com.yonsound.app.ui.components.PlaylistAddModeContext
 import com.yonsound.app.ui.player.YonsoundLayoutSpec
 import com.yonsound.app.ui.settings.PLAYLIST_IMPORT_MIME_TYPES
+import com.yonsound.app.ui.settings.readBytesFromUri
 import com.yonsound.app.ui.settings.readTextFromUri
 import com.yonsound.app.ui.settings.rememberPlaylistFileImportLauncher
-import com.yonsound.app.ui.settings.writeTextToUri
+import com.yonsound.app.ui.settings.writeBytesToUri
 import com.yonsound.app.ui.theme.LocalYonsoundMetrics
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.mistCanvasBackground
@@ -99,6 +101,8 @@ internal fun YonsoundApp(
     showSplashOnStart: Boolean,
     pendingDeepLink: YonsoundDeepLink? = null,
     onConsumeDeepLink: () -> Unit = {},
+    pendingBackupUri: Uri? = null,
+    onConsumeBackupUri: () -> Unit = {},
     checkingUpdate: Boolean = false,
     onCheckForUpdates: () -> Unit = {}
 ) {
@@ -160,6 +164,9 @@ internal fun YonsoundApp(
     val sessionDisplayName by viewModel.sessionDisplayName.collectAsStateWithLifecycle()
     val diagnosticTarget by viewModel.diagnosticDialogTarget.collectAsStateWithLifecycle()
     val verificationPrompt by viewModel.verificationPrompt.collectAsStateWithLifecycle()
+    val verificationConsentRequest by viewModel.verificationConsentRequest.collectAsStateWithLifecycle()
+    val showVerificationWebView by viewModel.showVerificationWebView.collectAsStateWithLifecycle()
+    var pendingBackupConfirmation by remember { mutableStateOf<YonsoundBackupPreview?>(null) }
 
     val snackbar = remember { SnackbarHostState() }
     val uiState = rememberYonsoundUiState(showSplashOnStart = showSplashOnStart, viewModel = viewModel)
@@ -385,6 +392,98 @@ internal fun YonsoundApp(
         }
     }
 
+    val applyRestoredBackup: (YonsoundBackupPreview) -> Unit = { preview ->
+        val env = preview.envelope
+        // Apply preferences ONLY after library restore succeeds so a corrupt backup never mutates settings.
+        viewModel.restoreFullBackup(
+            libraryJson = env.libraryJson,
+            historyEvents = preview.historyEvents,
+            onLibraryRestored = {
+                var prefsApplied = 0
+                env.preferencesJson?.let { prefsRaw ->
+                    runCatching {
+                        val p = JSONObject(prefsRaw)
+                        p.optString("themeMode").takeIf { it.isNotBlank() }?.let {
+                            runCatching { viewModel.setThemeMode(ThemeMode.valueOf(it)); prefsApplied++ }
+                        }
+                        p.optString("fontPreference").takeIf { it.isNotBlank() }?.let {
+                            runCatching { viewModel.setFontPreference(FontPreference.valueOf(it)); prefsApplied++ }
+                        }
+                        p.optString("appLanguage").takeIf { it.isNotBlank() }?.let {
+                            viewModel.setAppLanguage(AppLanguage.fromStorageKey(it)); prefsApplied++
+                        }
+                        if (p.has("aodEnabled")) {
+                            viewModel.setAodEnabled(p.optBoolean("aodEnabled")); prefsApplied++
+                        }
+                        p.optString("sessionDisplayName").takeIf { it.isNotBlank() }?.let {
+                            viewModel.updateSessionDisplayName(it); prefsApplied++
+                        }
+                        p.optString("preferredQuality").takeIf { it.isNotBlank() }?.let {
+                            runCatching { viewModel.setAudioQuality(AudioQuality.valueOf(it)); prefsApplied++ }
+                        }
+                        if (p.has("normalizeAudio")) {
+                            viewModel.setNormalizeAudio(p.optBoolean("normalizeAudio")); prefsApplied++
+                        }
+                        if (p.has("skipSilence")) {
+                            viewModel.setSkipSilence(p.optBoolean("skipSilence")); prefsApplied++
+                        }
+                        if (p.has("crossfadeSeconds")) {
+                            viewModel.setCrossfadeSeconds(p.optInt("crossfadeSeconds", 0)); prefsApplied++
+                        }
+                        if (p.has("autoplayEnabled")) {
+                            viewModel.setAutoplayEnabled(p.optBoolean("autoplayEnabled")); prefsApplied++
+                        }
+                        if (p.has("playbackSpeed")) {
+                            viewModel.setPlaybackSpeed(p.optDouble("playbackSpeed", 1.0).toFloat()); prefsApplied++
+                        }
+                        p.optString("eqPreset").takeIf { it.isNotBlank() }?.let {
+                            runCatching { viewModel.setEqPreset(EqPreset.valueOf(it)); prefsApplied++ }
+                        }
+                    }
+                }
+                if (prefsApplied > 0) {
+                    currentStrings.t("$prefsApplied pengaturan", "$prefsApplied settings")
+                } else null
+            }
+        )
+    }
+
+    LaunchedEffect(pendingBackupUri) {
+        val uri = pendingBackupUri ?: return@LaunchedEffect
+        onConsumeBackupUri()
+        fileIoScope.launch {
+            val readRes = withContext(Dispatchers.IO) { readBytesFromUri(appContext, uri) }
+            readRes.fold(
+                onSuccess = { bytes ->
+                    val decoded = withContext(Dispatchers.Default) {
+                        decodeBackupBytes(bytes).map(::buildBackupPreview)
+                    }
+                    decoded.fold(
+                        onSuccess = { preview ->
+                            pendingBackupConfirmation = preview
+                        },
+                        onFailure = { err ->
+                            viewModel.emitMessage(
+                                err.message ?: currentStrings.t(
+                                    "File cadangan tidak valid.",
+                                    "Invalid backup file."
+                                )
+                            )
+                        }
+                    )
+                },
+                onFailure = { err ->
+                    viewModel.emitMessage(
+                        err.message ?: currentStrings.t(
+                            "Gagal membaca file cadangan.",
+                            "Failed to read backup file."
+                        )
+                    )
+                }
+            )
+        }
+    }
+
     val handleExportBackupToUri: (Uri) -> Unit = { uri ->
         fileIoScope.launch {
             val jsonResult = viewModel.exportLibraryBackupJson()
@@ -404,15 +503,15 @@ internal fun YonsoundApp(
                         put("playbackSpeed", flags.playbackSpeed.toDouble())
                         put("eqPreset", flags.eqPreset.name)
                     }
-                    val encoded = withContext(Dispatchers.Default) {
-                        encodeBackup(
+                    val encodedBytes = withContext(Dispatchers.Default) {
+                        encodeBackupBytes(
                             appVersion = BuildConfig.VERSION_NAME,
                             libraryJson = libraryJson,
                             history = viewModel.getListeningHistorySnapshot(),
                             preferences = prefsObj
                         )
                     }
-                    val writeRes = withContext(Dispatchers.IO) { writeTextToUri(appContext, uri, encoded) }
+                    val writeRes = withContext(Dispatchers.IO) { writeBytesToUri(appContext, uri, encodedBytes) }
                     writeRes.fold(
                         onSuccess = {
                             viewModel.emitMessage(
@@ -432,69 +531,14 @@ internal fun YonsoundApp(
 
     val handleRestoreBackupFromUri: (Uri) -> Unit = { uri ->
         fileIoScope.launch {
-            val readRes = withContext(Dispatchers.IO) { readTextFromUri(appContext, uri) }
+            val readRes = withContext(Dispatchers.IO) { readBytesFromUri(appContext, uri) }
             readRes.fold(
-                onSuccess = { raw ->
+                onSuccess = { bytes ->
                     val decoded = withContext(Dispatchers.Default) {
-                        decodeBackup(raw).map { env ->
-                            env to decodeListeningHistoryJson(env.historyJson)
-                        }
+                        decodeBackupBytes(bytes).map(::buildBackupPreview)
                     }
                     decoded.fold(
-                        onSuccess = { (env, historyEvents) ->
-                            // Apply preferences ONLY after library restore succeeds so a corrupt backup never mutates settings.
-                            viewModel.restoreFullBackup(
-                                libraryJson = env.libraryJson,
-                                historyEvents = historyEvents,
-                                onLibraryRestored = {
-                                    var prefsApplied = 0
-                                    env.preferencesJson?.let { prefsRaw ->
-                                        runCatching {
-                                            val p = JSONObject(prefsRaw)
-                                            p.optString("themeMode").takeIf { it.isNotBlank() }?.let {
-                                                runCatching { viewModel.setThemeMode(ThemeMode.valueOf(it)); prefsApplied++ }
-                                            }
-                                            p.optString("fontPreference").takeIf { it.isNotBlank() }?.let {
-                                                runCatching { viewModel.setFontPreference(FontPreference.valueOf(it)); prefsApplied++ }
-                                            }
-                                            p.optString("appLanguage").takeIf { it.isNotBlank() }?.let {
-                                                viewModel.setAppLanguage(AppLanguage.fromStorageKey(it)); prefsApplied++
-                                            }
-                                            if (p.has("aodEnabled")) {
-                                                viewModel.setAodEnabled(p.optBoolean("aodEnabled")); prefsApplied++
-                                            }
-                                            p.optString("sessionDisplayName").takeIf { it.isNotBlank() }?.let {
-                                                viewModel.updateSessionDisplayName(it); prefsApplied++
-                                            }
-                                            p.optString("preferredQuality").takeIf { it.isNotBlank() }?.let {
-                                                runCatching { viewModel.setAudioQuality(AudioQuality.valueOf(it)); prefsApplied++ }
-                                            }
-                                            if (p.has("normalizeAudio")) {
-                                                viewModel.setNormalizeAudio(p.optBoolean("normalizeAudio")); prefsApplied++
-                                            }
-                                            if (p.has("skipSilence")) {
-                                                viewModel.setSkipSilence(p.optBoolean("skipSilence")); prefsApplied++
-                                            }
-                                            if (p.has("crossfadeSeconds")) {
-                                                viewModel.setCrossfadeSeconds(p.optInt("crossfadeSeconds", 0)); prefsApplied++
-                                            }
-                                            if (p.has("autoplayEnabled")) {
-                                                viewModel.setAutoplayEnabled(p.optBoolean("autoplayEnabled")); prefsApplied++
-                                            }
-                                            if (p.has("playbackSpeed")) {
-                                                viewModel.setPlaybackSpeed(p.optDouble("playbackSpeed", 1.0).toFloat()); prefsApplied++
-                                            }
-                                            p.optString("eqPreset").takeIf { it.isNotBlank() }?.let {
-                                                runCatching { viewModel.setEqPreset(EqPreset.valueOf(it)); prefsApplied++ }
-                                            }
-                                        }
-                                    }
-                                    if (prefsApplied > 0) {
-                                        currentStrings.t("$prefsApplied pengaturan", "$prefsApplied settings")
-                                    } else null
-                                }
-                            )
-                        },
+                        onSuccess = { preview -> applyRestoredBackup(preview) },
                         onFailure = { err ->
                             viewModel.emitMessage(err.message ?: currentStrings.t("File cadangan tidak valid.", "Invalid backup file."))
                         }
@@ -770,6 +814,14 @@ internal fun YonsoundApp(
                 onShowSesiSheetChange = { showSesiSheet = it },
                 diagnosticTarget = diagnosticTarget,
                 verificationPrompt = verificationPrompt,
+                verificationConsentRequest = verificationConsentRequest,
+                showVerificationWebView = showVerificationWebView,
+                pendingBackupConfirmation = pendingBackupConfirmation,
+                onConfirmBackupRestore = { preview ->
+                    pendingBackupConfirmation = null
+                    applyRestoredBackup(preview)
+                },
+                onDismissBackupRestore = { pendingBackupConfirmation = null },
                 onOpenProxySettings = {
                     uiState.showNowPlaying = false
                     openSettingsAdvanced = true

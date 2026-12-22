@@ -233,6 +233,9 @@ interface YonsoundEngine {
         getAvailableStreamRoutes(trackId)
     fun selectStreamRoute(clientId: String) = Unit
     fun setAudioCacheLimitBytes(maxBytes: Long) = Unit
+    fun setSabrFallbackEnabled(enabled: Boolean) = Unit
+    fun setPoTokenProvider(provider: PoTokenProvider) = Unit
+    fun onVerificationConsentCompleted(poToken: PoTokenResult? = null, visitorData: String? = null) = Unit
     fun getEngineCacheStats(): AudioCacheStats = AudioCacheStats()
     suspend fun clearEngineCaches() = Unit
     fun getListeningHistorySnapshot(): List<ListeningEvent> = emptyList()

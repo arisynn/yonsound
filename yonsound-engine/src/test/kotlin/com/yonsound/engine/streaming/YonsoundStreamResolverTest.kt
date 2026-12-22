@@ -5,6 +5,8 @@ import com.yonsound.engine.api.DiagnosticOperation
 import com.yonsound.engine.api.DiagnosticReason
 import com.yonsound.engine.api.EngineDiagnostic
 import com.yonsound.engine.api.IdentityStage
+import com.yonsound.engine.api.PoTokenProvider
+import com.yonsound.engine.api.PoTokenResult
 import com.yonsound.engine.api.ProxyEndpoint
 import com.yonsound.engine.api.YouTubeClientConfig
 import com.yonsound.engine.cipher.YonsoundCipher
@@ -366,17 +368,25 @@ class YonsoundStreamResolverTest {
     }
 
     @Test
-    fun `progressive format is used when adaptive formats have no audio`() {
-        val json = org.json.JSONObject(
-            """{"playabilityStatus":{"status":"OK"},"streamingData":{"formats":[
-            {"mimeType":"video/mp4; codecs=\"avc1, mp4a\"","audioQuality":"AUDIO_QUALITY_LOW",
-             "bitrate":500000,"url":"https://a.googlevideo.com/v?expire=3000"}]}}"""
-        )
-        val stream = YonsoundStreamResolver.parsePlayerResponse(
-            json, "dQw4w9WgXcQ", AudioQuality.HIGH, YonsoundStreamClient.IOS, 1_000_000L
-        )
-        assertEquals("video/mp4", stream!!.mimeType)
-        assertEquals(0, stream.bitrateKbps)
+    fun `progressive format is used when adaptive formats have no audio and computes real bitrate`() {
+        val diagnostics = mutableListOf<EngineDiagnostic>()
+        val previous = YonsoundDiagnostics.logger
+        try {
+            YonsoundDiagnostics.logger = { diagnostics += it }
+            val json = org.json.JSONObject(
+                """{"playabilityStatus":{"status":"OK"},"streamingData":{"formats":[
+                {"mimeType":"video/mp4; codecs=\"avc1, mp4a\"","audioQuality":"AUDIO_QUALITY_LOW",
+                 "bitrate":500000,"url":"https://a.googlevideo.com/v?expire=3000"}]}}"""
+            )
+            val stream = YonsoundStreamResolver.parsePlayerResponse(
+                json, "dQw4w9WgXcQ", AudioQuality.HIGH, YonsoundStreamClient.IOS, 1_000_000L
+            )
+            assertEquals("video/mp4", stream!!.mimeType)
+            assertEquals(500, stream.bitrateKbps)
+            assertTrue(diagnostics.any { it.client == "IOS_PROGRESSIVE_VIDEO_WIFI" })
+        } finally {
+            YonsoundDiagnostics.logger = previous
+        }
     }
 
     @Test
@@ -567,6 +577,135 @@ class YonsoundStreamResolverTest {
         assertEquals(
             "https://cdn.example.test/v?expire=3000&n=rawN",
             safeResolver.resolveAudioStream("dQw4w9WgXcQ", AudioQuality.MEDIUM).url
+        )
+    }
+
+    @Test
+    fun `AUD-05 HIGH quality prefers 128k Opus over 256k AAC on equal distance from 192k`() {
+        val candidates = listOf(
+            AudioFormatCandidate("https://cdn.example.test/aac256", "audio/mp4", bitrateKbps = 256),
+            AudioFormatCandidate("https://cdn.example.test/opus128", "audio/webm", bitrateKbps = 128)
+        )
+        val chosen = YonsoundStreamResolver.selectAudioFormat(candidates, AudioQuality.HIGH)
+        assertNotNull(chosen)
+        assertEquals(128, chosen!!.bitrateKbps)
+        assertEquals("audio/webm", chosen.mimeType)
+
+        // When bitrates are equal, audio/mp4 is still preferred as secondary tie-breaker.
+        val equalBitrate = listOf(
+            AudioFormatCandidate("https://cdn.example.test/opus128", "audio/webm", bitrateKbps = 128),
+            AudioFormatCandidate("https://cdn.example.test/aac128", "audio/mp4", bitrateKbps = 128)
+        )
+        val chosenEqual = YonsoundStreamResolver.selectAudioFormat(equalBitrate, AudioQuality.MEDIUM)
+        assertEquals("audio/mp4", chosenEqual?.mimeType)
+    }
+
+    @Test
+    fun `SABR_ONLY response is captured without tripping circuit breaker and activates only when flag enabled`() {
+        val sabrOnlyJson = JSONObject()
+            .put("playabilityStatus", JSONObject().put("status", "OK"))
+            .put("videoDetails", JSONObject().put("lengthSeconds", "215"))
+            .put(
+                "streamingData",
+                JSONObject()
+                    .put("serverAbrStreamingUrl", "https://rr1---sn-example.googlevideo.com/videoplayback?expire=5000")
+                    .put(
+                        "adaptiveFormats",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("itag", 140)
+                                .put("mimeType", "audio/mp4; codecs=\"mp4a.40.2\"")
+                                .put("averageBitrate", 128_000)
+                                .put("approxDurationMs", "215000")
+                        )
+                    )
+            )
+            .put(
+                "playerConfig",
+                JSONObject().put(
+                    "mediaCommonConfig",
+                    JSONObject().put(
+                        "mediaUstreamerRequestConfig",
+                        JSONObject().put("videoPlaybackUstreamerConfig", "CgZ1c3RyZWFt")
+                    )
+                )
+            )
+
+        val breaker = ClientCircuitBreaker(failureThreshold = 1, openDurationMs = 60_000L)
+        val diagnostics = mutableListOf<EngineDiagnostic>()
+        val previous = YonsoundDiagnostics.logger
+        try {
+            YonsoundDiagnostics.logger = { diagnostics += it }
+            val disabledResolver = YonsoundStreamResolver(
+                cipher = fakeCipher,
+                clockMs = { 1_000_000L },
+                circuitBreaker = breaker,
+                playerFetcher = { _, _, _ -> sabrOnlyJson },
+                sabrFallbackEnabled = { false }
+            )
+            assertThrows(StreamUnavailableException::class.java) {
+                disabledResolver.resolveAudioStream("dQw4w9WgXcQ", AudioQuality.MEDIUM)
+            }
+            assertFalse("SABR_ONLY must not trip VISIONOS circuit breaker", disabledResolver.isCircuitOpen(YonsoundStreamClient.VISIONOS))
+            assertTrue(diagnostics.any { it.client == "SABR_ONLY_VISIONOS" })
+
+            // With enableSabrFallback = true, captured SABR_ONLY descriptor is returned cleanly.
+            val enabledResolver = YonsoundStreamResolver(
+                cipher = fakeCipher,
+                clockMs = { 1_000_000L },
+                playerFetcher = { _, _, _ -> sabrOnlyJson },
+                sabrFallbackEnabled = { true }
+            )
+            val stream = enabledResolver.resolveAudioStream("dQw4w9WgXcQ", AudioQuality.MEDIUM)
+            assertEquals("SABR_VISIONOS", stream.sourceClient)
+            assertNotNull(stream.sabrDescriptor)
+            assertEquals("CgZ1c3RyZWFt", stream.sabrDescriptor!!.ustreamerConfigBase64)
+            assertEquals(140, stream.sabrDescriptor!!.preferredItag)
+            assertEquals(215_000L, stream.sabrDescriptor!!.durationMs)
+        } finally {
+            YonsoundDiagnostics.logger = previous
+        }
+    }
+
+    @Test
+    fun `PoTokenProvider attaches playerPoToken to payload and gvsPoToken as pot query parameter`() {
+        val capturedPayloads = mutableListOf<JSONObject>()
+        val okBody = samplePlayerJson(
+            audioFormat(url = "https://rr1---sn-example.googlevideo.com/videoplayback?expire=4000")
+        ).toString()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val buf = okio.Buffer()
+            req.body!!.writeTo(buf)
+            capturedPayloads += JSONObject(buf.readUtf8())
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(okBody.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+
+        val provider = object : PoTokenProvider {
+            override suspend fun getToken(videoId: String, visitorData: String?): PoTokenResult =
+                PoTokenResult(
+                    playerPoToken = "player-po-token-xyz",
+                    gvsPoToken = "gvs-po-token-abc",
+                    expiresAtEpochMs = 9_999_999L
+                )
+        }
+        val resolver = YonsoundStreamResolver(
+            cipher = fakeCipher,
+            client = http,
+            clockMs = { 1_000_000L },
+            visitorData = { "visitor-123" },
+            poTokenProvider = { provider }
+        )
+
+        val stream = resolver.resolveAudioStream("dQw4w9WgXcQ", AudioQuality.MEDIUM)
+        assertEquals(
+            "player-po-token-xyz",
+            capturedPayloads.first().getJSONObject("serviceIntegrityDimensions").getString("poToken")
+        )
+        assertTrue(
+            "Expected &pot=gvs-po-token-abc in ${stream.url}",
+            stream.url.contains("pot=gvs-po-token-abc")
         )
     }
 }

@@ -64,7 +64,8 @@ internal class YonsoundStreamCoordinator(
         onResponseCookies = onAccountCookies,
         onAuthRejected = onAccountRejected
     ),
-    private val sourceChain: StreamSourceChain? = null
+    private val sourceChain: StreamSourceChain? = null,
+    private val sabrFallbackEnabled: () -> Boolean = { false }
 ) {
     private data class TrackRouteState(
         var cursorIndex: Int = 0,
@@ -87,6 +88,8 @@ internal class YonsoundStreamCoordinator(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TrackRouteState>?): Boolean =
             size > MAX_TRACK_ROUTE_STATES
     }
+    /** Pilihan rute manual lintas lagu agar klik Route Picker tetap terasa konsisten. */
+    private var stickyPreferredClient: String? = null
     /** trackId -> preferAuthUntilEpochMs (per-lagu, bukan global). */
     private val authPreferredByTrack = LinkedHashMap<String, Long>(32, 0.75f, true)
     private val probeCache = ConcurrentHashMap<String, ProbeCacheEntry>()
@@ -199,7 +202,7 @@ internal class YonsoundStreamCoordinator(
     }
 
     /**
-     * Hard-exclusion hanya untuk error fatal nyata (HTTP 403/410, UNPLAYABLE, cipher rusak)
+     * Hard-exclusion hanya untuk error fatal nyata (HTTP 403/410, PO_TOKEN_403, UNPLAYABLE, cipher rusak)
      * dengan TTL singkat ([clientExclusionTtlMs], default 3 menit).
      */
     internal fun invalidate(quality: AudioQuality, expired: ResolvedStream) {
@@ -216,24 +219,52 @@ internal class YonsoundStreamCoordinator(
     }
 
     /**
-     * Pemilihan jalur manual oleh pengguna dari Popup Pemilih Jalur.
-     * Memprioritaskan [clientId] tanpa memasukkan jalur lain ke hard-exclusion.
+     * Dipanggil saat UMP mengirim `sps == 3` (wajib PO-Token) tanpa PO-Token aktif:
+     * langsung hard-exclude jalur SABR untuk lagu ini selama 3 menit agar eskalasi segera lanjut.
      */
-    internal fun selectStreamRoute(trackId: String, clientId: String) {
+    internal fun markSabrProtectionRequired(trackId: String, sourceClient: String) {
+        val expiresAt = clockMs() + clientExclusionTtlMs
+        synchronized(routeStateLock) {
+            val state = routeStatesByTrack.getOrPut(trackId) { TrackRouteState() }
+            if (sourceClient.isNotBlank()) {
+                state.hardExcludedClients[sourceClient] = expiresAt
+            }
+            state.hardExcludedClients[YonsoundStreamResolver.SABR_ALL_EXCLUDED_KEY] = expiresAt
+            if (state.preferredClient?.startsWith("SABR", ignoreCase = true) == true) {
+                state.preferredClient = null
+            }
+        }
+        invalidateTrack(trackId)
+    }
+
+    internal fun isSabrProtectionBlocked(trackId: String): Boolean =
+        YonsoundStreamResolver.SABR_ALL_EXCLUDED_KEY in snapshotExcludedClients(trackId)
+
+    /**
+     * Pemilihan jalur manual oleh pengguna dari Popup Pemilih Jalur.
+     * Memprioritaskan [clientId] secara langsung (dan sticky lintas lagu) tanpa mem-blacklist jalur lain.
+     */
+    internal fun selectStreamRoute(trackId: String?, clientId: String) {
         val normalized = clientId.trim().uppercase()
         if (normalized.isEmpty()) return
         synchronized(routeStateLock) {
-            val state = routeStatesByTrack.getOrPut(trackId) { TrackRouteState() }
-            state.preferredClient = normalized
-            state.softSkippedClients.remove(normalized)
-            state.hardExcludedClients.remove(normalized)
-            val profile = YonsoundStreamClient.findByName(normalized)
-            if (profile?.requiresAuth == true) {
-                state.authFallbackUsed = false
+            stickyPreferredClient = normalized
+            if (!trackId.isNullOrBlank()) {
+                val state = routeStatesByTrack.getOrPut(trackId) { TrackRouteState() }
+                state.preferredClient = normalized
+                state.softSkippedClients.remove(normalized)
+                state.hardExcludedClients.remove(normalized)
+                val profile = YonsoundStreamClient.findByName(normalized)
+                if (profile?.requiresAuth == true) {
+                    state.authFallbackUsed = false
+                }
             }
         }
         resolver.resetCircuitBreaker(normalized)
-        invalidateTrack(trackId)
+        cache.clear()
+        if (!trackId.isNullOrBlank()) {
+            invalidateTrack(trackId)
+        }
     }
 
     /**
@@ -263,6 +294,7 @@ internal class YonsoundStreamCoordinator(
             val state = routeStatesByTrack.getOrPut(trackId) { TrackRouteState() }
             val currentName = activeClient?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
                 ?: state.preferredClient
+                ?: stickyPreferredClient
             if (currentName != null) {
                 state.softSkippedClients.add(currentName)
             }
@@ -289,10 +321,14 @@ internal class YonsoundStreamCoordinator(
                 allCandidates.first()
             }
             state.preferredClient = next.name
+            if (stickyPreferredClient != null) {
+                stickyPreferredClient = next.name
+            }
             next
         }
 
-        if (wrappedAround) {
+        // AUD-03: lewati identities.escalate() saat kandidat <= 1 agar kuota rotasi tidak terbuang sia-sia.
+        if (wrappedAround && allCandidates.size > 1) {
             val currentRoute = identities.currentRoute()
             identities.escalate(currentRoute)
             resolver.resetCircuitBreaker()
@@ -307,6 +343,7 @@ internal class YonsoundStreamCoordinator(
         prefetchCooldownUntilMs = 0L
         synchronized(routeStateLock) {
             routeStatesByTrack.clear()
+            stickyPreferredClient = null
         }
         synchronized(authPreferredByTrack) {
             authPreferredByTrack.clear()
@@ -324,11 +361,13 @@ internal class YonsoundStreamCoordinator(
     ): List<StreamRouteOption> {
         val now = clockMs()
         val hardExcluded = trackId?.let(::snapshotExcludedClients).orEmpty()
+        val preferredForTrack = currentPreferredClient(trackId)
+        val effectiveActive = activeClient?.trim()?.takeIf { it.isNotEmpty() } ?: preferredForTrack
         val metrics = YonsoundDiagnostics.snapshotMetrics().clients
         val profiles = YonsoundStreamClient.activeDefaults.filter { clientConfig.isClientEnabled(it.configKey) }
 
         return profiles.map { profile ->
-            val isActive = activeClient != null && profile.name.equals(activeClient, ignoreCase = true)
+            val isActive = effectiveActive != null && profile.name.equals(effectiveActive, ignoreCase = true)
             val isAuthAvailable = !profile.requiresAuth || hasAuthSession
             val probe = probeCache[profile.name]?.takeIf { entry ->
                 (now - entry.probedAtMs) in 0L..PROBE_FRESH_TTL_MS &&
@@ -340,7 +379,11 @@ internal class YonsoundStreamCoordinator(
                 profile.requiresAuth && !hasAuthSession ->
                     Triple(StreamRouteStatus.RECOVERING, null, "Perlu login akun")
                 probe != null ->
-                    Triple(probe.outcome.status, probe.outcome.latencyMs ?: metricLatency, probe.outcome.detailHint)
+                    Triple(
+                        probe.outcome.status,
+                        probe.outcome.latencyMs ?: metricLatency,
+                        if (isActive && probe.outcome.status == StreamRouteStatus.HEALTHY) "Aktif" else probe.outcome.detailHint
+                    )
                 profile.name in hardExcluded ->
                     Triple(StreamRouteStatus.UNAVAILABLE, metricLatency, "Gagal sementara")
                 resolver.isCircuitOpen(profile) ->
@@ -433,8 +476,15 @@ internal class YonsoundStreamCoordinator(
         }
     }
 
-    private fun currentPreferredClient(trackId: String): String? = synchronized(routeStateLock) {
-        routeStatesByTrack[trackId]?.preferredClient
+    private fun currentPreferredClient(trackId: String?): String? = synchronized(routeStateLock) {
+        val state = trackId?.let { routeStatesByTrack[it] }
+        if (state != null) {
+            state.preferredClient ?: stickyPreferredClient?.takeUnless { candidate ->
+                state.authFallbackUsed && YonsoundStreamClient.findByName(candidate)?.requiresAuth == true
+            }
+        } else {
+            stickyPreferredClient
+        }
     }
 
     private fun isAuthFallbackUsed(trackId: String): Boolean = synchronized(routeStateLock) {
@@ -473,8 +523,10 @@ internal class YonsoundStreamCoordinator(
     ): ResolvedStream {
         val session = runCatching { sessionProvider() }.getOrNull()
         val preferAuth = isAuthPreferredForTrack(trackId)
+        val sabrActive = sabrFallbackEnabled() || clientConfig.enableSabrFallback
         var emergencyRecoveryUsed = false
         var escalations = 0
+        var sabrTriedOnGeneration = Long.MIN_VALUE
 
         while (true) {
             if (clockMs() >= deadlineMs) {
@@ -482,6 +534,7 @@ internal class YonsoundStreamCoordinator(
             }
             var excluded = snapshotExcludedClients(trackId)
             val preferredClient = currentPreferredClient(trackId)
+            val preferredIsAuth = YonsoundStreamClient.findByName(preferredClient)?.requiresAuth == true
             val availableCandidates = YonsoundStreamResolver.clientOrder(
                 hasSession = session != null,
                 excludedClients = excluded,
@@ -499,22 +552,57 @@ internal class YonsoundStreamCoordinator(
             }
 
             val route = identities.currentRoute()
+            val deferAuthUntilAfterSabrAndProxy = sabrActive && session != null && !preferAuth && !preferredIsAuth
             try {
                 return resolveOnce(
                     trackId = trackId,
                     quality = quality,
-                    session = session,
+                    session = if (deferAuthUntilAfterSabrAndProxy) null else session,
                     excluded = excluded,
                     preferAuth = preferAuth,
                     preferredClient = preferredClient,
                     route = route,
                     clientConfig = clientConfig,
-                    deadlineMs = deadlineMs
+                    deadlineMs = deadlineMs,
+                    allowSabrFallback = false
                 )
             } catch (error: Exception) {
                 val verification =
                     error is StreamRateLimitedException || error is StreamSignInRequiredException
                 val proxyFault = route.identity != null && error is java.io.IOException
+                // Tahap 2: rotasi visitorId dulu sebelum masuk SABR anonim bila kena bot-check di DEFAULT.
+                if ((verification || proxyFault) &&
+                    escalations < MAX_ESCALATIONS &&
+                    clockMs() < deadlineMs &&
+                    route.stage == com.yonsound.engine.api.IdentityStage.DEFAULT &&
+                    identities.escalate(route)
+                ) {
+                    escalations++
+                    clearTrackHardExclusions(trackId)
+                    resolver.resetCircuitBreaker()
+                    YonsoundDiagnostics.recordEscalation()
+                    continue
+                }
+                // Tahap 3 / 4b: SABR anonim sekali per generasi rute (jika aktif & belum diblokir sps == 3).
+                if (sabrActive &&
+                    sabrTriedOnGeneration != route.generation &&
+                    clockMs() < deadlineMs &&
+                    !isSabrProtectionBlocked(trackId)
+                ) {
+                    sabrTriedOnGeneration = route.generation
+                    val sabrStream = resolver.resolveSabrFallbackOnly(
+                        trackId = trackId,
+                        quality = quality,
+                        excludedClients = snapshotExcludedClients(trackId),
+                        allowsMimeType = allowsMimeType,
+                        identity = route.identity,
+                        clientConfig = clientConfig,
+                        identityStage = route.stage,
+                        deadlineMs = deadlineMs
+                    )
+                    if (sabrStream != null) return sabrStream
+                }
+                // Tahap 4: eskalasi ke proxy (atau rotasi tambahan) bila tersedia.
                 if ((verification || proxyFault) &&
                     escalations < MAX_ESCALATIONS &&
                     clockMs() < deadlineMs &&
@@ -525,6 +613,25 @@ internal class YonsoundStreamCoordinator(
                     resolver.resetCircuitBreaker()
                     YonsoundDiagnostics.recordEscalation()
                     continue
+                }
+                // Tahap 5: Backup Akun (`TV_AUTH` / `WEB_REMIX_AUTH` + loop-back 1x) setelah anonim/SABR/proxy habis.
+                if (deferAuthUntilAfterSabrAndProxy && clockMs() < deadlineMs) {
+                    return try {
+                        resolveOnce(
+                            trackId = trackId,
+                            quality = quality,
+                            session = session,
+                            excluded = snapshotExcludedClients(trackId),
+                            preferAuth = true,
+                            preferredClient = null,
+                            route = identities.currentRoute(),
+                            clientConfig = clientConfig,
+                            deadlineMs = deadlineMs,
+                            allowSabrFallback = false
+                        )
+                    } catch (authError: Exception) {
+                        throw noteBotCheck(trackId, authError)
+                    }
                 }
                 throw noteBotCheck(trackId, error)
             }
@@ -540,9 +647,10 @@ internal class YonsoundStreamCoordinator(
         preferredClient: String?,
         route: Route,
         clientConfig: YouTubeClientConfig,
-        deadlineMs: Long
+        deadlineMs: Long,
+        allowSabrFallback: Boolean = false
     ): ResolvedStream {
-        fun attempt(account: YonsoundSession?, activeRoute: Route, customPreferred: String?) =
+        fun attempt(account: YonsoundSession?, activeRoute: Route, customPreferred: String?, allowSabr: Boolean) =
             resolver.resolveAudioStream(
                 trackId = trackId,
                 quality = quality,
@@ -554,11 +662,12 @@ internal class YonsoundStreamCoordinator(
                 clientConfig = clientConfig,
                 identityStage = activeRoute.stage,
                 deadlineMs = deadlineMs,
-                preferredClient = customPreferred
+                preferredClient = customPreferred,
+                allowSabrFallback = allowSabr
             )
 
         return try {
-            attempt(session, route, preferredClient)
+            attempt(session, route, preferredClient, allowSabrFallback)
         } catch (error: Exception) {
             if (error is CancellationException || error is InterruptedException || clockMs() >= deadlineMs) {
                 throw error
@@ -576,7 +685,7 @@ internal class YonsoundStreamCoordinator(
                     resolver.resetCircuitBreaker()
                     val loopbackRoute = identities.currentRoute()
                     try {
-                        return attempt(null, loopbackRoute, null)
+                        return attempt(null, loopbackRoute, null, sabrFallbackEnabled() || clientConfig.enableSabrFallback)
                     } catch (anonymous: Exception) {
                         if (anonymous is StreamRateLimitedException ||
                             anonymous is StreamSignInRequiredException
@@ -590,7 +699,7 @@ internal class YonsoundStreamCoordinator(
                 error is StreamRateLimitedException || error is StreamSignInRequiredException
             if (session == null || !preferAuth || handledAbove) throw error
             try {
-                attempt(null, route, null)
+                attempt(null, route, null, allowSabrFallback)
             } catch (anonymous: Exception) {
                 if (anonymous is StreamRateLimitedException ||
                     anonymous is StreamSignInRequiredException

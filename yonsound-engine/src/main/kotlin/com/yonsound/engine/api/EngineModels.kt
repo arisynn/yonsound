@@ -208,6 +208,45 @@ data class OfflineDownloadState(
 )
 
 /**
+ * Descriptor for a Server Adaptive Bitrate (SABR) audio-only stream fallback.
+ * Pure-JVM model so `desktop/` compiles without depending on Media3 or Android.
+ */
+data class SabrStreamDescriptor(
+    val trackId: String,
+    val serverAbrStreamingUrl: String,
+    val ustreamerConfigBase64: String,
+    val sourceClient: String,
+    val preferredItag: Int? = null,
+    val mimeType: String = "audio/mp4",
+    val bitrateKbps: Int = 128,
+    val durationMs: Long = 0L,
+    val requestHeaders: Map<String, String> = emptyMap(),
+    val identityId: String? = null
+)
+
+/**
+ * Proof-of-Origin (PO) token pair supplied by an optional [PoTokenProvider].
+ */
+data class PoTokenResult(
+    val playerPoToken: String? = null,
+    val gvsPoToken: String? = null,
+    val expiresAtEpochMs: Long = 0L
+)
+
+/**
+ * Optional provider supplying Proof-of-Origin tokens when direct & anonymous SABR streams
+ * require verification. Defaults to [NoOpPoTokenProvider] (never fetches tokens automatically).
+ */
+interface PoTokenProvider {
+    suspend fun getToken(videoId: String, visitorData: String?): PoTokenResult?
+    fun invalidate() = Unit
+}
+
+object NoOpPoTokenProvider : PoTokenProvider {
+    override suspend fun getToken(videoId: String, visitorData: String?): PoTokenResult? = null
+}
+
+/**
  * Resolved direct audio stream descriptor with expiration metadata.
  */
 data class ResolvedStream(
@@ -219,7 +258,9 @@ data class ResolvedStream(
     val sourceClient: String = "YONSOUND",
     val requestHeaders: Map<String, String> = emptyMap(),
     /** Identitas sesi (visitor ID + proxy) yang me-resolve stream ini; null = koneksi langsung. */
-    val identityId: String? = null
+    val identityId: String? = null,
+    /** Non-null when this resolved stream uses the SABR audio-only backup protocol. */
+    val sabrDescriptor: SabrStreamDescriptor? = null
 )
 
 enum class RepeatMode { OFF, ONE, ALL }
@@ -411,7 +452,8 @@ class YouTubeClientConfig(
     overrides: Map<YouTubeClient, YouTubeClientOverride> = emptyMap(),
     val primarySourceEnabled: Boolean = true,
     val secondarySourceUrls: List<String> = emptyList(),
-    val rotationEnabled: Boolean = true
+    val rotationEnabled: Boolean = true,
+    val enableSabrFallback: Boolean = false
 ) {
     private val overrides = overrides.toMap()
 
@@ -427,7 +469,8 @@ class YouTubeClientConfig(
             "primarySourceEnabled",
             "disabledClients",
             "secondarySourceUrls",
-            "rotationEnabled"
+            "rotationEnabled",
+            "enableSabrFallback"
         )
 
         /** Parses a JSON object keyed by [YouTubeClient] names plus optional control flags. Invalid input is rejected as a whole. */
@@ -439,6 +482,7 @@ class YouTubeClientConfig(
 
             var primarySourceEnabled = true
             var rotationEnabled = true
+            var enableSabrFallback = false
             val secondaryUrls = mutableListOf<String>()
             val disabledFromList = mutableSetOf<YouTubeClient>()
             val parsedOverrides = LinkedHashMap<YouTubeClient, YouTubeClientOverride>()
@@ -452,6 +496,10 @@ class YouTubeClientConfig(
                     "rotationEnabled" -> {
                         rotationEnabled = (root.get(key) as? Boolean)
                             ?: throw IllegalArgumentException("rotationEnabled must be a boolean")
+                    }
+                    "enableSabrFallback" -> {
+                        enableSabrFallback = (root.get(key) as? Boolean)
+                            ?: throw IllegalArgumentException("enableSabrFallback must be a boolean")
                     }
                     "disabledClients" -> {
                         val arr = root.get(key) as? org.json.JSONArray
@@ -500,7 +548,8 @@ class YouTubeClientConfig(
                 overrides = parsedOverrides,
                 primarySourceEnabled = primarySourceEnabled,
                 secondarySourceUrls = secondaryUrls.distinct(),
-                rotationEnabled = rotationEnabled
+                rotationEnabled = rotationEnabled,
+                enableSabrFallback = enableSabrFallback
             )
         }
 
@@ -559,10 +608,14 @@ data class StreamRouteOption(
 
 data class AudioCacheStats(
     val audioCacheBytes: Long = 0L,
-    val maxAudioCacheBytes: Long = 150L * 1024L * 1024L,
-    val effectiveMaxAudioCacheBytes: Long = 150L * 1024L * 1024L,
+    val maxAudioCacheBytes: Long = DEFAULT_MAX_BYTES,
+    val effectiveMaxAudioCacheBytes: Long = DEFAULT_MAX_BYTES,
     val httpCacheBytes: Long = 0L
-)
+) {
+    companion object {
+        const val DEFAULT_MAX_BYTES = 150L * 1024L * 1024L
+    }
+}
 
 /**
  * Pure-Kotlin mapper turning internal stream source identifiers into branded YonSound labels.
@@ -587,6 +640,7 @@ object YonsoundStreamLabels {
             key == "TV_ANON" -> "YonSound TV"
             key == "LOCAL" || key == "LOCAL_FALLBACK" -> "YonSound Lokal"
             key == "OFFLINE_DOWNLOAD" -> "YonSound Offline"
+            key.startsWith("SABR") -> "YonSound SABR"
             key.startsWith("SECONDARY") -> "YonSound Cadangan"
             else -> "YonSound Stream"
         }

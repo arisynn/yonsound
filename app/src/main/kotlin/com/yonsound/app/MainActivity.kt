@@ -5,16 +5,24 @@ import com.yonsound.app.session.saveDisplayName
 import com.yonsound.app.share.YonsoundDeepLink
 import com.yonsound.app.share.parseYonsoundDeepLink
 import com.yonsound.app.state.PlayerViewModel
+import com.yonsound.app.ui.components.EXTRA_OPEN_VERIFICATION_CONSENT
+import com.yonsound.app.ui.components.EXTRA_VERIFICATION_REASON
+import com.yonsound.app.ui.components.EXTRA_VERIFICATION_TRACK_ID
+import com.yonsound.app.ui.components.EXTRA_VERIFICATION_TRACK_TITLE
+import com.yonsound.app.ui.components.cancelVerificationConsentNotification
+import com.yonsound.app.ui.components.postVerificationConsentNotification
 import com.yonsound.app.ui.home.YonsoundApp
 import com.yonsound.app.ui.settings.AnonymousPulseClient
 import com.yonsound.app.ui.settings.ProxySettingsStore
 import com.yonsound.app.ui.settings.StreamingSettingsStore
+import com.yonsound.app.ui.settings.resolveDocumentDisplayName
 import com.yonsound.app.ui.theme.AppLanguage
 import com.yonsound.app.ui.theme.FontPreference
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.ThemeMode
 import com.yonsound.app.ui.theme.YonsoundTheme
 import com.yonsound.app.ui.theme.isYonsoundDarkTheme
+import com.yonsound.app.ui.theme.resolveIsIndonesian
 import com.yonsound.app.ui.theme.yonsoundStringsFor
 import com.yonsound.app.update.AvailableUpdate
 import com.yonsound.app.update.OptionalUpdateDialog
@@ -27,6 +35,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -58,6 +67,7 @@ class MainActivity : ComponentActivity() {
     private var dismissedOptionalTag by mutableStateOf<String?>(null)
     private var checkingUpdate by mutableStateOf(false)
     private var pendingDeepLink by mutableStateOf<YonsoundDeepLink?>(null)
+    private var pendingBackupUri by mutableStateOf<Uri?>(null)
     private var lastUpdateCheckMs: Long? = null
 
     private val playerViewModel: PlayerViewModel by viewModels {
@@ -106,7 +116,7 @@ class MainActivity : ComponentActivity() {
         volumeControlStream = AudioManager.STREAM_MUSIC
         dismissedOptionalTag = getSharedPreferences("yonsound_ui_prefs", Context.MODE_PRIVATE)
             .getString("dismissed_update_tag", null)
-        pendingDeepLink = parseYonsoundDeepLink(intent?.data)
+        handleIncomingIntent(intent)
         val animationsEnabled = ValueAnimator.areAnimatorsEnabled()
         val launchedFromPlayerNotification =
             intent?.getBooleanExtra("open_player", false) == true ||
@@ -123,6 +133,12 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             AnonymousPulseClient.sendDailyPulseIfDue(applicationContext, BuildConfig.VERSION_NAME)
+        }
+        lifecycleScope.launch {
+            playerViewModel.backgroundVerificationEvents.collect { req ->
+                val isIndonesian = resolveIsIndonesian(playerViewModel.appLanguage.value)
+                postVerificationConsentNotification(applicationContext, req, isIndonesian)
+            }
         }
         setContent {
             val themeMode by playerViewModel.themeMode.collectAsStateWithLifecycle()
@@ -154,6 +170,8 @@ class MainActivity : ComponentActivity() {
                             showSplashOnStart = animationsEnabled && savedInstanceState == null && !skipSplashForActivePlayback,
                             pendingDeepLink = pendingDeepLink,
                             onConsumeDeepLink = { pendingDeepLink = null },
+                            pendingBackupUri = pendingBackupUri,
+                            onConsumeBackupUri = { pendingBackupUri = null },
                             checkingUpdate = checkingUpdate,
                             onCheckForUpdates = { checkForUpdatesManually(strings.isIndonesian) }
                         )
@@ -181,9 +199,38 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        parseYonsoundDeepLink(intent.data)?.let { link ->
-            pendingDeepLink = link
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(incoming: Intent?) {
+        if (incoming == null) return
+        if (incoming.getBooleanExtra(EXTRA_OPEN_VERIFICATION_CONSENT, false)) {
+            cancelVerificationConsentNotification(applicationContext)
+            playerViewModel.requestVerificationConsentFromNotification(
+                trackId = incoming.getStringExtra(EXTRA_VERIFICATION_TRACK_ID),
+                trackTitle = incoming.getStringExtra(EXTRA_VERIFICATION_TRACK_TITLE),
+                reason = incoming.getStringExtra(EXTRA_VERIFICATION_REASON)
+            )
         }
+        parseYonsoundDeepLink(incoming.data)?.let { link ->
+            pendingDeepLink = link
+            return
+        }
+        extractBackupFileUri(incoming)?.let { uri ->
+            pendingBackupUri = uri
+        }
+    }
+
+    private fun extractBackupFileUri(incoming: Intent): Uri? {
+        if (incoming.action != Intent.ACTION_VIEW) return null
+        val uri = incoming.data ?: return null
+        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT)
+        if (scheme != "content" && scheme != "file") return null
+        val segmentMatch = uri.lastPathSegment?.endsWith(".yonsound", ignoreCase = true) == true
+        val displayMatch = runCatching {
+            resolveDocumentDisplayName(applicationContext, uri).endsWith(".yonsound", ignoreCase = true)
+        }.getOrDefault(false)
+        return if (segmentMatch || displayMatch) uri else null
     }
 
     private fun checkForUpdatesManually(isIndonesian: Boolean) {
@@ -229,6 +276,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        playerViewModel.setAppInForeground(true)
+        cancelVerificationConsentNotification(applicationContext)
         if (BuildConfig.IS_BETA) return
         val now = SystemClock.elapsedRealtime()
         if (lastUpdateCheckMs?.let { now - it < 15 * 60_000L } == true) return
@@ -248,5 +297,10 @@ class MainActivity : ComponentActivity() {
                 // Keep the previous result when GitHub sends an invalid response.
             }
         }
+    }
+
+    override fun onStop() {
+        playerViewModel.setAppInForeground(false)
+        super.onStop()
     }
 }

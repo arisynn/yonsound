@@ -295,7 +295,7 @@ internal class SecondaryInstanceStreamSource(
             if (!allowsMimeType(mimeType)) return null
             val bitrateKbps = root.optInt("bitrateKbps", 0).takeIf { it > 0 }
                 ?: root.optInt("bitrate", 0).takeIf { it > 0 }?.let { if (it > 1000) it / 1000 else it }
-                ?: 128
+                ?: 0
             return ResolvedStream(
                 trackId = trackId,
                 url = url,

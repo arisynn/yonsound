@@ -9,8 +9,11 @@ import com.yonsound.app.ui.home.buildExploreArtists
 import com.yonsound.app.ui.home.extractPrimaryArtistName
 import com.yonsound.app.ui.player.formatYonsoundStreamLabel as formatTrackInfoStreamLabel
 import com.yonsound.app.ui.player.updateContiguousLyricSelection
+import com.yonsound.app.ui.settings.ANDROID_OPEN_SOURCE_LICENSES
+import com.yonsound.app.ui.settings.StreamingSettings
 import com.yonsound.app.ui.settings.buildSanitizedDeviceWebViewUserAgent
 import com.yonsound.app.ui.settings.formatYonsoundStreamLabel as formatSettingsStreamLabel
+import com.yonsound.app.ui.settings.isAllowedAuthWebViewUrl
 import com.yonsound.app.ui.theme.FontPreference
 import com.yonsound.app.ui.theme.YonsoundSansFontFamily
 import com.yonsound.app.ui.theme.yonsoundTypographyFor
@@ -40,15 +43,18 @@ import com.yonsound.engine.api.ListeningEvent
 import com.yonsound.engine.api.PlaybackContextType
 import com.yonsound.engine.api.PlaybackState
 import com.yonsound.engine.api.PlaylistItem
+import com.yonsound.engine.api.PoTokenResult
 import com.yonsound.engine.api.RadioMood
 import com.yonsound.engine.api.RepeatMode
 import com.yonsound.engine.api.RewindArtistStat
 import com.yonsound.engine.api.RewindPeriod
 import com.yonsound.engine.api.RewindSummary
+import com.yonsound.engine.api.RouteHealth
 import com.yonsound.engine.api.StreamRouteOption
 import com.yonsound.engine.api.StreamRouteStatus
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.api.YonsoundEngine
+import com.yonsound.engine.api.YouTubeClientConfig
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import org.junit.Assert.assertFalse
@@ -403,6 +409,9 @@ class PlayerViewModelTest {
         var lastAudioCacheLimitBytes: Long? = null
         var cacheStats = AudioCacheStats()
         var clearEngineCachesCount = 0
+        var sabrFallbackEnabled: Boolean = false
+        var lastYouTubeClientConfig: YouTubeClientConfig? = null
+        val completedVerificationVisitors = mutableListOf<String?>()
 
         override fun getAvailableStreamRoutes(trackId: String?): List<StreamRouteOption> = availableRoutes
         override suspend fun probeAndRefreshStreamRoutes(trackId: String?): List<StreamRouteOption> {
@@ -415,6 +424,15 @@ class PlayerViewModelTest {
         }
         override fun resetStreamingRoutes() {
             resetRoutesCount++
+        }
+        override fun setYouTubeClientConfig(config: YouTubeClientConfig) {
+            lastYouTubeClientConfig = config
+        }
+        override fun setSabrFallbackEnabled(enabled: Boolean) {
+            sabrFallbackEnabled = enabled
+        }
+        override fun onVerificationConsentCompleted(poToken: PoTokenResult?, visitorData: String?) {
+            completedVerificationVisitors += visitorData
         }
         override fun setAudioCacheLimitBytes(maxBytes: Long) {
             lastAudioCacheLimitBytes = maxBytes
@@ -801,7 +819,11 @@ class PlayerViewModelTest {
             "LOCAL" to "YonSound Lokal",
             "LOCAL_FALLBACK" to "YonSound Lokal",
             "OFFLINE_DOWNLOAD" to "YonSound Offline",
-            "SECONDARY_PIPED" to "YonSound Cadangan"
+            "SECONDARY_PIPED" to "YonSound Cadangan",
+            "SABR" to "YonSound SABR",
+            "SABR_IOS" to "YonSound SABR",
+            "SABR_MWEB" to "YonSound SABR",
+            "SABR_TVHTML5" to "YonSound SABR"
         )
         for ((raw, expected) in cases) {
             assertEquals("Settings label mismatch for $raw", expected, formatSettingsStreamLabel(raw))
@@ -928,5 +950,151 @@ class PlayerViewModelTest {
         assertFalse(sanitized.contains("; wv"))
         assertFalse(sanitized.contains("Version/4.0"))
         assertFalse(sanitized.contains("Pixel 8"))
+    }
+
+    @Test
+    fun authWebViewAllowlistPermitsGoogleYouTubeHttpsAndBlocksUnsafeSchemesAndHosts() {
+        assertTrue(isAllowedAuthWebViewUrl("https://accounts.google.com/ServiceLogin?service=youtube"))
+        assertTrue(isAllowedAuthWebViewUrl("https://music.youtube.com/"))
+        assertTrue(isAllowedAuthWebViewUrl("https://www.youtube.com/signin"))
+        assertTrue(isAllowedAuthWebViewUrl("https://ssl.gstatic.com/accounts/ui/logo.png"))
+        assertTrue(isAllowedAuthWebViewUrl("https://www.googleapis.com/oauth2/v3/certs"))
+        assertTrue(isAllowedAuthWebViewUrl("https://lh3.googleusercontent.com/a/photo"))
+
+        assertFalse(isAllowedAuthWebViewUrl("http://accounts.google.com/ServiceLogin"))
+        assertFalse(isAllowedAuthWebViewUrl("file:///etc/passwd"))
+        assertFalse(isAllowedAuthWebViewUrl("content://com.yonsound.app.updates/file.apk"))
+        assertFalse(isAllowedAuthWebViewUrl("intent://scan/#Intent;scheme=zxing;end"))
+        assertFalse(isAllowedAuthWebViewUrl("javascript:alert(1)"))
+        assertFalse(isAllowedAuthWebViewUrl("https://evil.example.com/phish"))
+        assertFalse(isAllowedAuthWebViewUrl("https://evilgoogle.com/login"))
+        assertFalse(isAllowedAuthWebViewUrl("https://accounts.google.com@evil.example.com/"))
+        assertFalse(isAllowedAuthWebViewUrl(""))
+        assertFalse(isAllowedAuthWebViewUrl(null))
+    }
+
+    @Test
+    fun routePickerOptimisticallySelectsAndReactivelySyncsWhenLastSuccessfulClientUpdates() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(testDispatcher)
+        val store = ViewModelStore()
+        try {
+            val engine = FakeEngine().apply {
+                availableRoutes = listOf(
+                    StreamRouteOption("VISIONOS", "YonSound OS", StreamRouteStatus.HEALTHY, isActive = true),
+                    StreamRouteOption("IOS_PRODUCER", "YonSound Studio", StreamRouteStatus.HEALTHY, isActive = false),
+                    StreamRouteOption("SABR_IOS", "YonSound SABR", StreamRouteStatus.HEALTHY, isActive = false)
+                )
+            }
+            val viewModel = ViewModelProvider.create(
+                store, viewModelFactory { initializer { PlayerViewModel(engine, ioDispatcher = testDispatcher) } }
+            )[PlayerViewModel::class]
+
+            viewModel.loadStreamRoutes(forceProbe = false)
+            runCurrent()
+            assertEquals("VISIONOS", viewModel.streamRouteOptions.value.first { it.isActive }.clientId)
+
+            // Optimistic update reflects chosen route immediately even before async engine reload finishes
+            viewModel.selectStreamRoute("IOS_PRODUCER")
+            assertEquals("IOS_PRODUCER", viewModel.streamRouteOptions.value.first { it.isActive }.clientId)
+
+            // When engine finishes opening a different winning client (e.g. SABR_IOS), UI reactively reconciles
+            engine.availableRoutes = listOf(
+                StreamRouteOption("VISIONOS", "YonSound OS", StreamRouteStatus.RECOVERING, isActive = false),
+                StreamRouteOption("IOS_PRODUCER", "YonSound Studio", StreamRouteStatus.HEALTHY, isActive = false),
+                StreamRouteOption("SABR_IOS", "YonSound SABR", StreamRouteStatus.HEALTHY, isActive = true)
+            )
+            engine.flags.value = engine.flags.value.copy(
+                routeHealth = RouteHealth(lastSuccessfulClient = "SABR_IOS")
+            )
+            runCurrent()
+            assertEquals("SABR_IOS", viewModel.streamRouteOptions.value.first { it.isActive }.clientId)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun sabrFallbackDefaultsToFalseAndPropagatesToEngineOnToggle() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(testDispatcher)
+        val store = ViewModelStore()
+        try {
+            val engine = FakeEngine()
+            val viewModel = ViewModelProvider.create(
+                store, viewModelFactory { initializer { PlayerViewModel(engine, ioDispatcher = testDispatcher) } }
+            )[PlayerViewModel::class]
+            runCurrent()
+
+            assertFalse(StreamingSettings().enableSabrFallback)
+            assertFalse(viewModel.streamingSettings.value.enableSabrFallback)
+            assertFalse(engine.sabrFallbackEnabled)
+
+            viewModel.updateStreamingSettings(viewModel.streamingSettings.value.copy(enableSabrFallback = true))
+            runCurrent()
+
+            assertTrue(viewModel.streamingSettings.value.enableSabrFallback)
+            assertTrue(engine.sabrFallbackEnabled)
+            assertEquals(true, engine.lastYouTubeClientConfig?.enableSabrFallback)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun verificationConsentFlowHandlesForegroundBackgroundAndCompletion() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(testDispatcher)
+        val store = ViewModelStore()
+        try {
+            val engine = FakeEngine()
+            val viewModel = ViewModelProvider.create(
+                store, viewModelFactory { initializer { PlayerViewModel(engine, ioDispatcher = testDispatcher) } }
+            )[PlayerViewModel::class]
+            runCurrent()
+
+            // Foreground event shows consent dialog without emitting background notification
+            viewModel.setAppInForeground(true)
+            engine.events.emit(
+                EngineEvent.VerificationConsentRequired(
+                    trackId = "vid123",
+                    trackTitle = "Test Track",
+                    reason = "PO_TOKEN_REQUIRED"
+                )
+            )
+            runCurrent()
+            assertEquals("vid123", viewModel.verificationConsentRequest.value?.trackId)
+            assertFalse(viewModel.showVerificationWebView.value)
+
+            // Accepting opens visible verification WebView modal
+            viewModel.acceptVerificationConsent()
+            assertNull(viewModel.verificationConsentRequest.value)
+            assertTrue(viewModel.showVerificationWebView.value)
+
+            // Completing passes visitorData back to engine and closes modal
+            viewModel.completeVerificationConsent("Cgtsb2NhbF92aXNpdG9y")
+            assertFalse(viewModel.showVerificationWebView.value)
+            assertEquals(listOf("Cgtsb2NhbF92aXNpdG9y"), engine.completedVerificationVisitors)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun openSourceLicensesListContainsAllNineAndroidComponents() {
+        assertEquals(9, ANDROID_OPEN_SOURCE_LICENSES.size)
+        val names = ANDROID_OPEN_SOURCE_LICENSES.map { it.name }
+        assertTrue(names.any { it.contains("YonSound") && it.contains("yonsound-engine") })
+        assertTrue(names.any { it.contains("YonSound Sans") })
+        assertTrue(names.any { it.contains("Mozilla Rhino 1.8.1") })
+        assertTrue(names.any { it.contains("Jetpack Compose") })
+        assertTrue(names.any { it.contains("Media3 1.5.1") })
+        assertTrue(names.any { it.contains("Coil 2.7.0") })
+        assertTrue(names.any { it.contains("Coroutines 1.9.0") })
+        assertTrue(names.any { it.contains("OkHttp 4.12.0") })
+        assertTrue(names.any { it.contains("desugar_jdk_libs_nio") })
     }
 }

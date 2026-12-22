@@ -116,6 +116,7 @@ class ClientProfileConfigTest {
             {
                 "primarySourceEnabled": false,
                 "rotationEnabled": false,
+                "enableSabrFallback": true,
                 "disabledClients": ["TV_AUTH"],
                 "secondarySourceUrls": ["https://piped.example.test/"],
                 "IOS": {"enabled": false}
@@ -124,6 +125,8 @@ class ClientProfileConfigTest {
         )
         assertFalse(cfg.primarySourceEnabled)
         assertFalse(cfg.rotationEnabled)
+        assertTrue(cfg.enableSabrFallback)
+        assertFalse(YouTubeClientConfig().enableSabrFallback)
         assertTrue(YouTubeClientConfig().rotationEnabled)
         assertFalse(cfg.isClientEnabled(YouTubeClient.TV_AUTH))
         assertFalse(cfg.isClientEnabled(YouTubeClient.IOS))

@@ -78,7 +78,7 @@ internal class YonsoundPlayback(
     private val _events: MutableSharedFlow<EngineEvent>,
     private val isReleased: () -> Boolean,
     sessionStore: PlaybackSessionStore? = null,
-    private val onVerificationRequired: () -> Unit
+    private val onVerificationRequired: (trackId: String?, trackTitle: String?, reason: String) -> Unit
 ) {
     private val _playbackState = MutableStateFlow(PlaybackState())
     val state = _playbackState.asStateFlow()
@@ -123,6 +123,8 @@ internal class YonsoundPlayback(
     private var failedPositionMs: Long? = null
     @Volatile
     private var lastOpenedStream: ResolvedStream? = null
+    @Volatile
+    private var pendingSelectedClient: String? = null
     private var lastRecordedOccurrence: String? = null
     private var autoRecoveryAttemptedKey: String? = null
     private var pendingShuffleTarget: Boolean? = null
@@ -508,10 +510,20 @@ internal class YonsoundPlayback(
 
     fun onStreamOpened(stream: ResolvedStream) {
         lastOpenedStream = stream
+        pendingSelectedClient = null
+        _flags.update {
+            it.copy(
+                routeHealth = it.routeHealth.copy(
+                    lastSuccessfulClient = stream.sourceClient,
+                    lastStreamUsedProxy = stream.identityId != null
+                )
+            )
+        }
     }
 
     fun activeClientForTrack(trackId: String?): String? =
-        lastOpenedStream?.takeIf { trackId == null || it.trackId == trackId }?.sourceClient
+        pendingSelectedClient
+            ?: lastOpenedStream?.takeIf { trackId == null || it.trackId == trackId }?.sourceClient
             ?: _flags.value.routeHealth.lastSuccessfulClient
 
     fun onNetworkChanged(online: Boolean) {
@@ -826,14 +838,27 @@ internal class YonsoundPlayback(
         )
     }
 
-    fun selectStreamRoute(clientId: String) = playerCommand {
-        performFullReload(
-            preservePositionMs = null,
-            forcePlay = true,
-            invalidateRoute = false,
-            preferredClient = clientId,
-            manualSwitch = false
-        )
+    fun selectStreamRoute(clientId: String) {
+        val normalized = clientId.trim().uppercase()
+        if (normalized.isEmpty()) return
+        val trackId = _playbackState.value.currentTrack?.id
+        // ROUTE-UI-01: set preferredClient, clear exclusions, evict audio cache, and reflect selection
+        // synchronously BEFORE launching playerCommand so UI immediately shows the chosen route.
+        pendingSelectedClient = normalized
+        lastOpenedStream = null
+        YonsoundSourceBridge.selectStreamRoute(trackId, normalized)
+        _flags.update {
+            it.copy(routeHealth = it.routeHealth.copy(lastSuccessfulClient = normalized))
+        }
+        playerCommand {
+            performFullReload(
+                preservePositionMs = null,
+                forcePlay = true,
+                invalidateRoute = false,
+                preferredClient = normalized,
+                manualSwitch = false
+            )
+        }
     }
 
     fun refreshCurrentStream(
@@ -885,14 +910,20 @@ internal class YonsoundPlayback(
         val quality = YonsoundSourceBridge.getQuality()
         when {
             preferredClient != null -> {
-                YonsoundSourceBridge.streamCoordinator.selectStreamRoute(trackId, preferredClient)
+                YonsoundSourceBridge.selectStreamRoute(trackId, preferredClient)
                 lastOpenedStream = null
             }
             manualSwitch -> {
                 val activeClient = lastOpenedStream?.takeIf { it.trackId == trackId }?.sourceClient
                     ?: _flags.value.routeHealth.lastSuccessfulClient
-                YonsoundSourceBridge.streamCoordinator.switchStreamRoute(trackId, activeClient)
+                val switched = YonsoundSourceBridge.streamCoordinator.switchStreamRoute(trackId, activeClient)
                 lastOpenedStream = null
+                if (switched != null) {
+                    pendingSelectedClient = switched
+                    _flags.update {
+                        it.copy(routeHealth = it.routeHealth.copy(lastSuccessfulClient = switched))
+                    }
+                }
             }
             invalidateRoute -> {
                 lastOpenedStream?.takeIf { it.trackId == trackId }?.let { failing ->
@@ -1085,6 +1116,7 @@ internal class YonsoundPlayback(
         pendingQueueRemoval = null
         pendingShuffleTarget = null
         lastOpenedStream = null
+        pendingSelectedClient = null
         autoRecoveryAttemptedKey = null
         autoplay.cancelRefill()
         sourceProvider.retainStreamPrefetches(emptySet())
@@ -1207,9 +1239,12 @@ internal class YonsoundPlayback(
                 httpStatus = httpStatus,
                 activeClient = activeClient
             )
+            pendingSelectedClient = null
             if (YonsoundSourceBridge.verificationPending) {
                 YonsoundSourceBridge.verificationPending = false
-                onVerificationRequired()
+                val reason = YonsoundSourceBridge.verificationReason ?: "VERIFICATION_REQUIRED"
+                YonsoundSourceBridge.verificationReason = null
+                onVerificationRequired(track?.id, track?.title, reason)
                 return
             }
             val recoveryKey = "${track?.id}:${player.currentMediaItem?.queueOccurrence}"
@@ -1248,6 +1283,7 @@ internal class YonsoundPlayback(
         return generateSequence<Throwable>(error) { it.cause }.take(8).any { it is ParserException }
     }
 
+    @OptIn(UnstableApi::class)
     private fun findHttpStatus(error: Throwable): Int? =
         generateSequence(error) { it.cause }
             .take(8)

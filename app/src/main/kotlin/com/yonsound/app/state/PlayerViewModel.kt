@@ -60,6 +60,12 @@ internal data class VerificationPromptState(
     val message: String
 )
 
+internal data class VerificationConsentRequest(
+    val trackId: String?,
+    val trackTitle: String?,
+    val reason: String
+)
+
 internal class PlayerViewModel(
     private val engine: YonsoundEngine,
     initialThemeMode: ThemeMode = ThemeMode.AUTO,
@@ -93,6 +99,18 @@ internal class PlayerViewModel(
 
     private val _verificationPrompt = MutableStateFlow<VerificationPromptState?>(null)
     val verificationPrompt = _verificationPrompt.asStateFlow()
+
+    private val _verificationConsentRequest = MutableStateFlow<VerificationConsentRequest?>(null)
+    val verificationConsentRequest = _verificationConsentRequest.asStateFlow()
+
+    private val _showVerificationWebView = MutableStateFlow(false)
+    val showVerificationWebView = _showVerificationWebView.asStateFlow()
+
+    private val _backgroundVerificationEvents = MutableSharedFlow<VerificationConsentRequest>(extraBufferCapacity = 4)
+    val backgroundVerificationEvents = _backgroundVerificationEvents.asSharedFlow()
+
+    @Volatile
+    private var isAppInForeground: Boolean = true
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
@@ -235,6 +253,17 @@ internal class PlayerViewModel(
                             )
                         )
                     }
+                    is EngineEvent.VerificationConsentRequired -> {
+                        val req = VerificationConsentRequest(
+                            trackId = event.trackId,
+                            trackTitle = event.trackTitle,
+                            reason = event.reason
+                        )
+                        _verificationConsentRequest.value = req
+                        if (!isAppInForeground) {
+                            _backgroundVerificationEvents.tryEmit(req)
+                        }
+                    }
                     else -> Unit
                 }
             }
@@ -289,6 +318,45 @@ internal class PlayerViewModel(
 
     fun dismissVerificationPrompt() {
         _verificationPrompt.value = null
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        isAppInForeground = inForeground
+    }
+
+    fun requestVerificationConsentFromNotification(
+        trackId: String?,
+        trackTitle: String?,
+        reason: String?
+    ) {
+        _verificationConsentRequest.value = VerificationConsentRequest(
+            trackId = trackId,
+            trackTitle = trackTitle,
+            reason = reason.orEmpty()
+        )
+    }
+
+    fun acceptVerificationConsent() {
+        _verificationConsentRequest.value = null
+        _showVerificationWebView.value = true
+    }
+
+    fun dismissVerificationConsent() {
+        _verificationConsentRequest.value = null
+        _showVerificationWebView.value = false
+    }
+
+    fun completeVerificationConsent(visitorData: String? = null) {
+        _verificationConsentRequest.value = null
+        _showVerificationWebView.value = false
+        val cleanVisitor = visitorData?.trim()?.takeIf { it.isNotEmpty() }
+        engine.onVerificationConsentCompleted(visitorData = cleanVisitor)
+        _messages.tryEmit(
+            settingsController.s(
+                "Verifikasi selesai, melanjutkan pemutaran…",
+                "Verification complete, resuming playback…"
+            )
+        )
     }
 
     fun showPlaybackDiagnostic(fallbackMessage: String? = null) {

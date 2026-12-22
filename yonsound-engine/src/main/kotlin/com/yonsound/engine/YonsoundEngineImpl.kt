@@ -23,6 +23,8 @@ import com.yonsound.engine.api.ListeningEvent
 import com.yonsound.engine.api.OfflineDownloadEntry
 import com.yonsound.engine.api.PlaybackContextType
 import com.yonsound.engine.api.PlaybackDiagnosticInfo
+import com.yonsound.engine.api.PoTokenProvider
+import com.yonsound.engine.api.PoTokenResult
 import com.yonsound.engine.api.QueueMoodChip
 import com.yonsound.engine.api.RadioMood
 import com.yonsound.engine.api.RepeatMode
@@ -145,7 +147,9 @@ internal class YonsoundEngineImpl(
         _events = _events,
         isReleased = { isReleased },
         sessionStore = playbackSessionStore,
-        onVerificationRequired = { onPlaybackVerificationRequired() }
+        onVerificationRequired = { trackId, trackTitle, reason ->
+            onPlaybackVerificationRequired(trackId, trackTitle, reason)
+        }
     )
     private val account = YonsoundAccount(
         appContext = appContext,
@@ -267,14 +271,6 @@ internal class YonsoundEngineImpl(
             },
             onStreamOpened = { stream ->
                 playback.onStreamOpened(stream)
-                _flags.update {
-                    it.copy(
-                        routeHealth = it.routeHealth.copy(
-                            lastSuccessfulClient = stream.sourceClient,
-                            lastStreamUsedProxy = stream.identityId != null
-                        )
-                    )
-                }
             }
         )
         var initialRoute = true
@@ -325,8 +321,15 @@ internal class YonsoundEngineImpl(
         }
     }
 
-    private fun onPlaybackVerificationRequired() {
+    private fun onPlaybackVerificationRequired(trackId: String?, trackTitle: String?, reason: String) {
         account.onVerificationRequired()
+        _events.tryEmit(
+            EngineEvent.VerificationConsentRequired(
+                trackId = trackId,
+                trackTitle = trackTitle,
+                reason = reason
+            )
+        )
     }
 
     override suspend fun initialize() {
@@ -392,7 +395,10 @@ internal class YonsoundEngineImpl(
     }
 
     override fun setYouTubeClientConfig(config: YouTubeClientConfig) {
-        if (!isReleased) ClientProfileConfigs.set(config)
+        if (!isReleased) {
+            ClientProfileConfigs.set(config)
+            _flags.update { it.copy(enableSabrFallback = YonsoundSourceBridge.isSabrFallbackEnabled()) }
+        }
     }
 
     override fun setDiagnosticsLogger(logger: ((EngineDiagnostic) -> Unit)?) {
@@ -764,6 +770,27 @@ internal class YonsoundEngineImpl(
         }
     }
 
+    override fun setSabrFallbackEnabled(enabled: Boolean) {
+        if (isReleased) return
+        YonsoundSourceBridge.setSabrFallbackEnabled(enabled)
+        _flags.update { it.copy(enableSabrFallback = YonsoundSourceBridge.isSabrFallbackEnabled()) }
+        YonsoundSourceBridge.provider.clearFailedClients()
+    }
+
+    override fun setPoTokenProvider(provider: PoTokenProvider) {
+        if (isReleased) return
+        YonsoundSourceBridge.setPoTokenProvider(provider)
+    }
+
+    override fun onVerificationConsentCompleted(poToken: PoTokenResult?, visitorData: String?) {
+        if (isReleased) return
+        YonsoundSourceBridge.applyVerificationConsent(poToken, visitorData)
+        YonsoundSourceBridge.verificationPending = false
+        YonsoundSourceBridge.verificationReason = null
+        YonsoundSourceBridge.provider.clearFailedClients()
+        playback.reloadIfInErrorOrStalled()
+    }
+
     override fun getEngineCacheStats(): AudioCacheStats = AudioCacheStats(
         audioCacheBytes = YonsoundAudioCache.currentSizeBytes(),
         maxAudioCacheBytes = YonsoundAudioCache.configuredMaxBytes(),
@@ -798,6 +825,7 @@ internal class YonsoundEngineImpl(
         YonsoundSourceBridge.setOfflineDownloadResolver { null }
         YonsoundDiagnostics.logger = null
         scope.cancel()
+        catalog.release()
         offlineDownloadManager.release()
         account.release()
         playback.release()

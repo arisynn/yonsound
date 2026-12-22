@@ -46,36 +46,78 @@ import com.yonsound.engine.api.EngineMetricsSnapshot
 import com.yonsound.engine.api.IdentityStage
 import com.yonsound.engine.api.RouteHealth
 import com.yonsound.engine.api.StreamSourceHealth
+import com.yonsound.engine.api.YonsoundStreamLabels
 import java.util.Locale
 
 private enum class StreamingHealthLevel { GOOD, FALLBACK, ATTENTION }
 
 /**
+ * Single source of truth mapping internal stream client/source identifiers to YonSound-branded labels.
+ * Raw internal client names must never appear in user-facing UI.
+ */
+internal fun resolveUnifiedYonsoundStreamLabel(
+    rawSource: String?,
+    isLocal: Boolean = false,
+    fallbackLabel: String = "YonSound Stream"
+): String {
+    if (isLocal) return "YonSound Lokal"
+    val trimmed = rawSource?.trim().orEmpty()
+    if (trimmed.isEmpty()) return fallbackLabel
+    val upper = trimmed.uppercase(Locale.ROOT)
+    return when {
+        upper.startsWith("SABR") -> "YonSound SABR"
+        upper == "VISIONOS" -> "YonSound OS"
+        upper == "IOS_PRODUCER" -> "YonSound Studio"
+        upper == "TV_SAMSUNG" || upper == "TV_ANON" || upper == "TVHTML5" || upper == "TV" -> "YonSound TV"
+        upper == "TV_AUTH" -> "YonSound TV (Akun)"
+        upper == "WEB_REMIX_AUTH" -> "YonSound Music (Akun)"
+        upper == "WEB_REMIX" -> "YonSound Music"
+        upper == "WEB" -> "YonSound Web"
+        upper == "ANDROID_VR" -> "YonSound VR"
+        upper == "ANDROID_KIDS" -> "YonSound Kids"
+        upper == "IOS_KIDS" -> "YonSound Kids iOS"
+        upper == "IOS" || upper == "IOS_MUSIC" -> "YonSound iOS"
+        upper == "WEB_EMBEDDED" || upper == "WEB_EMBEDDED_PLAYER" -> "YonSound Embed"
+        upper == "MWEB" -> "YonSound Mobile"
+        upper == "INNERTUBE" -> "YonSound Core"
+        upper == "LOCAL" || upper == "LOCAL_FALLBACK" -> "YonSound Lokal"
+        upper == "OFFLINE_DOWNLOAD" || upper == "OFFLINE" -> "YonSound Offline"
+        upper == "PRIMARY_STREAM" -> "YonSound Stream"
+        upper == "FALLBACK" || upper == "SECONDARY" || upper == "BACKUP" || upper.startsWith("SECONDARY") -> "YonSound Cadangan"
+        else -> {
+            val engineLabel = YonsoundStreamLabels.displayName(upper)
+            if (engineLabel != "YonSound Stream") {
+                engineLabel
+            } else {
+                when {
+                    upper.contains("SABR") -> "YonSound SABR"
+                    upper.contains("VISION") -> "YonSound OS"
+                    upper.contains("PRODUCER") -> "YonSound Studio"
+                    upper.contains("REMIX_AUTH") -> "YonSound Music (Akun)"
+                    upper.contains("TV_AUTH") -> "YonSound TV (Akun)"
+                    upper.contains("VR") -> "YonSound VR"
+                    upper.contains("IOS") && upper.contains("KID") -> "YonSound Kids iOS"
+                    upper.contains("KID") -> "YonSound Kids"
+                    upper.contains("TV") -> "YonSound TV"
+                    upper.contains("IOS") -> "YonSound iOS"
+                    upper.contains("EMBED") -> "YonSound Embed"
+                    upper.contains("MWEB") || upper.contains("MOBILE") -> "YonSound Mobile"
+                    upper.contains("LOCAL") -> "YonSound Lokal"
+                    upper.contains("OFFLINE") -> "YonSound Offline"
+                    upper.contains("WEB") -> "YonSound Web"
+                    else -> fallbackLabel
+                }
+            }
+        }
+    }
+}
+
+/**
  * Maps internal stream client/source identifiers to YonSound-branded labels.
  * Raw internal client names must never appear in user-facing UI.
  */
-internal fun formatYonsoundStreamLabel(rawId: String): String {
-    val key = rawId.trim().uppercase(Locale.ROOT)
-    return when {
-        key == "VISIONOS" -> "YonSound OS"
-        key == "IOS_PRODUCER" -> "YonSound Studio"
-        key == "TV_SAMSUNG" -> "YonSound TV"
-        key == "TV_AUTH" -> "YonSound TV (Akun)"
-        key == "TV_ANON" || key == "TVHTML5" || key == "TV" -> "YonSound TV"
-        key == "WEB_REMIX_AUTH" -> "YonSound Music (Akun)"
-        key == "ANDROID_VR" -> "YonSound VR"
-        key == "ANDROID_KIDS" -> "YonSound Kids"
-        key == "IOS_KIDS" -> "YonSound Kids iOS"
-        key == "IOS" || key == "IOS_MUSIC" -> "YonSound iOS"
-        key == "WEB_EMBEDDED" || key == "WEB_EMBEDDED_PLAYER" -> "YonSound Embed"
-        key == "MWEB" -> "YonSound Mobile"
-        key == "LOCAL" || key == "LOCAL_FALLBACK" -> "YonSound Lokal"
-        key == "OFFLINE_DOWNLOAD" || key == "OFFLINE" -> "YonSound Offline"
-        key == "PRIMARY_STREAM" -> "YonSound Stream"
-        key.startsWith("SECONDARY") -> "YonSound Cadangan"
-        else -> "YonSound Stream"
-    }
-}
+internal fun formatYonsoundStreamLabel(rawId: String): String =
+    resolveUnifiedYonsoundStreamLabel(rawSource = rawId, isLocal = false, fallbackLabel = "YonSound Stream")
 
 private fun resolveStreamingLevel(
     routeHealth: RouteHealth,
@@ -539,6 +581,49 @@ internal fun StreamingGuideAndDetailsDialog(
                                 thickness = 0.5.dp,
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                             )
+
+                            // SABR Backup Route toggle (Beta, opt-in)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    Text(
+                                        text = strings.t(
+                                            "Jalur backup SABR (Beta)",
+                                            "SABR backup route (Beta)"
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = strings.t(
+                                            "Aktif otomatis saat jalur utama buntu. Tetap anonim.",
+                                            "Used automatically only if direct routes fail. Stays anonymous."
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                CompactSettingsSwitch(
+                                    checked = settings.enableSabrFallback,
+                                    onCheckedChange = { enabled ->
+                                        onUpdateSettings(settings.copy(enableSabrFallback = enabled))
+                                    },
+                                    contentDescription = strings.t(
+                                        "Jalur backup SABR (Beta)",
+                                        "SABR backup route (Beta)"
+                                    )
+                                )
+                            }
 
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
