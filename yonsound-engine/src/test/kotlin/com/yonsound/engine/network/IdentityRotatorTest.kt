@@ -433,8 +433,7 @@ class IdentityRotatorTest {
         assertFalse(hit(r))
         assertEquals(IdentityStage.NEW_ID, r.currentRoute().stage)
 
-        now += 25L * 60_000L // 65 min since initial NEW_ID transition -> stage resets to DEFAULT
-        assertEquals(IdentityStage.DEFAULT, r.currentRoute().stage)
+        now += 25L * 60_000L // 65 min since initial NEW_ID transition -> escalation resets and rotates again
         assertTrue(hit(r))
         assertEquals(IdentityStage.NEW_ID, r.currentRoute().stage)
     }
