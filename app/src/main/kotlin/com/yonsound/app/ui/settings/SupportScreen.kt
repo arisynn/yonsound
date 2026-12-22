@@ -97,14 +97,12 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 private const val SOCIABUZZ_TRIBE_URL = "https://sociabuzz.com/karisyono/tribe"
 private const val SUPPORTERS_WEB_URL = "https://yonsound.my.id/supporters"
-private const val SUPPORTERS_API_URL =
-    "https://subznresjngjzysicfiv.supabase.co/rest/v1/yonsound_supporters?select=display_name,created_at&is_visible=eq.true&order=created_at.desc&limit=50"
-private const val SUPABASE_PUBLISHABLE_KEY =
-    "sb_publishable_AwD4KZp4830rTbeE06fS-w_waGs6ts_"
+private const val SUPPORTERS_API_URL = "https://yonsound.my.id/api/supporters?limit=50"
 
 private const val SUPPORTERS_CACHE_PREFS = "yonsound_supporters_cache"
 private const val KEY_CACHED_NAMES_JSON = "cached_names_json"
@@ -150,21 +148,25 @@ private object SupportersRepository {
             val request = Request.Builder()
                 .url(SUPPORTERS_API_URL)
                 .get()
-                .header("apikey", SUPABASE_PUBLISHABLE_KEY)
-                .header("Authorization", "Bearer $SUPABASE_PUBLISHABLE_KEY")
                 .header("Accept", "application/json")
+                .header("User-Agent", "YonSound-Android")
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     error("HTTP ${response.code}")
                 }
-                val body = response.body?.string().orEmpty()
-                val arr = JSONArray(body)
+                val body = response.body?.string().orEmpty().trim()
+                val arr = if (body.startsWith("{")) {
+                    JSONObject(body).optJSONArray("supporters") ?: JSONArray()
+                } else {
+                    JSONArray(body)
+                }
                 val names = buildList(arr.length()) {
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
                         val displayName = obj.optString("display_name", "")
+                            .ifBlank { obj.optString("displayName", "") }
                             .replace(Regex("[\\r\\n\\t]+"), " ")
                             .trim()
                             .take(60)

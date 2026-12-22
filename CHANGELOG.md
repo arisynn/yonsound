@@ -13,7 +13,7 @@ Pembaruan minor (opsional) **YonSound v1.1.2**. Sangat disarankan memperbarui un
 
 ### Perbaikan Keamanan, Sesi, Cadangan & Antrean
 
-- **Keamanan & Validasi Lebih Ketat**: memperketat penanganan `intent:` pada WebView halaman Dukung, validasi HTTPS + batas ukuran & downsampling sampul widget, batas ukuran aman pembacaan file SAF (15 MB), serta pemulihan cadangan `.yonsound` yang kini hanya menerapkan preferensi setelah pemulihan pustaka berhasil.
+- **Keamanan & Validasi Lebih Ketat**: menghapus sisa kunci Supabase di halaman Dukung (sekarang mengambil daftar pendukung Firebase lewat `yonsound.my.id/api/supporters`), memperketat penanganan `intent:` pada WebView halaman Dukung, validasi HTTPS + batas ukuran & downsampling sampul widget, batas ukuran aman pembacaan file SAF (15 MB), serta pemulihan cadangan `.yonsound` yang kini hanya menerapkan preferensi setelah pemulihan pustaka berhasil.
 - **Sesi & Smart Radio Lebih Andal**: mencegah balapan permintaan buat/gabung Sesi, menolak token sesi kosong, menjaga urutan antrean chart eksternal (Apple Music/Deezer) tanpa memotong lagu sebelumnya, serta memperbaiki *caching* & *escaping* pencarian artis di *queue engine*.
 
 ## [1.1.1](https://github.com/arisynn/yonsound/releases/tag/v1.1.1) · Android

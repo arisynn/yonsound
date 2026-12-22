@@ -8,7 +8,7 @@ Catatan rencana untuk rilis berikutnya (post-**`v1.1.2`**).
 
 ### 1. Redesign & Hardening `yonsound-web` (`projects/yonsound-web/`)
 - Dikerjakan terpisah saat redesign website resmi `yonsound.my.id`.
-- Sekaligus evaluasi migrasi daftar supporter Android (`SupportScreen.kt`) agar lewat endpoint `yonsound.my.id` (`SEC-02`) dan hardening halaman web/session API (`WEB-01`–`WEB-04`).
+- Sekaligus hardening halaman web/session API (`WEB-01`–`WEB-04`). *(Migrasi `SupportScreen.kt` dari Supabase ke `yonsound.my.id/api/supporters` / `SEC-02` sudah selesai di `v1.1.2`.)*
 
 ### 2. Perbaikan & Redesign Modul Desktop (`desktop/`)
 - Dikerjakan saat pengembangan Desktop (Compose Multiplatform) dilanjutkan kembali (`DSK-01`–`DSK-09`):
