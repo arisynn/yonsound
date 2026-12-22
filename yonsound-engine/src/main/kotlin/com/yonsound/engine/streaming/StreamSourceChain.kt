@@ -53,6 +53,8 @@ internal class StreamSourceChain(
                     primaryError = error
                     if (error !is StreamUnavailableException || error is com.yonsound.engine.core.StreamSignInRequiredException) {
                         primaryCircuit.recordFailure(PRIMARY_SOURCE_ID)
+                    } else {
+                        primaryCircuit.releaseProbe(PRIMARY_SOURCE_ID)
                     }
                 }
             } else {
@@ -86,6 +88,11 @@ internal class StreamSourceChain(
     fun invalidate(quality: AudioQuality, expired: ResolvedStream) {
         secondarySources.forEach { it.invalidate(quality, expired) }
         localFallback?.invalidate(quality, expired)
+    }
+
+    fun reset() {
+        primaryCircuit.reset()
+        secondarySources.forEach { (it as? SecondaryInstanceStreamSource)?.reset() }
     }
 
     fun healthSnapshot(config: YouTubeClientConfig = ClientProfileConfigs.current): List<StreamSourceHealth> {

@@ -1,5 +1,21 @@
 # Catatan rilis YonSound
 
+## [1.1.2](https://github.com/arisynn/yonsound/releases/tag/v1.1.2) · Android
+
+Pembaruan minor (opsional) **YonSound v1.1.2**. Sangat disarankan memperbarui untuk perbaikan tampilan tautan bagikan lagu, popup verifikasi bagi pengguna yang sudah masuk akun, serta peningkatan stabilitas streaming, mode offline, keamanan, dan performa di balik layar.
+
+### Perbaikan Pemutaran, Tautan & Verifikasi
+
+- **Tautan Bagikan Lagu (`/t/<id>`) Selalu Sinkron**: membuka tautan lagu `yonsound.my.id/t/<id>` kini langsung memuat judul, artis, dan sampul vinyl lengkap dari katalog atau metadata YouTube (tidak lagi tampil kosong dengan judul *"YonSound"*).
+- **Popup Verifikasi Sadar Status Akun**: saat pengguna sudah masuk akun YouTube Music tetapi jaringan tetap meminta verifikasi, popup kini menampilkan pesan khusus yang akurat dengan tombol utama **Atur Proxy** dan opsi **Masuk Ulang** (tidak lagi menyarankan login seolah-olah masih anonim).
+- **Stabilitas Jalur Streaming & Circuit Breaker**: memperbaiki potensi deadlock `HALF_OPEN` pada circuit breaker streaming, mencegah rotasi `visitorId` tertahan terus-menerus tanpa proxy, mengaktifkan fallback cipher *last-known-good*, serta membagikan satu `OkHttpClient` terpusat untuk hemat memori dan koneksi.
+- **Perbaikan Mode Offline & Pemutaran**: fallback otomatis ke streaming jika berkas offline terhapus di disk, perbaikan pembatalan & duplikasi unduhan offline (dengan retry otomatis pada HTTP 403/410), mencegah *play count* terhitung ganda, memindahkan penulisan riwayat/pustaka ke latar belakang, membatasi *Sleep at End of Track* khusus untuk akhir lagu alami, serta memastikan tombol widget selalu menyiapkan pemutar dari kondisi *idle*.
+
+### Perbaikan Keamanan, Sesi, Cadangan & Antrean
+
+- **Keamanan & Validasi Lebih Ketat**: memperketat penanganan `intent:` pada WebView halaman Dukung, validasi HTTPS + batas ukuran & downsampling sampul widget, batas ukuran aman pembacaan file SAF (15 MB), serta pemulihan cadangan `.yonsound` yang kini hanya menerapkan preferensi setelah pemulihan pustaka berhasil.
+- **Sesi & Smart Radio Lebih Andal**: mencegah balapan permintaan buat/gabung Sesi, menolak token sesi kosong, menjaga urutan antrean chart eksternal (Apple Music/Deezer) tanpa memotong lagu sebelumnya, serta memperbaiki *caching* & *escaping* pencarian artis di *queue engine*.
+
 ## [1.1.1](https://github.com/arisynn/yonsound/releases/tag/v1.1.1) · Android
 
 Pembaruan minor (opsional) **YonSound v1.1.1**. Versi `v1.1.0` tetap bisa dipakai, namun **sangat disarankan memperbarui** jika kamu mengalami lagu gagal diputar, permintaan verifikasi tiba-tiba, atau kendala gabung/sinkronisasi pada fitur **Sesi** (dengar bareng).

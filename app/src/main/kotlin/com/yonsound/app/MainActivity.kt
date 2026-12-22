@@ -232,10 +232,10 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.IS_BETA) return
         val now = SystemClock.elapsedRealtime()
         if (lastUpdateCheckMs?.let { now - it < 15 * 60_000L } == true) return
-        lastUpdateCheckMs = now
         lifecycleScope.launch {
             try {
                 val update = checkAvailableUpdate(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+                lastUpdateCheckMs = SystemClock.elapsedRealtime()
                 availableUpdate = update
                 if (update == null) {
                     withContext(Dispatchers.IO) {

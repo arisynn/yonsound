@@ -66,11 +66,14 @@ internal class PlaybackEffectsController(
         }
     }
 
-    fun handleSleepAtEndOfTrackOnTransition(player: Player) {
-        if (flags.value.sleepAtEndOfTrack) {
+    fun handleSleepAtEndOfTrackOnTransition(player: Player, isNaturalEnd: Boolean) {
+        if (isNaturalEnd && flags.value.sleepAtEndOfTrack) {
             flags.update { it.copy(sleepAtEndOfTrack = false) }
             player.pause()
-            player.volume = 1.0f
+            if (crossfadeVolumeApplied) {
+                crossfadeVolumeApplied = false
+                player.volume = 1.0f
+            }
         }
     }
 

@@ -23,6 +23,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 internal const val SESSION_API_BASE = "https://yonsound.my.id/api/session"
 internal const val RTDB_SESSIONS_BASE =
@@ -219,6 +220,7 @@ internal class SesiClient(
     private var sseJob: Job? = null
     private var heartbeatJob: Job? = null
     private var publishJob: Job? = null
+    private val authEpoch = AtomicLong(0L)
 
     fun clearError() {
         _state.update { it.copy(errorMessage = null) }
@@ -232,6 +234,7 @@ internal class SesiClient(
             .ifBlank { loadDisplayName(context) }
             .ifBlank { "Host" }
         saveDisplayName(context, cleanName)
+        val myEpoch = authEpoch.incrementAndGet()
         stopBackgroundJobs()
         _state.update { it.copy(isBusy = true, busyAction = SesiBusyAction.CREATING, errorMessage = null) }
 
@@ -248,8 +251,14 @@ internal class SesiClient(
             val response = withContext(Dispatchers.IO) {
                 postJson(SESSION_API_BASE, payload)
             }
+            if (myEpoch != authEpoch.get()) {
+                return Result.failure(CancellationException("Permintaan sesi digantikan"))
+            }
             response.fold(
                 onSuccess = { http ->
+                    if (myEpoch != authEpoch.get()) {
+                        return Result.failure(CancellationException("Permintaan sesi digantikan"))
+                    }
                     if (http.statusCode !in 200..299) {
                         val message = extractErrorMessage(http.body, "Gagal membuat sesi (HTTP ${http.statusCode})")
                         _state.update { it.copy(isBusy = false, busyAction = SesiBusyAction.NONE, errorMessage = message) }
@@ -270,13 +279,18 @@ internal class SesiClient(
                     Result.success(_state.value)
                 },
                 onFailure = { error ->
+                    if (myEpoch != authEpoch.get()) {
+                        return Result.failure(CancellationException("Permintaan sesi digantikan"))
+                    }
                     val message = error.message?.takeIf { it.isNotBlank() } ?: "Gagal terhubung ke server Sesi"
                     _state.update { it.copy(isBusy = false, busyAction = SesiBusyAction.NONE, errorMessage = message) }
                     Result.failure(error)
                 }
             )
         } catch (ce: CancellationException) {
-            _state.update { if (!it.isActive) it.copy(isBusy = false, busyAction = SesiBusyAction.NONE) else it }
+            if (myEpoch == authEpoch.get()) {
+                _state.update { if (!it.isActive) it.copy(isBusy = false, busyAction = SesiBusyAction.NONE) else it }
+            }
             throw ce
         }
     }
@@ -299,6 +313,7 @@ internal class SesiClient(
             .ifBlank { loadDisplayName(context) }
             .ifBlank { "Pendengar" }
         saveDisplayName(context, cleanName)
+        val myEpoch = authEpoch.incrementAndGet()
         stopBackgroundJobs()
         _state.update { it.copy(isBusy = true, busyAction = SesiBusyAction.JOINING, errorMessage = null) }
 
@@ -312,8 +327,14 @@ internal class SesiClient(
             val response = withContext(Dispatchers.IO) {
                 postJson(SESSION_API_BASE, payload)
             }
+            if (myEpoch != authEpoch.get()) {
+                return Result.failure(CancellationException("Permintaan sesi digantikan"))
+            }
             response.fold(
                 onSuccess = { http ->
+                    if (myEpoch != authEpoch.get()) {
+                        return Result.failure(CancellationException("Permintaan sesi digantikan"))
+                    }
                     if (http.statusCode !in 200..299) {
                         val message = extractErrorMessage(
                             http.body,
@@ -341,13 +362,18 @@ internal class SesiClient(
                     Result.success(_state.value)
                 },
                 onFailure = { error ->
+                    if (myEpoch != authEpoch.get()) {
+                        return Result.failure(CancellationException("Permintaan sesi digantikan"))
+                    }
                     val message = error.message?.takeIf { it.isNotBlank() } ?: "Gagal terhubung ke server Sesi"
                     _state.update { it.copy(isBusy = false, busyAction = SesiBusyAction.NONE, errorMessage = message) }
                     Result.failure(error)
                 }
             )
         } catch (ce: CancellationException) {
-            _state.update { if (!it.isActive) it.copy(isBusy = false, busyAction = SesiBusyAction.NONE) else it }
+            if (myEpoch == authEpoch.get()) {
+                _state.update { if (!it.isActive) it.copy(isBusy = false, busyAction = SesiBusyAction.NONE) else it }
+            }
             throw ce
         }
     }
@@ -400,6 +426,7 @@ internal class SesiClient(
     }
 
     suspend fun leaveOrCloseSession() {
+        authEpoch.incrementAndGet()
         val current = _state.value
         val code = current.code
         val isHost = current.isHost
@@ -748,6 +775,7 @@ internal class SesiClient(
         val token = root.optString("memberToken")
             .ifBlank { root.optString("token") }
             .trim()
+        if (token.isBlank()) return null
         val myParticipantId = root.optString("participantId")
             .ifBlank { root.optString("memberId") }
             .ifBlank { root.optString("id") }

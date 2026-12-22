@@ -698,16 +698,28 @@ internal fun rememberPlaylistFileImportLauncher(
     }
 }
 
+private const val MAX_SAF_TEXT_BYTES = 15 * 1024 * 1024
+
 /**
- * Safely reads UTF-8 text from an Android SAF [Uri].
+ * Safely reads UTF-8 text from an Android SAF [Uri] with a strict size cap to prevent OOM.
  */
-internal fun readTextFromUri(context: Context, uri: Uri): Result<String> = runCatching {
+internal fun readTextFromUri(context: Context, uri: Uri, maxBytes: Int = MAX_SAF_TEXT_BYTES): Result<String> = runCatching {
     val stream = context.contentResolver.openInputStream(uri)
         ?: error("Gagal membuka file untuk dibaca.")
     stream.use { input ->
-        BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { reader ->
-            reader.readText()
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) {
+                error("Ukuran file terlalu besar (maksimal ${maxBytes / (1024 * 1024)} MB).")
+            }
+            out.write(buf, 0, read)
         }
+        out.toString(StandardCharsets.UTF_8.name())
     }
 }
 

@@ -202,17 +202,26 @@ class YonsoundMediaService : MediaSessionService() {
             val player = mediaSession?.player ?: return@post
             when (action) {
                 YonsoundSourceBridge.WIDGET_ACTION_PLAY_PAUSE -> {
-                    if (player.isPlaying) player.pause() else player.play()
+                    if (player.isPlaying) {
+                        player.pause()
+                    } else {
+                        if (player.mediaItemCount > 0 && player.playbackState == Player.STATE_IDLE) {
+                            player.prepare()
+                        }
+                        player.play()
+                    }
                     broadcastWidgetState(player)
                 }
                 YonsoundSourceBridge.WIDGET_ACTION_NEXT -> {
                     if (player.mediaItemCount > 0) {
+                        if (player.playbackState == Player.STATE_IDLE) player.prepare()
                         player.seekToNext()
                         broadcastWidgetState(player)
                     }
                 }
                 YonsoundSourceBridge.WIDGET_ACTION_PREV -> {
                     if (player.mediaItemCount > 0) {
+                        if (player.playbackState == Player.STATE_IDLE) player.prepare()
                         player.seekToPrevious()
                         broadcastWidgetState(player)
                     }

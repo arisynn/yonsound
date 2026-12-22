@@ -16,7 +16,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class SimilarArtistCandidate(
@@ -42,8 +41,15 @@ class ListenBrainzProvider(
     override val id: String = PROVIDER_ID
     override val priority: Int = 50
 
-    private val mbidCache = ConcurrentHashMap<String, String>()
-    private val similarCache = ConcurrentHashMap<String, List<SimilarArtistCandidate>>()
+    private val cacheLock = Any()
+    private val mbidCache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > MAX_MBID_CACHE_ENTRIES
+    }
+    private val similarCache = object : LinkedHashMap<String, List<SimilarArtistCandidate>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<SimilarArtistCandidate>>?): Boolean =
+            size > MAX_SIMILAR_CACHE_ENTRIES
+    }
 
     override fun supports(context: QueueContext): Boolean {
         // Similar-artist search cannot apply a native playlist filter.
@@ -109,10 +115,13 @@ class ListenBrainzProvider(
 
     internal suspend fun lookupArtistMbid(artistName: String): String? {
         val key = QueueSafetyFilter.artistKey(artistName)
-        mbidCache[key]?.let { cached -> return cached.takeIf { it.isNotEmpty() } }
+        synchronized(cacheLock) {
+            mbidCache[key]
+        }?.let { cached -> return cached.takeIf { it.isNotEmpty() } }
 
-        val resolved = withContext(Dispatchers.IO) {
-            val encoded = URLEncoder.encode(artistName, StandardCharsets.UTF_8.name())
+        val (resolved, cacheable) = withContext(Dispatchers.IO) {
+            val escaped = escapeLuceneTerm(artistName)
+            val encoded = URLEncoder.encode("\"$escaped\"", StandardCharsets.UTF_8.name())
             val url = "https://musicbrainz.org/ws/2/artist/?query=artist:$encoded&fmt=json&limit=1"
             val req = Request.Builder()
                 .url(url)
@@ -121,17 +130,25 @@ class ListenBrainzProvider(
                 .get()
                 .build()
             client.newCall(req).awaitCatalogResponse { resp ->
-                if (!resp.isSuccessful) return@awaitCatalogResponse null
-                parseArtistMbid(resp.body?.string().orEmpty())
+                if (!resp.isSuccessful) {
+                    // Never negative-cache rate-limit (429) or transient 5xx failures.
+                    return@awaitCatalogResponse null to false
+                }
+                parseArtistMbid(resp.body?.string().orEmpty()) to true
             }
         }
-        if (mbidCache.size > 200) mbidCache.clear()
-        mbidCache[key] = resolved.orEmpty()
+        if (cacheable) {
+            synchronized(cacheLock) {
+                mbidCache[key] = resolved.orEmpty()
+            }
+        }
         return resolved
     }
 
     internal suspend fun fetchSimilarArtists(artistMbid: String): List<SimilarArtistCandidate> {
-        similarCache[artistMbid]?.let { return it }
+        synchronized(cacheLock) {
+            similarCache[artistMbid]
+        }?.let { return it }
 
         val fetched = withContext(Dispatchers.IO) {
             val payload = JSONArray().put(
@@ -150,8 +167,11 @@ class ListenBrainzProvider(
                 parseSimilarArtists(resp.body?.string().orEmpty())
             }
         }
-        if (similarCache.size > 100) similarCache.clear()
-        if (fetched.isNotEmpty()) similarCache[artistMbid] = fetched
+        if (fetched.isNotEmpty()) {
+            synchronized(cacheLock) {
+                similarCache[artistMbid] = fetched
+            }
+        }
         return fetched
     }
 
@@ -161,9 +181,15 @@ class ListenBrainzProvider(
             "https://labs.api.listenbrainz.org/similar-artists/json"
         private const val SIMILAR_ARTISTS_ALGORITHM =
             "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_true_skip_30"
-        private const val USER_AGENT = "YonSound/0.3.5 (https://github.com/yonsound)"
+        private const val USER_AGENT = "YonSound/1.1.2 (https://github.com/arisynn/yonsound)"
+        private const val MAX_MBID_CACHE_ENTRIES = 200
+        private const val MAX_SIMILAR_CACHE_ENTRIES = 100
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val topicSuffix = Regex("""\s+-\s+topic$""", RegexOption.IGNORE_CASE)
+        private val luceneSpecialChars = Regex("""([+\-!(){}\[\]^"~*?:\\/]|&&|\|\|)""")
+
+        internal fun escapeLuceneTerm(raw: String): String =
+            luceneSpecialChars.replace(raw.trim()) { "\\${it.value}" }
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(4, TimeUnit.SECONDS)

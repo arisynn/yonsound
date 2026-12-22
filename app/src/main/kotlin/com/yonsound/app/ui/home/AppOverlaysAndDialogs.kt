@@ -86,6 +86,7 @@ import com.yonsound.app.ui.theme.YonsoundIcons
 import com.yonsound.app.ui.theme.YonsoundMotion
 import com.yonsound.app.ui.theme.YonsoundSplashOverlay
 import com.yonsound.app.ui.theme.rememberGlassPalette
+import com.yonsound.engine.api.AuthState
 import com.yonsound.engine.api.EngineFlags
 import com.yonsound.engine.api.FolderEntryRef
 import com.yonsound.engine.api.LibraryState
@@ -104,6 +105,7 @@ internal fun YonsoundAppOverlays(
     playback: PlaybackState,
     flags: EngineFlags,
     library: LibraryState,
+    auth: AuthState,
     likedIds: Set<String>,
     listeningHistory: List<ListeningEvent>,
     isDark: Boolean,
@@ -517,6 +519,8 @@ internal fun YonsoundAppOverlays(
 
     // Friendly Verification / Account Session Notice Dialog (never auto-redirects to YouTube WebView)
     verificationPrompt?.let { prompt ->
+        val isSessionExpired = prompt.isSessionExpired || auth.isSessionExpired
+        val isSignedInValid = auth.isSignedIn && !isSessionExpired
         YonsoundGlassDialog(onDismissRequest = viewModel::dismissVerificationPrompt) {
             Column(
                 modifier = Modifier
@@ -543,25 +547,28 @@ internal fun YonsoundAppOverlays(
                         }
                     }
                     Text(
-                        text = if (prompt.isSessionExpired) {
-                            strings.t("Sesi akun berakhir", "Session expired")
-                        } else {
-                            strings.t("Perlu verifikasi", "Verification needed")
+                        text = when {
+                            isSessionExpired -> strings.t("Sesi akun berakhir", "Session expired")
+                            isSignedInValid -> strings.t("Verifikasi jaringan", "Network verification")
+                            else -> strings.t("Perlu verifikasi", "Verification needed")
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 Text(
-                    text = if (prompt.isSessionExpired) {
-                        strings.t(
-                            "Sesi akunmu sudah berakhir. Masuk ulang jika ingin memutar dengan akun, atau lanjut tanpa login.",
-                            "Your account session expired. Sign in again to keep using your account, or continue without signing in."
+                    text = when {
+                        isSessionExpired -> strings.t(
+                            "Sesi akun berakhir. Masuk ulang untuk memperbarui, atau atur proxy.",
+                            "Your account session expired. Sign in again to refresh it, or configure a proxy."
                         )
-                    } else {
-                        strings.t(
-                            "Jalur anonim sedang diminta verifikasi oleh sumber streaming. Kamu bisa masuk akun atau atur proxy untuk melanjutkan.",
-                            "The streaming source requested verification on the anonymous route. You can sign in or configure a proxy to continue."
+                        isSignedInValid -> strings.t(
+                            "Akunmu sudah terhubung, tetapi jaringan saat ini masih diminta verifikasi. Coba atur proxy atau masuk ulang akun.",
+                            "Your account is already signed in, but this network still requires verification. Try configuring a proxy or signing in again."
+                        )
+                        else -> strings.t(
+                            "Jalur anonim sedang diminta verifikasi. Kamu bisa masuk akun atau atur proxy untuk melanjutkan.",
+                            "The anonymous route requires verification. You can sign in or configure a proxy to continue."
                         )
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -571,45 +578,93 @@ internal fun YonsoundAppOverlays(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(
-                        onClick = {
-                            viewModel.dismissVerificationPrompt()
-                            uiState.showYtLoginDialog = true
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = strings.t("Masuk Akun", "Sign In"),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
+                    if (isSignedInValid) {
+                        Button(
                             onClick = {
                                 viewModel.dismissVerificationPrompt()
                                 onOpenProxySettings()
                             },
                             shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = strings.t("Atur Proxy", "Proxy"),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        TextButton(
-                            onClick = viewModel::dismissVerificationPrompt,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = strings.t("Nanti", "Later"),
                                 fontWeight = FontWeight.SemiBold
                             )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.dismissVerificationPrompt()
+                                    uiState.showYtLoginDialog = true
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = strings.t("Masuk Ulang", "Re-sign In"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(
+                                onClick = viewModel::dismissVerificationPrompt,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = strings.t("Nanti", "Later"),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                viewModel.dismissVerificationPrompt()
+                                uiState.showYtLoginDialog = true
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (isSessionExpired) {
+                                    strings.t("Masuk Ulang", "Re-sign In")
+                                } else {
+                                    strings.t("Masuk Akun", "Sign In")
+                                },
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.dismissVerificationPrompt()
+                                    onOpenProxySettings()
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = strings.t("Atur Proxy", "Proxy"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(
+                                onClick = viewModel::dismissVerificationPrompt,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = strings.t("Nanti", "Later"),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }

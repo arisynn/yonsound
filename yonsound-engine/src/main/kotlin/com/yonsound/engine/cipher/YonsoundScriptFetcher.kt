@@ -23,9 +23,13 @@ internal class YonsoundScriptFetcher(
             if (!response.isSuccessful) throw YonsoundHttpException("player-js", response.code)
             val body = response.body ?: throw IOException("Empty player script response")
             if (body.contentLength() > maxBytes) throw IOException("Player script response too large")
-            val text = body.string()
-            if (text.length > maxBytes) throw IOException("Player script response too large")
-            return text
+            val source = body.source()
+            if (source.request(maxBytes + 1L)) {
+                throw IOException("Player script response too large")
+            }
+            val bytes = source.readByteArray()
+            if (bytes.size.toLong() > maxBytes) throw IOException("Player script response too large")
+            return String(bytes, Charsets.UTF_8)
         }
     }
 

@@ -92,7 +92,8 @@ internal class YonsoundEngineImpl(
     private val offlineDownloadManager: OfflineDownloadManager = OfflineDownloadManager(
         downloadsDir = File(appContext.filesDir, OfflineDownloadStore.DEFAULT_DIR_NAME),
         streamResolver = { trackId, quality -> sourceProvider.resolveStream(trackId, quality) },
-        isWifiConnected = { OfflineDownloadManager.isWifiNetworkConnected(appContext) }
+        isWifiConnected = { OfflineDownloadManager.isWifiNetworkConnected(appContext) },
+        invalidateStream = { quality, stream -> sourceProvider.invalidateStream(quality, stream) }
     ),
     private val authStore: YonsoundAuthStore = YonsoundAuthStore(appContext),
     private val innerTubeClient: YonsoundCatalogClient = YonsoundCatalogClient(
@@ -721,6 +722,7 @@ internal class YonsoundEngineImpl(
         YonsoundSourceBridge.setSessionProvider { null }
         YonsoundSourceBridge.setAccountSignals(onCookies = { _, _ -> }, onRejected = {})
         YonsoundSourceBridge.setLikeToggleHandler(null)
+        YonsoundSourceBridge.setLocalTrackUriResolver { null }
         YonsoundSourceBridge.setOfflineDownloadResolver { null }
         YonsoundDiagnostics.logger = null
         scope.cancel()

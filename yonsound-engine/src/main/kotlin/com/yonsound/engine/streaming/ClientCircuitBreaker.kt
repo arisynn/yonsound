@@ -64,6 +64,14 @@ internal class ClientCircuitBreaker(
         }
     }
 
+    /** Release an inconclusive HALF_OPEN probe (e.g. single-track unavailable) without locking the circuit forever. */
+    fun releaseProbe(key: String) = synchronized(lock) {
+        val entry = entries[key] ?: return@synchronized
+        if (entry.state == State.HALF_OPEN) {
+            entry.halfOpenProbeInFlight = false
+        }
+    }
+
     fun recordSuccess(key: String) = synchronized(lock) {
         val entry = entries.getOrPut(key) { Entry() }
         entry.state = State.CLOSED

@@ -183,7 +183,7 @@ object YonsoundSourceBridge {
 
     @Synchronized
     internal fun notifyResolving(isResolving: Boolean) {
-        activeResolutions += if (isResolving) 1 else -1
+        activeResolutions = (activeResolutions + if (isResolving) 1 else -1).coerceAtLeast(0)
         callbacks?.onResolving?.invoke(activeResolutions > 0)
     }
 

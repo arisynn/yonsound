@@ -53,8 +53,19 @@ internal class YonsoundSessionKeeper(
     fun absorbSetCookie(setCookieLines: List<String>, requestSession: YonsoundSession? = null) {
         synchronized(lock) {
             val current = storage.load() ?: return
-            if (requestSession != null && requestSession.cookieHeader != current.cookieHeader) return
+            if (requestSession != null && requestSession.sapisid != current.sapisid) return
             mergeCookies(current, setCookieLines)
+        }
+    }
+
+    /** Atomically transforms the active stored session under the keeper lock (avoids clobbering concurrent rotations). */
+    fun updateSession(transform: (YonsoundSession) -> YonsoundSession) {
+        synchronized(lock) {
+            val current = storage.load() ?: return
+            val updated = transform(current)
+            storage.persist(updated)
+            lastPersistMs = clockMs()
+            dirty = false
         }
     }
 
@@ -87,7 +98,7 @@ internal class YonsoundSessionKeeper(
         val rotated = synchronized(lock) {
             if (generation != refresh.generation || isExpired) return
             val current = storage.load() ?: return
-            if (current.cookieHeader != refresh.sessionCookies) return
+            if (current.sapisid != refresh.sapisid) return
             val lines = cookieHeader?.let(YonsoundCookies::parseHeader).orEmpty()
                 .filter { (name, _) -> name in WEB_SESSION_COOKIES }
                 .map { (name, value) -> "$name=$value" }

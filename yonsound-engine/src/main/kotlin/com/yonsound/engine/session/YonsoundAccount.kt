@@ -161,8 +161,8 @@ internal class YonsoundAccount(
         try {
             val count = library.syncRemotePlaylists(session)
             val syncedAt = System.currentTimeMillis()
-            // Pakai salinan terbaru: cookie mungkin sudah diperbarui selama sinkronisasi berjalan.
-            authStore.load()?.let { latest -> authStore.save(latest.copy(lastSyncedAtEpochMs = syncedAt)) }
+            // Pakai updateSession di bawah lock sessionKeeper agar tidak menimpa rotasi cookie atau membangkitkan sesi yang baru logout.
+            sessionKeeper.updateSession { latest -> latest.copy(lastSyncedAtEpochMs = syncedAt) }
             _authState.update {
                 it.copy(isSyncing = false, lastSyncedAtEpochMs = syncedAt, lastError = null)
             }
@@ -181,13 +181,17 @@ internal class YonsoundAccount(
     }
 
     suspend fun signOutYtMusic() = withContext(Dispatchers.IO) {
+        val prevRefreshEnabled = webRefresher.enabled
+        webRefresher.enabled = false
         sessionKeeper.onSessionReset {
             authStore.clear()
             _authState.value = AuthState()
             updateSessionHealth(null)
         }
+        YonsoundSourceBridge.provider.clearFailedClients()
         withContext(Dispatchers.Main) { CookieManager.getInstance().removeAllCookies(null) }
         library.clearRemotePlaylists()
+        webRefresher.enabled = prevRefreshEnabled
     }
 
     private fun onSessionExpired() {

@@ -25,6 +25,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   android:
     runs-on: ubuntu-latest
@@ -32,9 +36,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Verify minimum supported version code sync
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ALLOW_OLDER_MIN_VERSION: ${{ inputs.allow_older_min_version }}
         shell: bash
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.allow_older_min_version }}" == "false" ]]; then
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$ALLOW_OLDER_MIN_VERSION" == "false" ]]; then
             bash release/check-version-sync.sh --strict
           else
             bash release/check-version-sync.sh
@@ -155,10 +162,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WINDOWS_BUILT: ${{ needs.windows.result == 'success' }}
+          EVENT_NAME: ${{ github.event_name }}
+          ALLOW_OLDER_MIN_VERSION: ${{ inputs.allow_older_min_version }}
         shell: bash
         run: |
           VER=$(sed -n 's/^[[:space:]]*versionName = "\([0-9.]*\)"$/\1/p' app/build.gradle.kts)
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.allow_older_min_version }}" == "false" ]]; then
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$ALLOW_OLDER_MIN_VERSION" == "false" ]]; then
             bash release/check-version-sync.sh --strict
           else
             bash release/check-version-sync.sh

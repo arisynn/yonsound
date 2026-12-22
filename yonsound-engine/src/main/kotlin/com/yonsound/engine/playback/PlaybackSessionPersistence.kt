@@ -11,6 +11,7 @@ import com.yonsound.engine.api.TrackItem
 import com.yonsound.queue.QueueOrigin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -161,6 +162,6 @@ internal class PlaybackSessionPersistence(
         // Release cancels the player scope before capturing its last snapshot. Serialize
         // that final write and subsequent restores independently of the player lifetime.
         val sessionIo = Dispatchers.IO.limitedParallelism(1)
-        val writes = CoroutineScope(sessionIo)
+        val writes = CoroutineScope(SupervisorJob() + sessionIo)
     }
 }

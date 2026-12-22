@@ -127,7 +127,11 @@ internal class IdentityRotator(
     fun currentRoute(): Route {
         val snapshot = route
         if (snapshot.stage != IdentityStage.PROXY) return snapshot
-        if (clockMs() - proxySinceMs < config.proxyHoldMinutes * 60_000L) return snapshot
+        val activeProxy = snapshot.identity?.proxy
+        val isProxyBad = activeProxy != null && synchronized(lock) {
+            (badUntilMs[activeProxy] ?: 0L) > clockMs()
+        }
+        if (!isProxyBad && clockMs() - proxySinceMs < config.proxyHoldMinutes * 60_000L) return snapshot
         val changed: Route? = synchronized(escalateLock) {
             if (route.generation == snapshot.generation) setRoute(directStage, null) else null
         }
@@ -162,20 +166,23 @@ internal class IdentityRotator(
         ) {
             directStage = IdentityStage.DEFAULT
         }
-        lastEscalationMs = now
 
         // Tahap 1: ganti visitor ID, IP tetap.
         if (failed.stage != IdentityStage.PROXY && directStage == IdentityStage.DEFAULT) {
             val rotated = runCatching { directIdRotator() }.getOrDefault(false)
             if (rotated) {
                 directStage = IdentityStage.NEW_ID
+                lastEscalationMs = now
                 return Outcome(true, setRoute(IdentityStage.NEW_ID, null))
             }
         }
 
         // Tahap 2: proxy sebagai cadangan IP.
         val proxyRoute = createProxyRouteLocked(cfg)
-        if (proxyRoute != null) return Outcome(true, proxyRoute)
+        if (proxyRoute != null) {
+            lastEscalationMs = now
+            return Outcome(true, proxyRoute)
+        }
 
         // Tidak ada proxy yang bisa dipakai. Bila proxy sebelumnya baru saja gagal, kembali ke IP asli.
         val back = if (failed.stage == IdentityStage.PROXY) setRoute(directStage, null) else null
@@ -188,7 +195,7 @@ internal class IdentityRotator(
             val proxy = pickProxy(cfg) ?: return null
             val visitor: String? = try {
                 visitorFetcher(clientFor(proxy))
-            } catch (error: IOException) {
+            } catch (error: Exception) {
                 markBad(proxy)
                 failures++
                 continue

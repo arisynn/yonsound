@@ -309,8 +309,20 @@ internal class PlayerViewModel(
 
     fun getListeningHistorySnapshot(): List<ListeningEvent> = engine.getListeningHistorySnapshot()
     fun restoreListeningHistory(events: List<ListeningEvent>) = engine.restoreListeningHistory(events)
-    fun restoreFullBackup(libraryJson: String, historyEvents: List<ListeningEvent>, restoredPrefsNote: String? = null) =
-        libraryController.restoreFullBackup(libraryJson, historyEvents, restoredPrefsNote)
+    fun restoreFullBackup(
+        libraryJson: String,
+        historyEvents: List<ListeningEvent>,
+        restoredPrefsNote: String? = null,
+        onLibraryRestored: (() -> String?)? = null
+    ) = libraryController.restoreFullBackup(libraryJson, historyEvents, restoredPrefsNote, onLibraryRestored)
+
+    suspend fun resolveSharedTrack(trackId: String): TrackItem? {
+        val cleanId = trackId.trim()
+        if (cleanId.isBlank()) return null
+        return engine.searchTracks(cleanId, limit = 5)
+            .getOrNull()
+            ?.firstOrNull { it.id == cleanId }
+    }
 
     fun selectExploreMood(mood: ExploreMoodChip) = exploreController.selectExploreMood(mood)
     fun selectSearchTab(tab: SearchTab) = searchController.selectSearchTab(tab)

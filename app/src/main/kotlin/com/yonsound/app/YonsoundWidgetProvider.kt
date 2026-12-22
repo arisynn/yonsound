@@ -17,7 +17,9 @@ import android.util.LruCache
 import android.view.View
 import android.widget.RemoteViews
 import com.yonsound.engine.playback.YonsoundMediaService
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.URL
 import java.util.concurrent.Executors
 
@@ -100,11 +102,11 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
         hasTrack: Boolean
     ) {
         if (widgetIds.isEmpty()) return
-        val cachedArt = if (hasTrack && artworkUrl.startsWith("https://")) artworkCache.get(artworkUrl) else null
+        val cachedArt = if (hasTrack && isSafeArtworkUrl(artworkUrl)) artworkCache.get(artworkUrl) else null
         widgetIds.forEach { widgetId ->
             updateWidget(context, manager, widgetId, title, artist, isPlaying, hasTrack, cachedArt)
         }
-        if (hasTrack && artworkUrl.startsWith("https://") && cachedArt == null) {
+        if (hasTrack && isSafeArtworkUrl(artworkUrl) && cachedArt == null) {
             val pendingResult = goAsync()
             artworkExecutor.execute {
                 try {
@@ -204,17 +206,55 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
         manager.updateAppWidget(widgetId, views)
     }
 
+    private fun isSafeArtworkUrl(rawUrl: String): Boolean {
+        if (!rawUrl.startsWith("https://", ignoreCase = true) || rawUrl.length > 2048) return false
+        val parsed = runCatching { URL(rawUrl) }.getOrNull() ?: return false
+        val host = parsed.host?.lowercase().orEmpty()
+        if (host.isBlank() || host == "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false
+        return true
+    }
+
     private fun fetchRoundedArtwork(context: Context, artworkUrl: String): Bitmap? {
+        if (!isSafeArtworkUrl(artworkUrl)) return null
         return runCatching {
-            val conn = (URL(artworkUrl).openConnection() as HttpURLConnection).apply {
+            val parsedUrl = URL(artworkUrl)
+            val resolved = InetAddress.getAllByName(parsedUrl.host)
+            if (resolved.isEmpty() || resolved.any {
+                    it.isAnyLocalAddress || it.isLoopbackAddress || it.isSiteLocalAddress || it.isLinkLocalAddress
+                }
+            ) {
+                return null
+            }
+            val conn = (parsedUrl.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 4_000
                 readTimeout = 4_000
-                instanceFollowRedirects = true
+                instanceFollowRedirects = false
             }
             try {
                 if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
-                val raw = conn.inputStream.use { BitmapFactory.decodeStream(it) } ?: return null
+                val bytes = conn.inputStream.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8 * 1024)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_ARTWORK_BYTES) return null
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
                 val sizePx = (48f * context.resources.displayMetrics.density).toInt().coerceIn(96, 192)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+                var sampleSize = 1
+                while (bounds.outWidth / (sampleSize * 2) >= sizePx && bounds.outHeight / (sampleSize * 2) >= sizePx) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
                 val radiusPx = sizePx * 0.24f
                 val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(out)
@@ -254,6 +294,7 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
         private const val ACTION_NEXT = "com.yonsound.engine.WIDGET_NEXT"
         private const val ACTION_PREV = "com.yonsound.engine.WIDGET_PREV"
         private const val PREFS_NAME = "yonsound_widget_prefs"
+        private const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
         private const val KEY_TITLE = "title"
         private const val KEY_ARTIST = "artist"
         private const val KEY_ARTWORK_URL = "artwork_url"

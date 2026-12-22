@@ -845,11 +845,31 @@ private fun InAppSociaBuzzOverlay(
                                 if (scheme == "http" || scheme == "https") {
                                     return false
                                 }
+                                val allowedSchemes = setOf(
+                                    "intent", "mailto", "tel", "market",
+                                    "gojek", "gopay", "ovo", "dana", "shopeeid", "linkaja",
+                                    "bca", "bni", "bri", "livin", "whatsapp", "tg", "upi"
+                                )
+                                if (scheme !in allowedSchemes) {
+                                    return true
+                                }
                                 runCatching {
                                     val intent = if (scheme == "intent") {
-                                        Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                                        val parsed = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                                        val dataScheme = parsed.data?.scheme?.lowercase().orEmpty()
+                                        if (dataScheme in setOf("file", "content", "javascript", "android-app")) {
+                                            return@runCatching
+                                        }
+                                        parsed.apply {
+                                            component = null
+                                            selector = null
+                                            if (action.isNullOrBlank()) action = Intent.ACTION_VIEW
+                                            addCategory(Intent.CATEGORY_BROWSABLE)
+                                        }
                                     } else {
-                                        Intent(Intent.ACTION_VIEW, uri)
+                                        Intent(Intent.ACTION_VIEW, uri).apply {
+                                            addCategory(Intent.CATEGORY_BROWSABLE)
+                                        }
                                     }
                                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     context.startActivity(intent)

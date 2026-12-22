@@ -176,26 +176,17 @@ class DefaultQueueRecommendationEngine(
     private suspend fun loadBatch(context: QueueContext, request: Job): QueueBatch {
         val moodSig = "${context.activeMoodMode.name}:${context.activeMoodChip?.id.orEmpty()}:${context.activeMoodChip?.playlistId.orEmpty()}:${context.activeMoodChip?.params.orEmpty()}"
 
+        var moodChanged = false
+        var manualNewSeed = false
         val (effectiveContext, feedback, rejectedSongs) = synchronized(lock) {
             if (activeRequest !== request) throw CancellationException("Superseded queue")
-            val moodChanged = lastMoodSignature != null && lastMoodSignature != moodSig
-            val manualNewSeed = lastRequestedSeedId != null &&
+            moodChanged = lastMoodSignature != null && lastMoodSignature != moodSig
+            manualNewSeed = lastRequestedSeedId != null &&
                 context.seedTrack.id != lastRequestedSeedId &&
                 context.seedTrack.id != rollingSeed?.id
 
-            if (moodChanged || manualNewSeed) {
-                storedContinuationToken = null
-                storedAutomixPlaylistId = null
-                rollingSeed = null
-                if (manualNewSeed) {
-                    storedMoodChips = emptyList()
-                }
-            }
-            lastMoodSignature = moodSig
-            lastRequestedSeedId = context.seedTrack.id
-
             // Rolling seed: gently anchor to the latest genuinely enjoyed track when present
-            val effectiveSeed = rollingSeed ?: context.seedTrack
+            val effectiveSeed = if (moodChanged || manualNewSeed) context.seedTrack else (rollingSeed ?: context.seedTrack)
 
             // Merge caller taste profile with live session feedback
             val mergedTaste = context.tasteProfile.copy(
@@ -353,6 +344,14 @@ class DefaultQueueRecommendationEngine(
         request.ensureActive()
         return synchronized(lock) {
             if (activeRequest !== request || discardCursor) throw CancellationException("Stale queue")
+            if (moodChanged || manualNewSeed) {
+                rollingSeed = null
+                if (manualNewSeed) {
+                    storedMoodChips = emptyList()
+                }
+            }
+            lastMoodSignature = moodSig
+            lastRequestedSeedId = context.seedTrack.id
             // Empty/repeated pages cannot advance this cursor. Do not retry the same page.
             storedContinuationToken = nextContinuation?.takeUnless {
                 it == effectiveContext.continuationToken || fromProviders.isEmpty()
@@ -361,6 +360,8 @@ class DefaultQueueRecommendationEngine(
                 storedAutomixPlaylistId = null
             } else if (nextAutomixId != null) {
                 storedAutomixPlaylistId = nextAutomixId
+            } else if (moodChanged || manualNewSeed) {
+                storedAutomixPlaylistId = null
             }
             if (nextMoodChips.isNotEmpty()) {
                 storedMoodChips = nextMoodChips

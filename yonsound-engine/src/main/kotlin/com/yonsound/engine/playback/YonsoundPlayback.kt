@@ -120,7 +120,9 @@ internal class YonsoundPlayback(
     private var pendingQueueRemoval: QueueRemoval? = null
     private var rewindSoundtrackToken: String? = null
     private var failedPositionMs: Long? = null
+    @Volatile
     private var lastOpenedStream: ResolvedStream? = null
+    private var lastRecordedOccurrence: String? = null
     private var autoRecoveryAttemptedKey: String? = null
     private var pendingShuffleTarget: Boolean? = null
     private var lastAudioMetaTrackId: String? = null
@@ -129,7 +131,13 @@ internal class YonsoundPlayback(
     private var snapshotOccurrences = emptyList<String?>()
 
     private val sessionTracker = ListeningSessionTracker { event ->
-        library.recordListeningEvent(event)
+        libraryWrites.launch { library.recordListeningEvent(event) }
+    }
+
+    private fun recordPlayedAsync(track: TrackItem, occurrenceId: String?, force: Boolean = false) {
+        if (!force && occurrenceId != null && occurrenceId == lastRecordedOccurrence) return
+        lastRecordedOccurrence = occurrenceId
+        libraryWrites.launch { library.recordPlayed(track) }
     }
 
     private val sessionPersistence = PlaybackSessionPersistence(
@@ -318,7 +326,9 @@ internal class YonsoundPlayback(
                 isRadioContinuation = false,
                 autoplayOverride = if (effectiveArtistOnly) false else restoreAutoplay
             )
-            resolvedQueue.getOrNull(safeIdx)?.let { library.recordPlayed(it) }
+            resolvedQueue.getOrNull(safeIdx)?.let {
+                recordPlayedAsync(it, player.currentMediaItem?.queueOccurrence)
+            }
             prefetchNextTrack(state.value.queue, state.value.currentIndex)
             persistSessionAsync(player, force = true)
             autoplay.maybeExtendQueue(player, rewindSoundtrackToken)
@@ -353,7 +363,9 @@ internal class YonsoundPlayback(
                 isRadioContinuation = false,
                 autoplayOverride = false
             )
-            resolvedQueue.getOrNull(safeIdx)?.let { library.recordPlayed(it) }
+            resolvedQueue.getOrNull(safeIdx)?.let {
+                recordPlayedAsync(it, player.currentMediaItem?.queueOccurrence)
+            }
             prefetchNextTrack(resolvedQueue, safeIdx)
             persistSessionAsync(player, force = true)
         }
@@ -375,7 +387,7 @@ internal class YonsoundPlayback(
             val item = track.toMediaItem(rewindToken = sessionId)
             rewindSoundtrackToken = sessionId
             startQueue(player, listOf(item), 0, startPositionMs, artistOnly = false)
-            library.recordPlayed(track)
+            recordPlayedAsync(track, player.currentMediaItem?.queueOccurrence)
         }
     }
 
@@ -827,13 +839,11 @@ internal class YonsoundPlayback(
         YonsoundSourceBridge.setQuality(quality)
         lastNearEndPrefetchKey = null
         _flags.update { it.copy(preferredQuality = quality, automaticAudioQuality = automatic) }
-        val activeController = controller?.takeIf { it.isConnected }
         if (!reloadCurrentTrack) {
-            if (activeController != null) {
-                mainHandler.post {
-                    if (controller === activeController && activeController.isConnected) {
-                        prefetchUpcomingFromPlayer(activeController)
-                    }
+            mainHandler.post {
+                val activeController = controller?.takeIf { it.isConnected }
+                if (activeController != null) {
+                    prefetchUpcomingFromPlayer(activeController)
                 }
             }
             return
@@ -890,8 +900,11 @@ internal class YonsoundPlayback(
 
     fun setEqBandLevel(bandIndex: Int, levelMb: Int) = effects.setEqBandLevel(bandIndex, levelMb)
 
-    fun setAutoplayEnabled(enabled: Boolean) =
-        autoplay.setAutoplayEnabled(enabled, controller, rewindSoundtrackToken)
+    fun setAutoplayEnabled(enabled: Boolean) {
+        scope.launch {
+            autoplay.setAutoplayEnabled(enabled, controller, rewindSoundtrackToken)
+        }
+    }
 
     fun setRadioMood(mood: RadioMood) =
         autoplay.setRadioMood(mood, rewindSoundtrackToken)
@@ -1047,14 +1060,23 @@ internal class YonsoundPlayback(
                 trackedDurationMs = snapshot.durationMs
                 trackedQueueItem = player.currentMediaItem
 
-                effects.handleSleepAtEndOfTrackOnTransition(player)
+                effects.handleSleepAtEndOfTrackOnTransition(
+                    player,
+                    isNaturalEnd = transitionReason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                )
                 snapshot.currentTrack?.let {
+                    val isRepeatOne = player.repeatMode == Player.REPEAT_MODE_ONE &&
+                        transitionReason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
                     if (player.repeatMode == Player.REPEAT_MODE_ONE ||
                         (occurrenceChanged && previousTrack?.id == it.id)
                     ) {
                         sessionTracker.onTrackRestarted(it, snapshot.durationMs, player.isPlaying)
                     }
-                    library.recordPlayed(it)
+                    recordPlayedAsync(
+                        track = it,
+                        occurrenceId = player.currentMediaItem?.queueOccurrence,
+                        force = isRepeatOne
+                    )
                 }
                 retainPlaybackWindow(player)
                 if (!player.shuffleModeEnabled) prefetchNextTrack(snapshot.queue, snapshot.currentIndex)
@@ -1252,6 +1274,7 @@ internal class YonsoundPlayback(
 
     private companion object {
         const val GAPLESS_PREFETCH_WINDOW_MS = 30_000L
+        val libraryWrites = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     }
 }
 

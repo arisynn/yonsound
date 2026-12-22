@@ -223,8 +223,14 @@ internal class YonsoundPlayerCipher(
         val (sigSnippet, sigError) = attempt { YonsoundScriptParser.extractSignature(js) }
         val (nSnippet, nError) = attempt { YonsoundScriptParser.extractThrottling(js) }
         val player = build(id, sts, sigSnippet, sigError, nSnippet, nError)
+        // Do not cache a completely broken player for 30 minutes; throw so lastKnownGood fallback activates.
+        if (sts == null || (!player.signature.isHealthy && !player.throttling.isHealthy)) {
+            throw PlayerScriptException(
+                sigError ?: nError ?: "Player $id did not yield healthy cipher components"
+            )
+        }
         // Hanya simpan ke disk & last-known-good bila ketiganya terbukti jalan.
-        if (sts != null && player.signature.isHealthy && player.throttling.isHealthy) {
+        if (player.signature.isHealthy && player.throttling.isHealthy) {
             lastHealthyPlayer = player
             writeDisk(id, sts, sigSnippet!!, nSnippet!!)
         }

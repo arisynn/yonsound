@@ -73,7 +73,8 @@ internal class SecondaryInstanceStreamSource(
                         YonsoundDiagnostics.recordSuccess(id, (clockMs() - start).coerceAtLeast(0L))
                         return parsed
                     }
-                } catch (error: Throwable) {
+                } catch (error: Exception) {
+                    circuitBreaker.rethrowCancellation(id, error)
                     lastError = error
                     YonsoundDiagnostics.failure(DiagnosticOperation.RESOLVE_AUDIO, error, id)
                 }
@@ -89,7 +90,8 @@ internal class SecondaryInstanceStreamSource(
                         YonsoundDiagnostics.recordSuccess(id, (clockMs() - start).coerceAtLeast(0L))
                         return parsed
                     }
-                } catch (error: Throwable) {
+                } catch (error: Exception) {
+                    circuitBreaker.rethrowCancellation(id, error)
                     lastError = error
                     YonsoundDiagnostics.failure(DiagnosticOperation.RESOLVE_AUDIO, error, id)
                 }
@@ -98,8 +100,14 @@ internal class SecondaryInstanceStreamSource(
 
         if (lastError != null) {
             circuitBreaker.recordFailure(id)
+        } else {
+            circuitBreaker.releaseProbe(id)
         }
         return null
+    }
+
+    internal fun reset() {
+        circuitBreaker.reset()
     }
 
     override fun health(config: YouTubeClientConfig): StreamSourceHealth {

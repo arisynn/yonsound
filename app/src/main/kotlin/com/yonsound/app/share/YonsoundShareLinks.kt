@@ -18,7 +18,7 @@ private const val SHARE_PLAYLIST_API_URL = "$YONSOUND_WEB_BASE/api/share/playlis
 private const val HTTP_CONNECT_TIMEOUT_MS = 10_000
 private const val HTTP_READ_TIMEOUT_MS = 15_000
 private val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
-private val SESSION_CODE_REGEX = Regex("^[A-Z0-9]{4,12}$")
+private val SESSION_CODE_REGEX = Regex("^[A-Z0-9]{6}$")
 
 internal fun playlistShareUrl(id: String): String =
     "$YONSOUND_WEB_BASE/p/${Uri.encode(id.trim())}"
@@ -179,3 +179,44 @@ internal suspend fun publishSharedPlaylistUrl(
     title: String,
     tracks: List<TrackItem>
 ): Result<String> = publishSharedPlaylistSnapshot(title, tracks).map { it.shareUrl }
+
+/**
+ * Resolves basic title, artist, and artwork metadata for a shared `/t/<videoId>` deep link
+ * via YouTube's public oEmbed endpoint when the track is not yet in local caches or search.
+ */
+internal suspend fun resolveSharedTrackMetadata(videoId: String): TrackItem? = withContext(Dispatchers.IO) {
+    val cleanId = videoId.trim()
+    if (!VIDEO_ID_REGEX.matches(cleanId)) return@withContext null
+    val fallbackThumb = "https://i.ytimg.com/vi/$cleanId/hqdefault.jpg"
+    val watchUrl = Uri.encode("https://www.youtube.com/watch?v=$cleanId")
+    val endpoint = "https://www.youtube.com/oembed?url=$watchUrl&format=json"
+    runCatching {
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 6_000
+            readTimeout = 6_000
+            useCaches = false
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            if (conn.responseCode !in 200..299) return@runCatching null
+            val body = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+            val json = JSONObject(body)
+            val title = json.optString("title").trim()
+            if (title.isBlank()) return@runCatching null
+            val rawAuthor = json.optString("author_name").trim()
+            val artist = rawAuthor.removeSuffix(" - Topic").trim()
+            val thumb = json.optString("thumbnail_url").trim().takeIf { it.startsWith("https://") }
+                ?: fallbackThumb
+            TrackItem(
+                id = cleanId,
+                title = title,
+                artist = artist,
+                durationMs = 0L,
+                thumbnailUrl = thumb
+            )
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }.getOrNull()
+}

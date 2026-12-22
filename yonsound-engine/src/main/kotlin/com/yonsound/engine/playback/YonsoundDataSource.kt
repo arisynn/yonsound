@@ -56,8 +56,13 @@ internal class HybridLocalBypassDataSource(
             val trackId = dataSpec.uri.lastPathSegment
             val offlineUri = trackId?.let { YonsoundSourceBridge.resolveOfflineDownloadUri(it) }
             if (offlineUri != null) {
-                activeSource = localSource
-                return localSource.open(dataSpec.withUri(Uri.parse(offlineUri)))
+                try {
+                    activeSource = localSource
+                    return localSource.open(dataSpec.withUri(Uri.parse(offlineUri)))
+                } catch (_: IOException) {
+                    runCatching { localSource.close() }
+                    activeSource = null
+                }
             }
         }
         activeSource = streamingSource
@@ -263,6 +268,9 @@ internal class YonsoundDataSource(
             }
             YonsoundSourceBridge.notifyResolved(trackId, stream.bitrateKbps)
             return stream
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("Audio stream resolution interrupted", error)
         } catch (error: TimeoutCancellationException) {
             throw IOException("Audio stream resolution timed out", error)
         } catch (error: StreamSignInRequiredException) {

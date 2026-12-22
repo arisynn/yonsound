@@ -18,6 +18,7 @@ import javax.crypto.spec.GCMParameterSpec
  */
 internal class YonsoundAuthStore(context: Context? = null) : SessionStorage {
     private val prefs = context?.applicationContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val keyLock = Any()
     @Volatile
     private var memorySession: YonsoundSession? = null
 
@@ -54,7 +55,7 @@ internal class YonsoundAuthStore(context: Context? = null) : SessionStorage {
             session.lastSyncedAtEpochMs?.let { put("lastSyncedAtEpochMs", it) }
             session.lastCheckedAtEpochMs?.let { put("lastCheckedAtEpochMs", it) }
         }
-        val encrypted = encrypt(obj.toString())
+        val encrypted = encrypt(obj.toString()) ?: return
         p.edit().putString(KEY_SESSION_BLOB, encrypted).apply()
     }
 
@@ -70,7 +71,7 @@ internal class YonsoundAuthStore(context: Context? = null) : SessionStorage {
         prefs?.edit()?.remove(KEY_SESSION_BLOB)?.apply()
     }
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKey(): SecretKey = synchronized(keyLock) {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
         if (existing != null) return existing
@@ -85,10 +86,10 @@ internal class YonsoundAuthStore(context: Context? = null) : SessionStorage {
                 .setKeySize(256)
                 .build()
         )
-        return keyGen.generateKey()
+        keyGen.generateKey()
     }
 
-    private fun encrypt(plaintext: String): String {
+    private fun encrypt(plaintext: String): String? = runCatching {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val iv = cipher.iv
@@ -97,8 +98,8 @@ internal class YonsoundAuthStore(context: Context? = null) : SessionStorage {
         combined[0] = iv.size.toByte()
         System.arraycopy(iv, 0, combined, 1, iv.size)
         System.arraycopy(ciphertext, 0, combined, 1 + iv.size, ciphertext.size)
-        return Base64.encodeToString(combined, Base64.NO_WRAP)
-    }
+        Base64.encodeToString(combined, Base64.NO_WRAP)
+    }.getOrNull()
 
     private fun decrypt(encoded: String): String? = runCatching {
         val combined = Base64.decode(encoded, Base64.NO_WRAP)

@@ -201,6 +201,7 @@ internal class YonsoundStreamCoordinator(
             authPreferredByTrack.clear()
         }
         resolver.resetCircuitBreaker()
+        sourceChain?.reset()
     }
 
     internal fun snapshotExcludedClients(trackId: String): Set<String> {
@@ -298,7 +299,8 @@ internal class YonsoundStreamCoordinator(
         } catch (error: Exception) {
             val handledAbove = error is CancellationException || error is InterruptedException || error is IOException ||
                 error is StreamRateLimitedException || error is StreamSignInRequiredException
-            if (session == null || handledAbove || clockMs() >= deadlineMs) throw error
+            // Avoid double-sweeping all anonymous clients when attempt(session) already ran them first (!preferAuth).
+            if (session == null || !preferAuth || handledAbove || clockMs() >= deadlineMs) throw error
             try {
                 attempt(null)
             } catch (anonymous: Exception) {

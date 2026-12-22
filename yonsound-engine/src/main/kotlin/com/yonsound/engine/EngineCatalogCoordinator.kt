@@ -77,6 +77,7 @@ internal class EngineCatalogCoordinator(
     private val resolvedExternalTracks = ConcurrentHashMap<String, TrackItem>()
     private val externalChartClient = ExternalChartClient()
     private val chartsDiskCacheFile: File by lazy { File(appContext.cacheDir, "yonsound_charts_cache_v2.json") }
+    private val chartsDiskLock = Any()
 
     @Volatile
     private var chartsDiskCacheLoaded = false
@@ -417,9 +418,8 @@ internal class EngineCatalogCoordinator(
         return withContext(Dispatchers.IO) {
             if (localAudioManager.state.value.enabled) {
                 localAudioManager.resolveLocalMatchByQuery(track.title, track.artist)?.let { localHit ->
-                    val merged = localHit.copy(thumbnailUrl = localHit.thumbnailUrl ?: track.thumbnailUrl)
-                    resolvedExternalTracks[track.id] = merged
-                    return@withContext merged
+                    // Do not cache local hits into resolvedExternalTracks so disabling local music cleanly falls back to online.
+                    return@withContext localHit.copy(thumbnailUrl = localHit.thumbnailUrl ?: track.thumbnailUrl)
                 }
             }
             val query = "${track.title} ${track.artist}".trim()
@@ -447,20 +447,57 @@ internal class EngineCatalogCoordinator(
         val safeStart = startIndex.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
         val selectedTrack = queue.getOrNull(safeStart) ?: return emptyList<TrackItem>() to 0
         val resolvedSelected = resolveExternalTrackIfNeeded(selectedTrack) ?: return emptyList<TrackItem>() to 0
-        // Resolve the immediate upcoming window (up to 7 tracks) in parallel so playback & Next are fast
-        val windowIndices = ((safeStart + 1) until minOf(queue.size, safeStart + 8)).toList()
+        // Keep all non-external items intact and resolve a bounded window of external tracks around safeStart
+        // (up to 3 preceding + 12 upcoming) so Previous/Next and mixed playlists are not truncated.
+        val externalIndicesToResolve = buildSet {
+            var before = 0
+            for (idx in safeStart - 1 downTo 0) {
+                if (ExternalChartClient.isExternalTrackId(queue[idx].id)) {
+                    add(idx)
+                    if (++before >= 3) break
+                }
+            }
+            var after = 0
+            for (idx in safeStart + 1 until queue.size) {
+                if (ExternalChartClient.isExternalTrackId(queue[idx].id)) {
+                    add(idx)
+                    if (++after >= 12) break
+                }
+            }
+        }
         val semaphore = Semaphore(4)
-        val resolvedUpcoming = coroutineScope {
-            windowIndices.map { idx ->
+        val resolvedByIndex = coroutineScope {
+            externalIndicesToResolve.map { idx ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
-                        resolveExternalTrackIfNeeded(queue[idx])
+                        idx to resolveExternalTrackIfNeeded(queue[idx])
                     }
                 }
-            }.awaitAll().filterNotNull()
+            }.awaitAll().toMap()
         }
-        val finalQueue = (listOf(resolvedSelected) + resolvedUpcoming).distinctBy { it.id }
-        return finalQueue to 0
+        val finalQueue = ArrayList<TrackItem>(queue.size)
+        val seenIds = HashSet<String>()
+        var resolvedStartIndex = 0
+        for (idx in queue.indices) {
+            val item = when {
+                idx == safeStart -> resolvedSelected
+                !ExternalChartClient.isExternalTrackId(queue[idx].id) -> matchLocalTrackIfEnabled(queue[idx])
+                else -> resolvedByIndex[idx]
+            } ?: continue
+            if (idx == safeStart) {
+                val existingIdx = finalQueue.indexOfFirst { it.id == item.id }
+                if (existingIdx >= 0) {
+                    resolvedStartIndex = existingIdx
+                } else {
+                    seenIds.add(item.id)
+                    resolvedStartIndex = finalQueue.size
+                    finalQueue.add(item)
+                }
+            } else if (seenIds.add(item.id)) {
+                finalQueue.add(item)
+            }
+        }
+        return finalQueue to resolvedStartIndex
     }
 
     private suspend fun loadRegionChartInternal(
@@ -527,105 +564,113 @@ internal class EngineCatalogCoordinator(
 
     private fun ensureChartsDiskCacheLoaded() {
         if (chartsDiskCacheLoaded) return
-        chartsDiskCacheLoaded = true
-        val file = chartsDiskCacheFile
-        if (!file.exists()) return
-        runCatching {
-            val root = JSONObject(file.readText())
-            val keys = root.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val obj = root.optJSONObject(key) ?: continue
-                val savedAt = obj.optLong("savedAt", 0L)
-                val region = obj.optString("regionCode").ifBlank { key }
-                val title = obj.optString("title").ifBlank { YonsoundCatalogClient.chartMetadataForRegion(region).first }
-                val subtitle = obj.optString("subtitle").ifBlank { YonsoundCatalogClient.chartMetadataForRegion(region).second }
-                val category = runCatching { ChartCategory.valueOf(obj.optString("category")) }
-                    .getOrDefault(ChartCategory.GLOBAL)
-                val source = runCatching { ChartSource.valueOf(obj.optString("source")) }
-                    .getOrDefault(ChartSource.YOUTUBE_MUSIC)
-                val tracksArr = obj.optJSONArray("tracks") ?: continue
-                val tracks = (0 until tracksArr.length()).mapNotNull { idx ->
-                    val t = tracksArr.optJSONObject(idx) ?: return@mapNotNull null
-                    val id = t.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    val tTitle = t.optString("title").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    TrackItem(
-                        id = id,
-                        title = tTitle,
-                        artist = t.optString("artist", "YouTube Music"),
-                        album = t.optString("album").takeIf { it.isNotBlank() },
-                        durationMs = t.optLong("durationMs", 0L),
-                        thumbnailUrl = t.optString("thumbnailUrl").takeIf { it.isNotBlank() },
-                        isOfficialUpload = true
-                    )
-                }
-                if (tracks.isNotEmpty()) {
-                    val chart = ChartPlaylist(
-                        id = obj.optString("id").ifBlank { key },
-                        regionCode = region,
-                        title = title,
-                        subtitle = subtitle,
-                        tracks = tracks,
-                        category = category,
-                        source = source
-                    )
-                    catalogChartCache[chart.id] = savedAt to chart
-                    if (category == ChartCategory.COUNTRY || chart.id == "ytm_global") {
-                        regionChartCache[region] = savedAt to chart
+        synchronized(chartsDiskLock) {
+            if (chartsDiskCacheLoaded) return
+            val file = chartsDiskCacheFile
+            if (!file.exists()) {
+                chartsDiskCacheLoaded = true
+                return
+            }
+            runCatching {
+                val root = JSONObject(file.readText())
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val obj = root.optJSONObject(key) ?: continue
+                    val savedAt = obj.optLong("savedAt", 0L)
+                    val region = obj.optString("regionCode").ifBlank { key }
+                    val title = obj.optString("title").ifBlank { YonsoundCatalogClient.chartMetadataForRegion(region).first }
+                    val subtitle = obj.optString("subtitle").ifBlank { YonsoundCatalogClient.chartMetadataForRegion(region).second }
+                    val category = runCatching { ChartCategory.valueOf(obj.optString("category")) }
+                        .getOrDefault(ChartCategory.GLOBAL)
+                    val source = runCatching { ChartSource.valueOf(obj.optString("source")) }
+                        .getOrDefault(ChartSource.YOUTUBE_MUSIC)
+                    val tracksArr = obj.optJSONArray("tracks") ?: continue
+                    val tracks = (0 until tracksArr.length()).mapNotNull { idx ->
+                        val t = tracksArr.optJSONObject(idx) ?: return@mapNotNull null
+                        val id = t.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        val tTitle = t.optString("title").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        TrackItem(
+                            id = id,
+                            title = tTitle,
+                            artist = t.optString("artist", "YouTube Music"),
+                            album = t.optString("album").takeIf { it.isNotBlank() },
+                            durationMs = t.optLong("durationMs", 0L),
+                            thumbnailUrl = t.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                            isOfficialUpload = true
+                        )
+                    }
+                    if (tracks.isNotEmpty()) {
+                        val chart = ChartPlaylist(
+                            id = obj.optString("id").ifBlank { key },
+                            regionCode = region,
+                            title = title,
+                            subtitle = subtitle,
+                            tracks = tracks,
+                            category = category,
+                            source = source
+                        )
+                        catalogChartCache[chart.id] = savedAt to chart
+                        if (category == ChartCategory.COUNTRY || chart.id == "ytm_global") {
+                            regionChartCache[region] = savedAt to chart
+                        }
                     }
                 }
             }
+            chartsDiskCacheLoaded = true
         }
     }
 
     private fun persistChartsDiskCache() {
-        runCatching {
-            val root = JSONObject()
-            val combined = LinkedHashMap<String, Pair<Long, ChartPlaylist>>()
-            for ((region, entry) in regionChartCache) {
-                val id = OfficialChartCatalog.findCountryEntry(region)?.id ?: "chart_${region.lowercase()}"
-                combined[id] = entry.first to entry.second.copy(id = id)
-            }
-            for ((id, entry) in catalogChartCache) {
-                combined[id] = entry
-            }
-            for ((key, entry) in combined) {
-                val (savedAt, chart) = entry
-                if (chart.tracks.isEmpty()) continue
-                val arr = JSONArray()
-                chart.tracks.take(50).forEach { track ->
-                    arr.put(
+        synchronized(chartsDiskLock) {
+            runCatching {
+                val root = JSONObject()
+                val combined = LinkedHashMap<String, Pair<Long, ChartPlaylist>>()
+                for ((region, entry) in regionChartCache) {
+                    val id = OfficialChartCatalog.findCountryEntry(region)?.id ?: "chart_${region.lowercase()}"
+                    combined[id] = entry.first to entry.second.copy(id = id)
+                }
+                for ((id, entry) in catalogChartCache) {
+                    combined[id] = entry
+                }
+                for ((key, entry) in combined) {
+                    val (savedAt, chart) = entry
+                    if (chart.tracks.isEmpty()) continue
+                    val arr = JSONArray()
+                    chart.tracks.take(50).forEach { track ->
+                        arr.put(
+                            JSONObject().apply {
+                                put("id", track.id)
+                                put("title", track.title)
+                                put("artist", track.artist)
+                                track.album?.let { put("album", it) }
+                                put("durationMs", track.durationMs)
+                                track.thumbnailUrl?.let { put("thumbnailUrl", it) }
+                            }
+                        )
+                    }
+                    root.put(
+                        key,
                         JSONObject().apply {
-                            put("id", track.id)
-                            put("title", track.title)
-                            put("artist", track.artist)
-                            track.album?.let { put("album", it) }
-                            put("durationMs", track.durationMs)
-                            track.thumbnailUrl?.let { put("thumbnailUrl", it) }
+                            put("id", chart.id)
+                            put("regionCode", chart.regionCode)
+                            put("savedAt", savedAt)
+                            put("title", chart.title)
+                            put("subtitle", chart.subtitle)
+                            put("category", chart.category.name)
+                            put("source", chart.source.name)
+                            put("tracks", arr)
                         }
                     )
                 }
-                root.put(
-                    key,
-                    JSONObject().apply {
-                        put("id", chart.id)
-                        put("regionCode", chart.regionCode)
-                        put("savedAt", savedAt)
-                        put("title", chart.title)
-                        put("subtitle", chart.subtitle)
-                        put("category", chart.category.name)
-                        put("source", chart.source.name)
-                        put("tracks", arr)
-                    }
-                )
-            }
-            val file = chartsDiskCacheFile
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(root.toString())
-            if (!tmp.renameTo(file)) {
-                file.writeText(root.toString())
-                tmp.delete()
+                val file = chartsDiskCacheFile
+                file.parentFile?.mkdirs()
+                val tmp = File(file.parentFile, "${file.name}.tmp")
+                tmp.writeText(root.toString())
+                if (!tmp.renameTo(file)) {
+                    file.writeText(root.toString())
+                    tmp.delete()
+                }
             }
         }
     }

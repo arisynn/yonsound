@@ -65,8 +65,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -245,7 +245,7 @@ internal fun VinylNowPlayingScreen(
     var interactionTick by remember { mutableIntStateOf(0) }
     var isAmbientIdle by remember { mutableStateOf(false) }
 
-    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
     val ambientAllowed = allowAmbient && lifecycleState == Lifecycle.State.RESUMED && isPlaying &&
         activePanel == NowPlayingPanel.NONE && !showSelectLyrics && !showShareCard
     val ambientVisible = ambientAllowed && isAmbientIdle

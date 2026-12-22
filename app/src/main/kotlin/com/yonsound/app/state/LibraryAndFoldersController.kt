@@ -327,7 +327,8 @@ internal class LibraryAndFoldersController(
     fun restoreFullBackup(
         libraryJson: String,
         historyEvents: List<ListeningEvent> = emptyList(),
-        restoredPrefsNote: String? = null
+        restoredPrefsNote: String? = null,
+        onLibraryRestored: (() -> String?)? = null
     ) {
         if (_backupBusy.value) return
         scope.launch {
@@ -338,10 +339,11 @@ internal class LibraryAndFoldersController(
                         if (historyEvents.isNotEmpty()) {
                             engine.restoreListeningHistory(historyEvents)
                         }
+                        val appliedPrefsNote = onLibraryRestored?.invoke() ?: restoredPrefsNote
                         val historySuffix = if (historyEvents.isNotEmpty()) {
                             s(", +${historyEvents.size} riwayat", ", +${historyEvents.size} history")
                         } else ""
-                        val prefsSuffix = restoredPrefsNote?.let { " · $it" }.orEmpty()
+                        val prefsSuffix = appliedPrefsNote?.let { " · $it" }.orEmpty()
                         emitMessage(
                             s(
                                 "Cadangan dipulihkan: +${report.addedPlaylists} playlist, " +

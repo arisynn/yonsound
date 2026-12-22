@@ -17,6 +17,7 @@ import com.yonsound.engine.playback.YonsoundSourceBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -50,7 +51,8 @@ internal class OfflineDownloadManager(
     ),
     private val store: OfflineDownloadStore = OfflineDownloadStore(downloadsDir),
     maxConcurrentDownloads: Int = DEFAULT_MAX_CONCURRENT,
-    dispatcher: CoroutineDispatcher = Dispatchers.IO
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val invalidateStream: (AudioQuality, ResolvedStream) -> Unit = { _, _ -> }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val semaphore = Semaphore(maxConcurrentDownloads.coerceIn(1, 4))
@@ -81,26 +83,32 @@ internal class OfflineDownloadManager(
         }
 
         val cleanTrack = track.copy(localUri = null)
-        store.upsertEntry(
-            OfflineDownloadEntry(
-                track = cleanTrack,
-                status = OfflineDownloadStatus.QUEUED,
-                progress = 0f,
-                quality = quality,
-                errorMessage = null
+        val jobToStart = synchronized(activeJobs) {
+            if (store.findCompleted(cleanTrack.id) != null) return
+            if (activeJobs[cleanTrack.id]?.isActive == true) return
+            store.upsertEntry(
+                OfflineDownloadEntry(
+                    track = cleanTrack,
+                    status = OfflineDownloadStatus.QUEUED,
+                    progress = 0f,
+                    quality = quality,
+                    errorMessage = null
+                )
             )
-        )
-
-        val job = scope.launch {
-            try {
-                semaphore.withPermit {
-                    executeDownload(cleanTrack)
+            lateinit var jobRef: Job
+            jobRef = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    semaphore.withPermit {
+                        executeDownload(cleanTrack)
+                    }
+                } finally {
+                    activeJobs.remove(cleanTrack.id, jobRef)
                 }
-            } finally {
-                activeJobs.remove(cleanTrack.id)
             }
+            activeJobs[cleanTrack.id] = jobRef
+            jobRef
         }
-        activeJobs[cleanTrack.id] = job
+        jobToStart.start()
     }
 
     fun downloadTracks(tracks: List<TrackItem>) {
@@ -179,80 +187,110 @@ internal class OfflineDownloadManager(
         )
 
         var partFile: File? = null
+        var targetFile: File? = null
         try {
-            val stream = streamResolver(track.id, quality)
-            currentCoroutineContext().ensureActive()
+            var attempt = 0
+            var stream: ResolvedStream
+            var resolvedMime = "audio/mp4"
+            var totalRead: Long
+            var finalTarget: File
 
-            val resolvedUrl = stream.url.trim()
-            if (resolvedUrl.startsWith("file://") || resolvedUrl.startsWith("content://")) {
-                throw IOException("Sumber audio bukan stream jaringan")
-            }
+            while (true) {
+                stream = streamResolver(track.id, quality)
+                currentCoroutineContext().ensureActive()
 
-            downloadsDir.mkdirs()
-            val targetFile = store.targetFileFor(track.id, stream.mimeType)
-            val tmpPart = store.partFileFor(targetFile)
-            partFile = tmpPart
-            if (tmpPart.exists()) tmpPart.delete()
-
-            val requestBuilder = Request.Builder().url(resolvedUrl)
-            for ((headerName, headerValue) in stream.requestHeaders) {
-                requestBuilder.header(headerName, headerValue)
-            }
-            stream.identityId?.let { id ->
-                requestBuilder.header(IdentityCallFactory.IDENTITY_HEADER, id)
-            }
-
-            val call = callFactory.newCall(requestBuilder.build())
-            val resolvedMime: String
-            var totalRead = 0L
-            call.execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IOException("HTTP ${response.code} saat mengunduh audio")
+                val resolvedUrl = stream.url.trim()
+                if (resolvedUrl.startsWith("file://") || resolvedUrl.startsWith("content://")) {
+                    throw IOException("Sumber audio bukan stream jaringan")
                 }
-                val body = response.body ?: throw IOException("Respons audio kosong")
-                resolvedMime = stream.mimeType.ifBlank {
-                    body.contentType()?.toString().orEmpty()
-                }.ifBlank { "audio/mp4" }
-                val contentLength = body.contentLength()
-                val buffer = ByteArray(COPY_BUFFER_BYTES)
-                var lastProgressTimeMs = 0L
 
-                body.byteStream().use { input ->
-                    FileOutputStream(tmpPart).use { output ->
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            if (read == 0) continue
-                            output.write(buffer, 0, read)
-                            totalRead += read
-                            if (contentLength > 0L) {
-                                val now = System.currentTimeMillis()
-                                if (now - lastProgressTimeMs >= PROGRESS_THROTTLE_MS) {
-                                    lastProgressTimeMs = now
-                                    val fraction = (totalRead.toFloat() / contentLength.toFloat())
-                                        .coerceIn(0f, 0.99f)
-                                    store.updateProgress(track.id, fraction)
+                downloadsDir.mkdirs()
+                finalTarget = store.targetFileFor(track.id, stream.mimeType)
+                targetFile = finalTarget
+                val tmpPart = store.partFileFor(finalTarget)
+                partFile = tmpPart
+                if (tmpPart.exists()) tmpPart.delete()
+
+                val requestBuilder = Request.Builder().url(resolvedUrl)
+                for ((headerName, headerValue) in stream.requestHeaders) {
+                    requestBuilder.header(headerName, headerValue)
+                }
+                stream.identityId?.let { id ->
+                    requestBuilder.header(IdentityCallFactory.IDENTITY_HEADER, id)
+                }
+
+                val call = callFactory.newCall(requestBuilder.build())
+                val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                    if (cause != null) call.cancel()
+                }
+                totalRead = 0L
+                var retryExpired = false
+                try {
+                    call.execute().use { response ->
+                        if ((response.code == 403 || response.code == 410) && attempt == 0) {
+                            invalidateStream(quality, stream)
+                            retryExpired = true
+                            return@use
+                        }
+                        if (!response.isSuccessful) {
+                            throw IOException("HTTP ${response.code} saat mengunduh audio")
+                        }
+                        val body = response.body ?: throw IOException("Respons audio kosong")
+                        resolvedMime = stream.mimeType.ifBlank {
+                            body.contentType()?.toString().orEmpty()
+                        }.ifBlank { "audio/mp4" }
+                        val contentLength = body.contentLength()
+                        val buffer = ByteArray(COPY_BUFFER_BYTES)
+                        var lastProgressTimeMs = 0L
+
+                        body.byteStream().use { input ->
+                            FileOutputStream(tmpPart).use { output ->
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    if (read == 0) continue
+                                    output.write(buffer, 0, read)
+                                    totalRead += read
+                                    if (contentLength > 0L) {
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastProgressTimeMs >= PROGRESS_THROTTLE_MS) {
+                                            lastProgressTimeMs = now
+                                            val fraction = (totalRead.toFloat() / contentLength.toFloat())
+                                                .coerceIn(0f, 0.99f)
+                                            store.updateProgress(track.id, fraction)
+                                        }
+                                    }
                                 }
+                                output.fd.sync()
                             }
                         }
-                        output.fd.sync()
+                        if (totalRead <= 0L || !tmpPart.isFile || tmpPart.length() <= 0L) {
+                            throw IOException("Berkas unduhan kosong")
+                        }
                     }
+                } finally {
+                    cancelHandle?.dispose()
                 }
+                if (retryExpired) {
+                    runCatching { tmpPart.delete() }
+                    attempt++
+                    continue
+                }
+                break
             }
 
-            if (totalRead <= 0L || !tmpPart.isFile || tmpPart.length() <= 0L) {
-                throw IOException("Berkas unduhan kosong")
-            }
-
-            if (targetFile.exists()) targetFile.delete()
-            if (!tmpPart.renameTo(targetFile)) {
-                tmpPart.copyTo(targetFile, overwrite = true)
-                tmpPart.delete()
+            val completedTmp = partFile ?: throw IOException("Berkas sementara hilang")
+            currentCoroutineContext().ensureActive()
+            if (finalTarget.exists()) finalTarget.delete()
+            if (!completedTmp.renameTo(finalTarget)) {
+                completedTmp.copyTo(finalTarget, overwrite = true)
+                completedTmp.delete()
             }
             partFile = null
 
-            val finalSize = targetFile.length()
+            currentCoroutineContext().ensureActive()
+            val finalSize = finalTarget.length()
             val formatLabel = OfflineDownloadStore.formatLabelForMimeType(resolvedMime)
                 ?: track.audioFormat
             val finalBitrate = stream.bitrateKbps.takeIf { it > 0 } ?: track.bitrateKbps
@@ -264,7 +302,7 @@ internal class OfflineDownloadManager(
                     ),
                     status = OfflineDownloadStatus.COMPLETED,
                     progress = 1f,
-                    filePath = targetFile.absolutePath,
+                    filePath = finalTarget.absolutePath,
                     sizeBytes = finalSize,
                     mimeType = resolvedMime,
                     bitrateKbps = finalBitrate,
@@ -275,6 +313,9 @@ internal class OfflineDownloadManager(
             )
         } catch (cancelled: CancellationException) {
             runCatching { partFile?.delete() }
+            if (partFile == null) {
+                runCatching { targetFile?.delete() }
+            }
             throw cancelled
         } catch (error: Exception) {
             runCatching { partFile?.delete() }

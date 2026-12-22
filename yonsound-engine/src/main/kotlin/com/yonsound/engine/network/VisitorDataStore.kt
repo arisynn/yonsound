@@ -150,8 +150,8 @@ internal object VisitorDataStore {
         )
         val request = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
+            .header("User-Agent", overrides?.userAgent ?: YonsoundHttp.USER_AGENT)
             .post(body.toString().toRequestBody("application/json".toMediaType()))
-            .apply { overrides?.userAgent?.let { header("User-Agent", it) } }
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null

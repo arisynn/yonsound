@@ -104,6 +104,17 @@ class UpdatePolicyTest {
             )
         )
 
+        // Patch update above floor (1.1.1 -> v1.1.2, min=33) -> OPTIONAL
+        assertEquals(
+            UpdateRequirement.OPTIONAL,
+            classifyUpdateRequirement(
+                installedVersionName = "1.1.1",
+                installedVersionCode = 34,
+                latestTag = "v1.1.2",
+                minimumVersionCode = 33
+            )
+        )
+
         // Beta suffix on installed version -> OPTIONAL on newer patch
         assertEquals(
             UpdateRequirement.OPTIONAL,

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +47,7 @@ import com.yonsound.app.session.SesiClient
 import com.yonsound.app.session.SesiPlaybackSnapshot
 import com.yonsound.app.session.isShareableVideoId
 import com.yonsound.app.share.YonsoundDeepLink
+import com.yonsound.app.share.resolveSharedTrackMetadata
 import com.yonsound.app.state.SearchTab
 import com.yonsound.app.ui.theme.AppLanguage
 import com.yonsound.app.ui.theme.FontPreference
@@ -133,8 +135,9 @@ internal fun YonsoundApp(
     // The two lists coexist during the discovery/results transition. Keep scroll per filter
     // for the current query only, even while a detail page is covering Search.
     val discoverListState = rememberLazyListState()
-    val searchLists = key(query.trim()) {
-        SearchTab.entries.map { rememberLazyListState() }
+    val searchLists = remember { List(SearchTab.entries.size) { LazyListState() } }
+    LaunchedEffect(query.trim()) {
+        searchLists.forEach { it.scrollToItem(0) }
     }
     val searchResultsListState = searchLists[searchTab.ordinal]
 
@@ -331,12 +334,35 @@ internal fun YonsoundApp(
                 sharedPlaylistDeepLinkId = link.id
             }
             is YonsoundDeepLink.Track -> {
-                val localMatch = library.playlists.asSequence().flatMap { it.tracks.asSequence() }
-                    .firstOrNull { it.id == link.id }
+                val localMatch = playback.currentTrack?.takeIf { it.id == link.id }
+                    ?: playback.queue.firstOrNull { it.id == link.id }
+                    ?: library.recentTracks.firstOrNull { it.id == link.id }
                     ?: library.likedTracks.firstOrNull { it.id == link.id }
-                val target = localMatch ?: TrackItem(id = link.id, title = "YonSound", artist = "", durationMs = 0L)
-                viewModel.play(target, listOf(target), PlaybackContextType.SEARCH, target.title)
-                uiState.showNowPlaying = true
+                    ?: library.playlists.asSequence().flatMap { it.tracks.asSequence() }
+                        .firstOrNull { it.id == link.id }
+                    ?: homeRecs.forYouTracks.firstOrNull { it.id == link.id }
+                    ?: homeRecs.mixes.asSequence().flatMap { it.tracks.asSequence() }
+                        .firstOrNull { it.id == link.id }
+                    ?: discoverFeed.hotSongs.firstOrNull { it.id == link.id }
+                if (localMatch != null) {
+                    viewModel.play(localMatch, listOf(localMatch), PlaybackContextType.SEARCH, localMatch.title)
+                    uiState.showNowPlaying = true
+                } else {
+                    // Launch in fileIoScope so clearing pendingDeepLink does not cancel metadata resolution.
+                    fileIoScope.launch {
+                        val resolved = viewModel.resolveSharedTrack(link.id)
+                            ?: resolveSharedTrackMetadata(link.id)
+                            ?: TrackItem(
+                                id = link.id,
+                                title = "YonSound",
+                                artist = "",
+                                durationMs = 0L,
+                                thumbnailUrl = "https://i.ytimg.com/vi/${link.id}/hqdefault.jpg"
+                            )
+                        viewModel.play(resolved, listOf(resolved), PlaybackContextType.SEARCH, resolved.title)
+                        uiState.showNowPlaying = true
+                    }
+                }
             }
             is YonsoundDeepLink.Album -> {
                 viewModel.openAlbum(AlbumItem(id = link.id, title = "Album", artist = ""))
@@ -407,58 +433,68 @@ internal fun YonsoundApp(
             val readRes = withContext(Dispatchers.IO) { readTextFromUri(appContext, uri) }
             readRes.fold(
                 onSuccess = { raw ->
-                    decodeBackup(raw).fold(
-                        onSuccess = { env ->
-                            val historyEvents = decodeListeningHistoryJson(env.historyJson)
-                            var prefsApplied = 0
-                            env.preferencesJson?.let { prefsRaw ->
-                                runCatching {
-                                    val p = JSONObject(prefsRaw)
-                                    p.optString("themeMode").takeIf { it.isNotBlank() }?.let {
-                                        runCatching { viewModel.setThemeMode(ThemeMode.valueOf(it)); prefsApplied++ }
+                    val decoded = withContext(Dispatchers.Default) {
+                        decodeBackup(raw).map { env ->
+                            env to decodeListeningHistoryJson(env.historyJson)
+                        }
+                    }
+                    decoded.fold(
+                        onSuccess = { (env, historyEvents) ->
+                            // Apply preferences ONLY after library restore succeeds so a corrupt backup never mutates settings.
+                            viewModel.restoreFullBackup(
+                                libraryJson = env.libraryJson,
+                                historyEvents = historyEvents,
+                                onLibraryRestored = {
+                                    var prefsApplied = 0
+                                    env.preferencesJson?.let { prefsRaw ->
+                                        runCatching {
+                                            val p = JSONObject(prefsRaw)
+                                            p.optString("themeMode").takeIf { it.isNotBlank() }?.let {
+                                                runCatching { viewModel.setThemeMode(ThemeMode.valueOf(it)); prefsApplied++ }
+                                            }
+                                            p.optString("fontPreference").takeIf { it.isNotBlank() }?.let {
+                                                runCatching { viewModel.setFontPreference(FontPreference.valueOf(it)); prefsApplied++ }
+                                            }
+                                            p.optString("appLanguage").takeIf { it.isNotBlank() }?.let {
+                                                viewModel.setAppLanguage(AppLanguage.fromStorageKey(it)); prefsApplied++
+                                            }
+                                            if (p.has("aodEnabled")) {
+                                                viewModel.setAodEnabled(p.optBoolean("aodEnabled")); prefsApplied++
+                                            }
+                                            p.optString("sessionDisplayName").takeIf { it.isNotBlank() }?.let {
+                                                viewModel.updateSessionDisplayName(it); prefsApplied++
+                                            }
+                                            p.optString("preferredQuality").takeIf { it.isNotBlank() }?.let {
+                                                runCatching { viewModel.setAudioQuality(AudioQuality.valueOf(it)); prefsApplied++ }
+                                            }
+                                            if (p.has("normalizeAudio")) {
+                                                viewModel.setNormalizeAudio(p.optBoolean("normalizeAudio")); prefsApplied++
+                                            }
+                                            if (p.has("skipSilence")) {
+                                                viewModel.setSkipSilence(p.optBoolean("skipSilence")); prefsApplied++
+                                            }
+                                            if (p.has("crossfadeSeconds")) {
+                                                viewModel.setCrossfadeSeconds(p.optInt("crossfadeSeconds", 0)); prefsApplied++
+                                            }
+                                            if (p.has("autoplayEnabled")) {
+                                                viewModel.setAutoplayEnabled(p.optBoolean("autoplayEnabled")); prefsApplied++
+                                            }
+                                            if (p.has("playbackSpeed")) {
+                                                viewModel.setPlaybackSpeed(p.optDouble("playbackSpeed", 1.0).toFloat()); prefsApplied++
+                                            }
+                                            p.optString("eqPreset").takeIf { it.isNotBlank() }?.let {
+                                                runCatching { viewModel.setEqPreset(EqPreset.valueOf(it)); prefsApplied++ }
+                                            }
+                                        }
                                     }
-                                    p.optString("fontPreference").takeIf { it.isNotBlank() }?.let {
-                                        runCatching { viewModel.setFontPreference(FontPreference.valueOf(it)); prefsApplied++ }
-                                    }
-                                    p.optString("appLanguage").takeIf { it.isNotBlank() }?.let {
-                                        viewModel.setAppLanguage(AppLanguage.fromStorageKey(it)); prefsApplied++
-                                    }
-                                    if (p.has("aodEnabled")) {
-                                        viewModel.setAodEnabled(p.optBoolean("aodEnabled")); prefsApplied++
-                                    }
-                                    p.optString("sessionDisplayName").takeIf { it.isNotBlank() }?.let {
-                                        viewModel.updateSessionDisplayName(it); prefsApplied++
-                                    }
-                                    p.optString("preferredQuality").takeIf { it.isNotBlank() }?.let {
-                                        runCatching { viewModel.setAudioQuality(AudioQuality.valueOf(it)); prefsApplied++ }
-                                    }
-                                    if (p.has("normalizeAudio")) {
-                                        viewModel.setNormalizeAudio(p.optBoolean("normalizeAudio")); prefsApplied++
-                                    }
-                                    if (p.has("skipSilence")) {
-                                        viewModel.setSkipSilence(p.optBoolean("skipSilence")); prefsApplied++
-                                    }
-                                    if (p.has("crossfadeSeconds")) {
-                                        viewModel.setCrossfadeSeconds(p.optInt("crossfadeSeconds", 0)); prefsApplied++
-                                    }
-                                    if (p.has("autoplayEnabled")) {
-                                        viewModel.setAutoplayEnabled(p.optBoolean("autoplayEnabled")); prefsApplied++
-                                    }
-                                    if (p.has("playbackSpeed")) {
-                                        viewModel.setPlaybackSpeed(p.optDouble("playbackSpeed", 1.0).toFloat()); prefsApplied++
-                                    }
-                                    p.optString("eqPreset").takeIf { it.isNotBlank() }?.let {
-                                        runCatching { viewModel.setEqPreset(EqPreset.valueOf(it)); prefsApplied++ }
-                                    }
+                                    if (prefsApplied > 0) {
+                                        currentStrings.t("$prefsApplied pengaturan", "$prefsApplied settings")
+                                    } else null
                                 }
-                            }
-                            val prefsNote = if (prefsApplied > 0) {
-                                strings.t("$prefsApplied pengaturan", "$prefsApplied settings")
-                            } else null
-                            viewModel.restoreFullBackup(env.libraryJson, historyEvents, prefsNote)
+                            )
                         },
                         onFailure = { err ->
-                            viewModel.emitMessage(err.message ?: strings.t("File cadangan tidak valid.", "Invalid backup file."))
+                            viewModel.emitMessage(err.message ?: currentStrings.t("File cadangan tidak valid.", "Invalid backup file."))
                         }
                     )
                 },
@@ -716,6 +752,7 @@ internal fun YonsoundApp(
                 playback = playback,
                 flags = flags,
                 library = library,
+                auth = auth,
                 likedIds = likedIds,
                 listeningHistory = listeningHistory,
                 isDark = isDark,

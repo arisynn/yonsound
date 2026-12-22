@@ -301,6 +301,7 @@ internal suspend fun checkRequiredUpdate(installedVersionCode: Int): RequiredUpd
             readTimeout = 5_000
             instanceFollowRedirects = false
             setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "YonSound-Android")
         }
         try {
             val code = connection.responseCode
@@ -322,6 +323,7 @@ internal suspend fun checkAvailableUpdate(
             readTimeout = 5_000
             instanceFollowRedirects = false
             setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "YonSound-Android")
         }
         try {
             val code = connection.responseCode

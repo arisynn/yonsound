@@ -250,9 +250,12 @@ internal class YonsoundStreamResolver(
                 circuitBreaker.rethrowCancellation(profile.name, error)
                 if (shouldTripCircuit(error)) {
                     circuitBreaker.recordFailure(profile.name)
+                } else {
+                    circuitBreaker.releaseProbe(profile.name)
                 }
                 YonsoundDiagnostics.failure(DiagnosticOperation.RESOLVE_AUDIO, error, profile.name, identityStage)
-                if (profile.requiresAuth && error is StreamSignInRequiredException) {
+                val isAuthHttpRejection = error is YonsoundHttpException && error.code in setOf(302, 401, 403)
+                if (profile.requiresAuth && (error is StreamSignInRequiredException || isAuthHttpRejection)) {
                     runCatching { onAuthRejected() }
                 }
                 lastError = pickMoreSpecificError(lastError, error)

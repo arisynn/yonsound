@@ -420,4 +420,22 @@ class IdentityRotatorTest {
         assertThrows(IllegalArgumentException::class.java) { IdentityConfig(proxyHoldMinutes = 0) }
         assertEquals(IdentityMode.ON_VERIFICATION, IdentityConfig().mode)
     }
+
+    @Test
+    fun `failed escalation without proxies does not starve stage reset window`() {
+        val r = rotator(IdentityConfig())
+        // First escalation rotates visitorId -> NEW_ID
+        assertTrue(hit(r))
+        assertEquals(IdentityStage.NEW_ID, r.currentRoute().stage)
+
+        // Repeated blocked attempts without proxies every 40 min must not reset the 1h stage timer
+        now += 40L * 60_000L
+        assertFalse(hit(r))
+        assertEquals(IdentityStage.NEW_ID, r.currentRoute().stage)
+
+        now += 25L * 60_000L // 65 min since initial NEW_ID transition -> stage resets to DIRECT
+        assertEquals(IdentityStage.DIRECT, r.currentRoute().stage)
+        assertTrue(hit(r))
+        assertEquals(IdentityStage.NEW_ID, r.currentRoute().stage)
+    }
 }
