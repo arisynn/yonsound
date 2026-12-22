@@ -122,7 +122,13 @@ internal fun AppRouteContentHost(
     onExportBackupToUri: (Uri) -> Unit,
     onRestoreBackupFromUri: (Uri) -> Unit,
     sessionDisplayName: String = "",
-    onUpdateSessionDisplayName: (String) -> Unit = {}
+    onUpdateSessionDisplayName: (String) -> Unit = {},
+    isSessionActive: Boolean = false,
+    sessionParticipantCount: Int = 0,
+    onOpenSession: () -> Unit = {},
+    checkingUpdate: Boolean = false,
+    onCheckForUpdates: () -> Unit = {},
+    initialSettingsAdvancedExpanded: Boolean = false
 ) {
     val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
@@ -223,6 +229,9 @@ internal fun AppRouteContentHost(
                         activeTrackId = playback.currentTrack?.id,
                         likedIds = likedIds,
                         onOpenSettings = { uiState.showSettingsPage = true },
+                        isSessionActive = isSessionActive,
+                        sessionParticipantCount = sessionParticipantCount,
+                        onOpenSession = onOpenSession,
                         onOpenAlbum = viewModel::openAlbum,
                         onOpenMix = { mix -> uiState.openedMixId = mix.id },
                         onOpenPinnedPlaylist = { playlistId ->
@@ -377,6 +386,12 @@ internal fun AppRouteContentHost(
                         onSetDownloadWifiOnly = viewModel::setDownloadWifiOnly,
                         sessionDisplayName = sessionDisplayName,
                         onUpdateSessionDisplayName = onUpdateSessionDisplayName,
+                        isSessionActive = isSessionActive,
+                        sessionParticipantCount = sessionParticipantCount,
+                        onOpenSession = onOpenSession,
+                        checkingUpdate = checkingUpdate,
+                        onCheckForUpdates = onCheckForUpdates,
+                        initialAdvancedExpanded = initialSettingsAdvancedExpanded,
                         onAutoplayChange = viewModel::setAutoplayEnabled,
                         onClearCache = {
                             viewModel.clearTemporaryCache(appContext.cacheDir) {

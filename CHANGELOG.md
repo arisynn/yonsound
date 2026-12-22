@@ -1,5 +1,23 @@
 # Catatan rilis YonSound
 
+## [1.1.1](https://github.com/arisynn/yonsound/releases/tag/v1.1.1) · Android
+
+Pembaruan minor (opsional) **YonSound v1.1.1**. Versi `v1.1.0` tetap bisa dipakai, namun **sangat disarankan memperbarui** jika kamu mengalami lagu gagal diputar, permintaan verifikasi tiba-tiba, atau kendala gabung/sinkronisasi pada fitur **Sesi** (dengar bareng).
+
+### Perbaikan Pemutaran & Verifikasi
+
+- **Pemulihan Rotasi `visitorId` Otomatis**: saat jalur streaming anonim (`YonSound OS`) terkena batas verifikasi, circuit breaker kini di-reset setelah rotasi `visitorId` / proxy berhasil sehingga lagu yang sebelumnya gagal tersedia (seperti *Sunsetz*) dapat langsung diputar kembali.
+- **Tidak Lagi Auto-Redirect ke YouTube**: menghapus pengalihan otomatis ke WebView YouTube saat verifikasi atau sesi akun berakhir; kini tampil **popup pemberitahuan** yang ramah dengan pilihan **Masuk Akun**, **Atur Proxy**, atau **Nanti** (tetap menjaga urutan privasi `visitorId → Proxy → Login`).
+- **Diagnostik Pemutaran Lebih Ringkas**: menyederhanakan tampilan kartu diagnostik dan tombol aksi (**Salin** & **Laporkan**) agar tidak terpotong di layar kecil, serta menyamakan label **`YonSound Kids iOS`**.
+
+### Perbaikan Sesi (Dengar Bareng) & Tampilan
+
+- **Perbaikan Tautan Join Muter Terus**: membuka tautan `yonsound.my.id/join/<KODE>` kini langsung bergabung ke ruang sesi tanpa terhenti di indikator loading.
+- **Sinkronisasi Real-Time Lebih Akurat**: pendengar langsung menyelaraskan lagu, status putar/jeda, dan posisi detik host segera setelah bergabung maupun saat lagu berganti, ditambah deteksi seek dan resync berkala dari host.
+- **Pindah Pintu Masuk `Sesi`**: tombol **Sesi** kini berada di **header Beranda** (dengan indikator aktif saat tersambung), **Navigation Rail** (tablet), dan **Pengaturan → Akun & Sesi** sehingga bisa diakses sebelum memutar lagu; slot ke-4 layar pemutar kini menjadi tombol **Bagikan** lagu (atau **Info** untuk lagu lokal).
+- **Bagikan Tautan Sesi Lebih Bebas**: tombol **Bagikan** di lembar Sesi kini membuka menu berbagi sistem agar kamu bebas memilih aplikasi (WhatsApp, Telegram, dll.), tidak lagi langsung terkunci ke WhatsApp.
+- **Tombol Cek Pembaruan**: menambahkan tombol **Cek pembaruan** di **Pengaturan → Privasi & Tentang YonSound** untuk memeriksa rilis terbaru kapan saja secara manual.
+
 ## [1.1.0](https://github.com/arisynn/yonsound/releases/tag/v1.1.0) · Android
 
 Pembaruan besar **YonSound v1.1.0** — pembaruan wajib untuk memastikan kompatibilitas **Sesi** (dengar bareng), tautan universal **`yonsound.my.id`**, perbaikan pemutaran *Made for Kids*, penghapusan izin instalasi mandiri (aman Google Play Protect), dan format cadangan lengkap **`.yonsound`**.

@@ -54,6 +54,11 @@ import java.io.File
  *
  * Invariant: Public/internal flow names and method signatures are preserved 1:1 for UI & tests.
  */
+internal data class VerificationPromptState(
+    val isSessionExpired: Boolean,
+    val message: String
+)
+
 internal class PlayerViewModel(
     private val engine: YonsoundEngine,
     initialThemeMode: ThemeMode = ThemeMode.AUTO,
@@ -83,6 +88,9 @@ internal class PlayerViewModel(
 
     private val _diagnosticDialogTarget = MutableStateFlow<UiPlaybackDiagnosticInfo?>(null)
     val diagnosticDialogTarget = _diagnosticDialogTarget.asStateFlow()
+
+    private val _verificationPrompt = MutableStateFlow<VerificationPromptState?>(null)
+    val verificationPrompt = _verificationPrompt.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
@@ -192,16 +200,23 @@ internal class PlayerViewModel(
                                 "RELATED_FAILED"
                             )
                         ) {
-                            val isPlaybackErr = event.code.contains("PLAY", ignoreCase = true) ||
-                                event.code.contains("STREAM", ignoreCase = true) ||
-                                event.code.contains("UNAVAILABLE", ignoreCase = true) ||
-                                event.message.contains("tidak tersedia", ignoreCase = true) ||
-                                event.message.contains("gagal diputar", ignoreCase = true) ||
-                                event.message.contains("unavailable", ignoreCase = true)
-                            if (isPlaybackErr) {
-                                showPlaybackDiagnostic(event.message)
+                            if (event.code == "VERIFICATION_REQUIRED" || event.code == "SESSION_EXPIRED") {
+                                _verificationPrompt.value = VerificationPromptState(
+                                    isSessionExpired = event.code == "SESSION_EXPIRED",
+                                    message = event.message
+                                )
                             } else {
-                                _messages.emit(event.message)
+                                val isPlaybackErr = event.code.contains("PLAY", ignoreCase = true) ||
+                                    event.code.contains("STREAM", ignoreCase = true) ||
+                                    event.code.contains("UNAVAILABLE", ignoreCase = true) ||
+                                    event.message.contains("tidak tersedia", ignoreCase = true) ||
+                                    event.message.contains("gagal diputar", ignoreCase = true) ||
+                                    event.message.contains("unavailable", ignoreCase = true)
+                                if (isPlaybackErr) {
+                                    showPlaybackDiagnostic(event.message)
+                                } else {
+                                    _messages.emit(event.message)
+                                }
                             }
                         }
                     }
@@ -253,6 +268,10 @@ internal class PlayerViewModel(
 
     fun dismissPlaybackDiagnostic() {
         _diagnosticDialogTarget.value = null
+    }
+
+    fun dismissVerificationPrompt() {
+        _verificationPrompt.value = null
     }
 
     fun showPlaybackDiagnostic(fallbackMessage: String? = null) {
@@ -358,6 +377,8 @@ internal class PlayerViewModel(
         contextTitle: String? = null
     ) = playbackController.playQueue(queue, startIndex, shuffle, artistOnly, contextType, contextTitle)
     fun togglePlayPause() = playbackController.togglePlayPause()
+    fun pause() = playbackController.pause()
+    fun resume() = playbackController.resume()
     fun seekTo(positionMs: Long) = playbackController.seekTo(positionMs)
     fun playQueueItem(index: Int, expectedTrackId: String) = playbackController.playQueueItem(index, expectedTrackId)
     fun skipNext() = playbackController.skipNext()

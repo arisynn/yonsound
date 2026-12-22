@@ -165,6 +165,9 @@ internal class PlaybackControlDelegate(
         }
     }
 
+    fun pause() = engine.pause()
+    fun resume() = engine.resume()
+
     fun seekTo(positionMs: Long) = engine.seekTo(positionMs)
     fun playQueueItem(index: Int, expectedTrackId: String) = engine.playQueueItem(index, expectedTrackId)
     fun skipNext() = engine.skipNext()

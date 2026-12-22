@@ -260,6 +260,8 @@ internal class YonsoundStreamCoordinator(
                     identities.escalate(route)
                 ) {
                     escalations++
+                    // Fresh visitorData or proxy invalidates prior per-client circuit trips (e.g. VISIONOS LOGIN_REQUIRED).
+                    resolver.resetCircuitBreaker()
                     YonsoundDiagnostics.recordEscalation()
                     continue
                 }
@@ -327,7 +329,7 @@ internal class YonsoundStreamCoordinator(
     }
 
     companion object {
-        internal const val INTERACTIVE_BUDGET_MS = 9_000L
+        internal const val INTERACTIVE_BUDGET_MS = 14_000L
         internal const val PREFETCH_BUDGET_MS = 20_000L
         internal const val CLIENT_EXCLUSION_TTL_MS = 15L * 60L * 1000L
 

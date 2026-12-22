@@ -375,6 +375,12 @@ internal fun SettingsScreen(
     onOpenSupportScreen: (() -> Unit)? = null,
     sessionDisplayName: String = "",
     onUpdateSessionDisplayName: ((String) -> Unit)? = null,
+    isSessionActive: Boolean = false,
+    sessionParticipantCount: Int = 0,
+    onOpenSession: (() -> Unit)? = null,
+    checkingUpdate: Boolean = false,
+    onCheckForUpdates: (() -> Unit)? = null,
+    initialAdvancedExpanded: Boolean = false,
     onAutoplayChange: ((Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -384,7 +390,7 @@ internal fun SettingsScreen(
     var collapsed by rememberSaveable { mutableFloatStateOf(0f) }
     var showLocalSupportScreen by rememberSaveable { mutableStateOf(false) }
     var showDeleteAllDownloadsDialog by remember { mutableStateOf(false) }
-    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
+    var advancedExpanded by rememberSaveable(initialAdvancedExpanded) { mutableStateOf(initialAdvancedExpanded) }
     var showRouteDetailsDialog by remember { mutableStateOf(false) }
     var editingSessionName by remember { mutableStateOf(false) }
     var sessionNameDraft by remember(sessionDisplayName) { mutableStateOf(sessionDisplayName) }
@@ -670,6 +676,59 @@ internal fun SettingsScreen(
                                 primary = true
                             )
                         }
+                    }
+                }
+
+                if (onOpenSession != null) {
+                    SettingsInsetDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenSession)
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AnimatedDualStateIcon(
+                            icon = YonsoundIcons.Dual.Session,
+                            active = isSessionActive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = strings.t("Sesi", "Session"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isSessionActive) {
+                                    strings.t(
+                                        "Aktif · ${sessionParticipantCount.coerceAtLeast(1)} terhubung",
+                                        "Active · ${sessionParticipantCount.coerceAtLeast(1)} connected"
+                                    )
+                                } else {
+                                    strings.t("Dengar bareng", "Listen together")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isSessionActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        SettingsPillButton(
+                            text = if (isSessionActive) strings.t("Lihat", "View") else strings.t("Buka", "Open"),
+                            onClick = onOpenSession,
+                            primary = isSessionActive
+                        )
                     }
                 }
             }
@@ -1220,7 +1279,9 @@ internal fun SettingsScreen(
                     } else {
                         showLocalSupportScreen = true
                     }
-                }
+                },
+                checkingUpdate = checkingUpdate,
+                onCheckForUpdates = onCheckForUpdates
             )
             Spacer(Modifier.height(20.dp))
         }

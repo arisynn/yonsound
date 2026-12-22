@@ -59,7 +59,7 @@ private val RAW_ROUTE_LABELS = listOf(
     "VISIONOS" to "YonSound OS",
     "ANDROID_VR" to "YonSound VR",
     "ANDROID_KIDS" to "YonSound Kids",
-    "IOS_KIDS" to "YonSound Kids Plus",
+    "IOS_KIDS" to "YonSound Kids iOS",
     "TV_ANON" to "YonSound TV",
     "TV_AUTH" to "YonSound TV Account",
     "WEB_EMBEDDED" to "YonSound Embed",
@@ -206,9 +206,6 @@ internal fun PlaybackDiagnosticDialog(
             .distinct()
             .ifEmpty { listOf("YonSound Core") }
     }
-    val formattedTime = remember(info.timestampEpochMs) {
-        formatDiagnosticTimestamp(info.timestampEpochMs)
-    }
     val cleanReason = remember(info.errorReason) {
         sanitizeDiagnosticReason(info.errorReason)
     }
@@ -286,6 +283,10 @@ internal fun PlaybackDiagnosticDialog(
                             cleanReason
                         }
                     )
+                    DiagnosticFieldRow(
+                        label = strings.t("Jalur", "Route"),
+                        value = brandedRoutes.joinToString(", ")
+                    )
                     if (!info.trackId.isNullOrBlank()) {
                         DiagnosticFieldRow(
                             label = "Track ID",
@@ -294,25 +295,13 @@ internal fun PlaybackDiagnosticDialog(
                         )
                     }
                     DiagnosticFieldRow(
-                        label = strings.t("Jalur YonSound", "YonSound Routes"),
-                        value = brandedRoutes.joinToString(", ")
-                    )
-                    DiagnosticFieldRow(
-                        label = strings.t("Versi Aplikasi", "App Version"),
-                        value = info.appVersion
-                    )
-                    DiagnosticFieldRow(
-                        label = strings.t("Perangkat", "Device"),
-                        value = "${info.deviceModel} · SDK ${info.androidSdk}"
-                    )
-                    DiagnosticFieldRow(
-                        label = strings.t("Waktu", "Timestamp"),
-                        value = formattedTime
+                        label = strings.t("Aplikasi", "App"),
+                        value = "v${info.appVersion} · ${info.deviceModel} (SDK ${info.androidSdk})"
                     )
                     Text(
                         text = strings.t(
-                            "Tanpa cookie, token, atau data akun pribadi.",
-                            "No cookies, tokens, or personal account data included."
+                            "Akun & token tidak disertakan.",
+                            "Account & tokens excluded."
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
@@ -356,7 +345,7 @@ internal fun PlaybackDiagnosticDialog(
                         text = if (copied) {
                             strings.t("Tersalin!", "Copied!")
                         } else {
-                            strings.t("Salin detail", "Copy details")
+                            strings.t("Salin", "Copy")
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -386,7 +375,7 @@ internal fun PlaybackDiagnosticDialog(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = strings.t("Laporkan via Email", "Report via Email"),
+                        text = strings.t("Laporkan", "Report"),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

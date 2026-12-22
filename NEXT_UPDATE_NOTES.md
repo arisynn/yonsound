@@ -1,4 +1,102 @@
-# Next Update Notes — YonSound v1.1.0
+# Next Update Notes — YonSound
+
+## Status Update `v1.1.1` (`versionCode = 34`) — Terimplementasi
+
+Catatan temuan bug & perbaikan UX dari pengujian langsung **`v1.1.0`** (`369d171`) pada perangkat **Xiaomi 24117RK2CG (Android SDK 36)** tanggal **22 Desember 2026** — seluruh poin A–D (plus tombol *Cek pembaruan*, bagikan Sesi lewat system chooser, ringkas teks UI, dan popup verifikasi tanpa auto-WebView) sudah diterapkan di `v1.1.1`.
+
+---
+
+### A. Bug `Sesi` (Denger Bareng): Klik Link Join Muter Terus & Tidak Pernah Bergabung
+- **Gejala:** Saat membuka tautan `https://yonsound.my.id/join/<KODE>`, bottom sheet `Sesi` terbuka tetapi indikator loading muter terus dan tidak pernah masuk ke sesi.
+- **Akar masalah (terkonfirmasi di kode):**
+  - Di [YonsoundApp.kt](app/src/main/kotlin/com/yonsound/app/ui/home/YonsoundApp.kt#L241-L250), `LaunchedEffect(pendingDeepLink)` langsung memanggil `onConsumeDeepLink()` di baris pertama, yang mengubah `pendingDeepLink` menjadi `null`.
+  - Perubahan key dari `JoinSession(code)` menjadi `null` membuat **Compose langsung membatalkan (`CancellationException`) coroutine `LaunchedEffect`** tepat saat `sesiClient.joinSession(...)` sedang berjalan (setelah `isBusy = true` diset).
+  - Akibatnya `response.fold(...)` di [SesiClient.kt](app/src/main/kotlin/com/yonsound/app/session/SesiClient.kt#L270-L328) tidak pernah selesai, sehingga `isBusy` **terkunci `true` selamanya** dan sheet terus berputar.
+  - Verifikasi backend live (`POST https://yonsound.my.id/api/session` dan SSE RTDB `sessions/<CODE>.json`) **normal / tidak bermasalah** — bug murni di sisi klien Android.
+- **Rencana perbaikan:**
+  - Jalankan aksi deep-link `joinSession` di `CoroutineScope` yang tidak terikat pada key `pendingDeepLink` (mis. `fileIoScope.launch`), atau panggil `onConsumeDeepLink()` setelah request selesai.
+  - Di `SesiClient.createSession` & `SesiClient.joinSession`: rethrow `CancellationException` secara benar dan pastikan `finally` selalu mengembalikan `isBusy = false` bila sesi tidak aktif (serta cegah `runCatching` menelan `CancellationException` di `postJson`).
+  - Di [SesiSheet.kt](app/src/main/kotlin/com/yonsound/app/session/SesiSheet.kt): saat `state.isBusy && !state.isActive` (khususnya proses join dari link), tampilkan state loading yang jelas (mis. *"Menghubungkan ke sesi..."*), jangan hanya spinner di dalam tombol *"Mulai Sesi"*.
+
+### B. Bug `Sesi` (Denger Bareng): Tidak Sinkron Antar Host & Pendengar
+- **Gejala:** Saat host dan pendengar berada di sesi yang sama, lagu / posisi detik / status play-pause menjadi tidak sinkron.
+- **Catatan terkait pertanyaan *"apa karena join dan create sesi di lagu yang berbeda?"*:**
+  - **Tidak harus** di lagu yang sama (protokol server memang dirancang agar pendengar otomatis pindah ke lagu host). Namun ada beberapa bug di klien yang menyebabkan tidak sinkron justru **saat mulai join** maupun saat lagu berganti:
+- **Akar masalah (terkonfirmasi di kode):**
+  1. **Join ke sesi yang sudah aktif tidak memutar lagu host:** Di [SesiClient.kt](app/src/main/kotlin/com/yonsound/app/session/SesiClient.kt#L410-L419), `activateSession()` langsung mengisi `lastDispatchedPlaybackSignature = parsed.state.playback?.dispatchSignature()` **tanpa pernah memanggil `onRemotePlaybackChanged`**. Akibatnya pendengar tetap di lagunya sendiri sampai host melakukan play/pause/skip/seek berikutnya.
+  2. **Pindah lagu selalu mulai dari `0:00`:** Di [YonsoundApp.kt](app/src/main/kotlin/com/yonsound/app/ui/home/YonsoundApp.kt#L215-L224), saat `currentTrack?.id != snap.trackId`, pendengar hanya memanggil `viewModel.play(track, ...)` tanpa melakukan seek ke `targetPositionMs()` setelah lagu siap (`READY`) dan tanpa menerapkan status `snap.isPlaying` (jika host sedang pause, pendengar tetap auto-play).
+  3. **Seek dari luar Now Playing / Lyrics tidak pernah dikirim host:** `publishPlayback` saat ini hanya dipanggil dari `LaunchedEffect` (yang hanya mengamati `currentTrack?.id` dan `status`, bukan `positionMs`) serta dari slider `VinylNowPlayingScreen` dan `LyricsScreen`. Seek dari notifikasi media, widget, headset, atau MiniPlayer tidak terkirim ke server, dan belum ada sinkronisasi periodik ringan untuk koreksi drift.
+  4. **Toggle play/pause rawan terbalik:** Di [YonsoundApp.kt](app/src/main/kotlin/com/yonsound/app/ui/home/YonsoundApp.kt#L225-L229), pendengar memakai `viewModel.togglePlayPause()` (dan menganggap `BUFFERING` sebagai `playing`). Saat state lokal telat 1 frame, status play/pause justru bisa kebalik. Seharusnya pakai perintah eksplisit (`play()` / `pause()`).
+  5. **Callback SSE dipanggil di thread `Dispatchers.IO`:** `onRemotePlaybackChanged` dipanggil langsung dari thread IO listener SSE ([SesiClient.kt](app/src/main/kotlin/com/yonsound/app/session/SesiClient.kt#L603-L609)) alih-alih di-dispatch ke `Dispatchers.Main`.
+- **Rencana perbaikan:**
+  - Di `activateSession()` untuk non-host: bila `playback != null`, langsung dispatch `onRemotePlaybackChanged(playback)` (atau reset `lastDispatchedPlaybackSignature = null` agar event `put` awal SSE ikut memicu sinkronisasi).
+  - Simpan `pendingRemoteSyncTarget` (trackId, `isPlaying`, `targetPositionMs` dinamis): begitu player pendengar selesai resolve/buffer (`READY`) pada `trackId` tersebut, langsung seek ke posisi target server dan terapkan status `play`/`pause` eksplisit.
+  - Gunakan perintah eksplisit `viewModel.resume()` / `viewModel.pause()` (bukan `togglePlayPause()`) untuk sinkronisasi remote.
+  - Pada sisi host: kirim snapshot playback juga saat terjadi seek dari sumber mana pun (hubungkan ke `EngineEvent`/callback Media3) + tambah resync periodik ringan (mis. tiap 10–15 detik saat sedang `PLAYING`).
+  - Dispatch `onRemotePlaybackChanged` dan `onSessionClosed` di `Main` thread.
+  - Pastikan host tidak mengirim snapshot `positionMs` basi ketika transisi `PLAYING` ↔ `BUFFERING` ↔ `READY`.
+
+### C. Evaluasi UX: Pindahkan Menu `Sesi` Keluar dari Baris Aksi Now Playing
+- **Masukan pengguna:** Menempatkan tombol `Sesi` hanya di dalam halaman **Now Playing** (`VinylPlayerActionPills`) terasa kurang pas — pengguna bisa ingin **membuat/gabung sesi sebelum memutar lagu** atau saat berada di layar utama.
+- **Catatan kondisi saat ini:**
+  - Tombol `Sesi` saat ini hanya ada di slot ke-4 `VinylPlayerActionPills` ([VinylPlayerHeaderAndControls.kt](app/src/main/kotlin/com/yonsound/app/ui/player/VinylPlayerHeaderAndControls.kt#L392-L413)). Jika belum ada lagu diputar (atau player sedang tertutup), menu `Sesi` sama sekali tidak terlihat/tidak bisa diakses.
+- **Rencana penempatan ulang (pilih opsi final saat implementasi):**
+  - **Rekomendasi:** Pindahkan pintu utama **`Sesi`** ke **header Beranda (`HomeScreen`)** di sebelah ikon Pengaturan (dan/atau chip/bar status sesi aktif yang terlihat di atas dok saat sesi sedang berlangsung), serta sediakan shortcut di **Pengaturan → Akun & Sesi**.
+  - Bila sesi sedang aktif, tampilkan badge indikator kecil (`N terhubung`) agar status dengar bareng tetap terlihat tanpa harus membuka Now Playing.
+  - Di Now Playing, slot ke-4 bisa dikembalikan ke tombol yang kontekstual terhadap lagu (`Info` atau `Bagikan`) — konfirmasi final sebelum eksekusi.
+
+### D. Bug Playback `Sunsetz` — Cigarettes After Sex (`eVRbaYq5Aw4`) & Muncul Prompt Verifikasi Saat Denger Bareng
+- **Laporan diagnostic pengguna:**
+  ```text
+  Waktu       : 2026-12-22 10:34:56 GMT+07:00
+  Versi App   : 1.1.0
+  Perangkat   : Xiaomi 24117RK2CG (Android SDK 36)
+  Judul Lagu  : Sunsetz
+  Artis       : Cigarettes After Sex
+  Track ID    : eVRbaYq5Aw4
+  Alasan      : Lagu ini tidak tersedia dari sumber streaming saat ini.
+  Jalur Dicoba: YonSound Kids, YonSound Kids iOS, YonSound TV, YonSound Embed
+  ```
+- **Temuan uji langsung InnerTube pada `eVRbaYq5Aw4` (22 Des 2026):**
+  | Klien | Kondisi | Hasil |
+  |---|---|---|
+  | `VISIONOS` (`1.02`) | **Tanpa** `visitorData` | `LOGIN_REQUIRED` (*"bukan bot"*) |
+  | `VISIONOS` (`1.02`) | **Dengan** `visitorData` segar | **`OK` — 5 format audio** (uji HTTP `Range` sempat dapat `206` sampai EOF, tetapi di percobaan lain sempat `403` di offset `1.5MB`/EOF; `&range=` konsisten `200` sampai EOF) |
+  | `ANDROID_VR` (`1.60.19`) | Dengan/tanpa `visitorData` | `LOGIN_REQUIRED` (*"bukan bot"*) |
+  | `ANDROID_KIDS` (`9.34.2`) | Semua | `ERROR` (*"Video ini tidak tersedia"* — lagu non-Kids) |
+  | `IOS_KIDS` (`9.34.2`) | Semua | `ERROR` (*"Video ini tidak tersedia"* — lagu non-Kids) |
+  | `TV_ANON` (`TVHTML5`) | Tanpa cookie | `LOGIN_REQUIRED` (*"bukan bot"*) |
+  | `IOS` (`21.26.4`) | Tanpa PO token | `OK` tetapi **0 format audio** |
+  | `WEB_EMBEDDED` | Semua | `ERROR` (*"Video ini tidak tersedia"*) |
+  | `MWEB` | Semua | `UNPLAYABLE` (*"Halaman perlu dimuat ulang."*) |
+  | `ANDROID` (`20.10.38`, uji tambahan) | Tanpa PO token | `OK` (6 audio), tetapi **HTTP 403 di `1.5MB` & EOF** (jangan dipakai mentah) |
+- **Akar masalah kenapa `Jalur Dicoba` hanya menampilkan Kids/TV/Embed & kenapa muncul "minta verifikasi" saat Denger Bareng:**
+  1. **`ClientCircuitBreaker` tidak di-reset saat `visitorData` dirotasi:** Di [YonsoundStreamCoordinator.kt](yonsound-engine/src/main/kotlin/com/yonsound/engine/streaming/YonsoundStreamCoordinator.kt#L250-L266), saat `identities.escalate(route)` berhasil mengganti `visitorData` baru (setelah `StreamSignInRequiredException`), kode **tidak memanggil `resolver.resetCircuitBreaker()`**. Akibatnya `VISIONOS` (satu-satunya jalur yang berhasil dengan `visitorData` segar) tetap terkunci `OPEN` dan dilewati!
+  2. **Circuit breaker terlalu mudah mengunci `VISIONOS` / `IOS`:** `shouldTripCircuit()` di [YonsoundStreamResolver.kt](yonsound-engine/src/main/kotlin/com/yonsound/engine/streaming/YonsoundStreamResolver.kt#L275-L280) menganggap `StreamSignInRequiredException` (yang bisa dipicu `visitorData` basi atau per-lagu) sebagai kerusakan klien, dan `parsePlayerResponse()` yang mengembalikan `null` (`IOS` `OK` tanpa format audio) juga ikut membuka circuit breaker.
+  3. **Budget waktu terlalu sempit:** `INTERACTIVE_BUDGET_MS = 9_000L` ([YonsoundStreamCoordinator.kt](yonsound-engine/src/main/kotlin/com/yonsound/engine/streaming/YonsoundStreamCoordinator.kt#L330)) dan `INTERACTIVE_RESOLVE_TIMEOUT_MS = 10_000L` ([YonsoundDataSource.kt](yonsound-engine/src/main/kotlin/com/yonsound/engine/playback/YonsoundDataSource.kt#L283)) rawan habis sebelum seluruh jalur + retry `visitorData` baru selesai.
+  4. **Auto-buka WebView tanpa izin pengguna & catatan urutan eskalasi (`visitorId` → `Proxy` → `Login`):**
+     - Urutan di kode saat ini ([IdentityRotator.kt](yonsound-engine/src/main/kotlin/com/yonsound/engine/network/IdentityRotator.kt#L167-L183)) sudah **`visitorId` → `Proxy` (jika dikonfigurasi) → `Login`** — ini **sebaiknya dipertahankan** demi privasi akun pengguna (akun Google tidak disentuh selama jalur anonim/proxy masih bisa jalan). Untuk pengguna tanpa proxy, tahap proxy otomatis dilewati sehingga efektif `visitorId` → `Login`.
+     - Masalah sebenarnya:
+       - `visitorId` yang gagal tidak mereset `ClientCircuitBreaker`, sehingga tahap 1 gagal terlalu cepat.
+       - [YonsoundAccount.kt](yonsound-engine/src/main/kotlin/com/yonsound/engine/session/YonsoundAccount.kt#L226-L229) (`onVerificationRequired`) langsung memanggil `openYtMusicLogin()` **otomatis tanpa popup** (dan [baris 209–214](yonsound-engine/src/main/kotlin/com/yonsound/engine/session/YonsoundAccount.kt#L209-L214) `onSessionExpired` juga auto-buka WebView). Ini penyebab pengguna bingung tiba-tiba diarahkan ke halaman YouTube saat mau putar lagu.
+  5. **Inkonsistensi label `IOS_KIDS`:** Di [PlaybackDiagnosticDialog.kt](app/src/main/kotlin/com/yonsound/app/ui/components/PlaybackDiagnosticDialog.kt#L62) tertulis `"YonSound Kids Plus"`, sedangkan di `YonsoundStreamLabels` tertulis `"YonSound Kids iOS"`.
+- **Rencana perbaikan:**
+  - **Perbaiki rolling `visitorId` + reset circuit breaker:**
+    - Panggil `resolver.resetCircuitBreaker()` setiap kali `identities.escalate(route)` berhasil merotasi `visitorData` / pindah proxy, supaya `VISIONOS` langsung dicoba ulang dengan `visitorData` segar.
+    - Bila `VISIONOS` gagal `LOGIN_REQUIRED` saat memakai `visitorData` lama, izinkan rotasi ulang (jangan ditahan penuh 1 jam oleh `STAGE_RESET_MS`). Pastikan juga `FAILURE_BACKOFF_MS` tidak memblokir pemulihan terlalu lama.
+    - Jangan langsung trip circuit breaker `VISIONOS` dari satu kali `LOGIN_REQUIRED` sebelum rotasi `visitorData` dicoba, dan cek ulang apakah `IOS` tanpa audio perlu di-circuit-skip atau cukup ditandai per-lagu.
+    - Tingkatkan `INTERACTIVE_BUDGET_MS` (mis. `14_000L`) dan `INTERACTIVE_RESOLVE_TIMEOUT_MS` (mis. `15_000L`) agar retry pasca-rotasi `visitorData` sempat selesai.
+  - **Pertahankan urutan `visitorId` → `Proxy` → `Login` & hapus auto-redirect WebView:**
+    - Pertahankan urutan di `IdentityRotator` (`visitorId` → `Proxy` bila diisi pengguna → fallback `Login`).
+    - **Hapus pemanggilan otomatis `openYtMusicLogin()`** di `YonsoundAccount.onVerificationRequired()` dan `onSessionExpired()` (jangan langsung melempar user ke WebView YouTube!).
+    - Ganti dengan **popup pemberitahuan *liquid glass*** yang menjelaskan dengan bahasa awam bahwa lagu ini sedang memerlukan verifikasi agar bisa diputar, lengkap dengan tombol **`Login sekarang`**, **`Atur Proxy`** (opsi lanjutan), dan **`Nanti`** (menutup popup tanpa mengganggu layar).
+    - Saat sesi `Sesi` (Denger Bareng) aktif, jangan memutus layar pengguna dengan redirect paksa.
+  - Pada `YonsoundDataSource`: pertimbangkan fallback query param `&range=` hanya jika `Range:` header terkena `403` mid-stream/EOF (setelah validasi kompatibilitas Media3 & pengujian lagu panjang).
+  - Samakan label `IOS_KIDS` di `PlaybackDiagnosticDialog.kt` menjadi `"YonSound Kids iOS"` agar konsisten dengan `YonsoundStreamLabels`.
+
+---
+
+## Arsip: Notes Rilis Sebelumnya — YonSound v1.1.0
 
 Catatan perbaikan & peningkatan untuk rilis **`v1.1.0`** (dikumpulkan dari pengujian langsung build `9131ce5`).
 

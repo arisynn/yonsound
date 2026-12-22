@@ -1,6 +1,5 @@
 package com.yonsound.app.session
 
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -77,7 +76,6 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 
 private val ActiveStatusGreen = Color(0xFF34A853)
-private const val WHATSAPP_PACKAGE = "com.whatsapp"
 
 /**
  * Liquid-glass bottom sheet content for YonSound Sesi (Listen Together).
@@ -153,9 +151,9 @@ internal fun SesiSheetContent(
                 )
                 Text(
                     text = if (state.isActive) {
-                        strings.t("Mendengarkan bersama secara sinkron", "Listening together in sync")
+                        strings.t("Dengar bersama", "Listening together")
                     } else {
-                        strings.t("Putar lagu bareng teman lewat tautan", "Listen with friends via a link")
+                        strings.t("Dengar bareng teman", "Listen with friends")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -205,6 +203,37 @@ internal fun SesiSheetContent(
         }
 
         if (!state.isActive) {
+            // Joining progress banner (shown clearly when opening via join link or manual code)
+            AnimatedVisibility(
+                visible = state.isBusy && state.busyAction == SesiBusyAction.JOINING,
+                enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+                exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = strings.t("Menghubungkan ke sesi…", "Joining session…"),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+
             // Display Name input (100% local)
             OutlinedTextField(
                 value = displayNameDraft,
@@ -213,10 +242,10 @@ internal fun SesiSheetContent(
                     displayNameDraft = next
                 },
                 label = {
-                    Text(strings.t("Nama tampilan (khusus Sesi)", "Display name (Session only)"))
+                    Text(strings.t("Nama tampilan", "Display name"))
                 },
                 supportingText = {
-                    Text(strings.t("Disimpan lokal di perangkatmu", "Saved locally on this device"))
+                    Text(strings.t("Tersimpan lokal", "Saved locally"))
                 },
                 leadingIcon = {
                     Icon(
@@ -267,8 +296,8 @@ internal fun SesiSheetContent(
                         )
                         Text(
                             text = strings.t(
-                                "Lagu lokal tidak bisa dibagikan ke Sesi. Putar lagu streaming agar teman ikut mendengarkan.",
-                                "Local-only tracks cannot be shared in a Session. Play a streaming track so friends can listen along."
+                                "Lagu lokal tidak bisa dibagikan. Putar lagu streaming.",
+                                "Local tracks can't be shared. Play a streaming track."
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -295,7 +324,7 @@ internal fun SesiSheetContent(
                     .height(50.dp)
                     .pressBounceScale(startInteraction, pressedScale = 0.97f)
             ) {
-                if (state.isBusy) {
+                if (state.isBusy && state.busyAction == SesiBusyAction.CREATING) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
@@ -304,7 +333,11 @@ internal fun SesiSheetContent(
                     Spacer(Modifier.width(10.dp))
                 }
                 Text(
-                    text = strings.t("Mulai Sesi", "Start Session"),
+                    text = if (state.isBusy && state.busyAction == SesiBusyAction.CREATING) {
+                        strings.t("Membuat Sesi…", "Starting…")
+                    } else {
+                        strings.t("Mulai Sesi", "Start Session")
+                    },
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -325,7 +358,7 @@ internal fun SesiSheetContent(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = strings.t("Punya kode? Gabung manual", "Have a code? Join manually"),
+                        text = strings.t("Gabung pakai kode", "Join with code"),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -513,15 +546,15 @@ internal fun SesiSheetContent(
                 }
             }
 
-            // Share to WA & Copy Link side-by-side
+            // Share & Copy Link side-by-side (system share sheet so user chooses any app)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val waInteraction = remember { MutableInteractionSource() }
+                val shareInteraction = remember { MutableInteractionSource() }
                 Button(
                     onClick = {
-                        shareSessionToWhatsApp(
+                        shareSessionLink(
                             context = context,
                             message = strings.t(
                                 "Gabung sesi musikku di YonSound: ${state.joinUrl}",
@@ -531,11 +564,11 @@ internal fun SesiSheetContent(
                         )
                     },
                     shape = RoundedCornerShape(999.dp),
-                    interactionSource = waInteraction,
+                    interactionSource = shareInteraction,
                     modifier = Modifier
                         .weight(1f)
                         .height(46.dp)
-                        .pressBounceScale(waInteraction, pressedScale = 0.96f)
+                        .pressBounceScale(shareInteraction, pressedScale = 0.96f)
                 ) {
                     Icon(
                         imageVector = YonsoundIcons.Share,
@@ -544,7 +577,7 @@ internal fun SesiSheetContent(
                     )
                     Spacer(Modifier.width(7.dp))
                     Text(
-                        text = strings.t("Bagikan ke WA", "Share to WA"),
+                        text = strings.t("Bagikan", "Share"),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         fontWeight = FontWeight.SemiBold
@@ -730,7 +763,7 @@ private fun participantInitials(name: String): String {
     }
 }
 
-private fun shareSessionToWhatsApp(
+private fun shareSessionLink(
     context: Context,
     message: String,
     chooserTitle: String
@@ -739,21 +772,8 @@ private fun shareSessionToWhatsApp(
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, message)
     }
-    val waIntent = Intent(baseIntent).apply {
-        setPackage(WHATSAPP_PACKAGE)
-    }
-    val launchedWa = try {
-        context.startActivity(waIntent)
-        true
-    } catch (_: ActivityNotFoundException) {
-        false
-    } catch (_: SecurityException) {
-        false
-    }
-    if (!launchedWa) {
-        val chooser = Intent.createChooser(baseIntent, chooserTitle)
-        runCatching { context.startActivity(chooser) }
-    }
+    val chooser = Intent.createChooser(baseIntent, chooserTitle)
+    runCatching { context.startActivity(chooser) }
 }
 
 private fun copyTextToClipboard(context: Context, label: String, text: String) {

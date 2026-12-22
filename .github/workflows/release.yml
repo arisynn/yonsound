@@ -34,10 +34,10 @@ jobs:
       - name: Verify minimum supported version code sync
         shell: bash
         run: |
-          if [[ "${{ inputs.allow_older_min_version }}" == "true" ]]; then
-            bash release/check-version-sync.sh
-          else
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.allow_older_min_version }}" == "false" ]]; then
             bash release/check-version-sync.sh --strict
+          else
+            bash release/check-version-sync.sh
           fi
       - uses: actions/setup-java@v4
         with:
@@ -158,10 +158,10 @@ jobs:
         shell: bash
         run: |
           VER=$(sed -n 's/^[[:space:]]*versionName = "\([0-9.]*\)"$/\1/p' app/build.gradle.kts)
-          if [[ "${{ inputs.allow_older_min_version }}" == "true" ]]; then
-            bash release/check-version-sync.sh
-          else
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.allow_older_min_version }}" == "false" ]]; then
             bash release/check-version-sync.sh --strict
+          else
+            bash release/check-version-sync.sh
           fi
           MIN_CODE=$(tr -d '[:space:]' < release/minimum-supported-version-code.txt)
           TAG="v$VER"
@@ -176,6 +176,14 @@ jobs:
           ASSETS=("dist/$APK" dist/sha256sums.txt)
           NOTES="$RUNNER_TEMP/release-notes.md"
           printf '<!-- yonsound-min-version-code: %s -->\n\n' "$MIN_CODE" > "$NOTES"
+          CHANGELOG_BLOCK=$(awk -v ver="$VER" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md)
+          if [[ -n "${CHANGELOG_BLOCK// }" ]]; then
+            printf '%s\n\n' "$CHANGELOG_BLOCK" >> "$NOTES"
+          fi
           printf '### Unduhan\n\n- Android — %s\n' "$APK" >> "$NOTES"
           if [[ "$WINDOWS_BUILT" == "true" ]]; then
             (cd dist && sha256sum "$EXE" "$PORTABLE" >> sha256sums.txt)
@@ -185,5 +193,10 @@ jobs:
           fi
           printf '\n' >> "$NOTES"
           printf '[Source code for %s](https://github.com/%s/tree/%s)\n\n' "$TAG" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$NOTES"
-          gh release create "$TAG" "${ASSETS[@]}" --target "$GITHUB_SHA" --latest \
-            --title "YonSound $TAG" --notes-file "$NOTES" --generate-notes
+          if [[ -n "${CHANGELOG_BLOCK// }" ]]; then
+            gh release create "$TAG" "${ASSETS[@]}" --target "$GITHUB_SHA" --latest \
+              --title "YonSound $TAG" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" "${ASSETS[@]}" --target "$GITHUB_SHA" --latest \
+              --title "YonSound $TAG" --notes-file "$NOTES" --generate-notes
+          fi

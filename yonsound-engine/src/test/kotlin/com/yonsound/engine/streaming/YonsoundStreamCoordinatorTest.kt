@@ -386,4 +386,48 @@ class YonsoundStreamCoordinatorTest {
             YonsoundDiagnostics.resetMetrics()
         }
     }
+
+    @Test
+    fun `identity escalation resets circuit breaker so VISIONOS retries with fresh visitorData`() = runBlocking {
+        var now = 10_000L
+        var rotated = false
+        val identities = com.yonsound.engine.network.IdentityRotator(
+            clockMs = { now },
+            directIdRotator = {
+                rotated = true
+                true
+            }
+        )
+        val circuit = ClientCircuitBreaker(failureThreshold = 1, openDurationMs = 60_000L, clockMs = { now })
+        val resolver = YonsoundStreamResolver(
+            cipher = fakeCipher,
+            clockMs = { now },
+            identities = identities,
+            circuitBreaker = circuit,
+            playerFetcher = { profile, _, _ ->
+                if (profile == YonsoundStreamClient.VISIONOS && rotated) {
+                    okJson("https://cdn.example.test/visionos-fresh")
+                } else {
+                    JSONObject().put(
+                        "playabilityStatus",
+                        JSONObject().put("status", "LOGIN_REQUIRED").put("reason", "Confirm you're not a bot")
+                    )
+                }
+            }
+        )
+        // Pre-trip VISIONOS circuit breaker from stale visitorData failures.
+        circuit.recordFailure(YonsoundStreamClient.VISIONOS.name)
+        assertTrue(resolver.isCircuitOpen(YonsoundStreamClient.VISIONOS))
+
+        val coordinator = YonsoundStreamCoordinator(
+            identities = identities,
+            clockMs = { now },
+            resolver = resolver
+        )
+
+        val stream = coordinator.resolveStream("eVRbaYq5Aw4", AudioQuality.HIGH)
+        assertTrue(rotated)
+        assertEquals(YonsoundStreamClient.VISIONOS.name, stream.sourceClient)
+        assertEquals("https://cdn.example.test/visionos-fresh", stream.url)
+    }
 }

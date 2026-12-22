@@ -280,7 +280,7 @@ internal class YonsoundDataSource(
     }
 
     private companion object {
-        const val INTERACTIVE_RESOLVE_TIMEOUT_MS = 10_000L
+        const val INTERACTIVE_RESOLVE_TIMEOUT_MS = 15_000L
         const val MAX_EXPIRED_URL_RETRIES = 2
         const val MAX_ATTEMPTED_CLIENTS = 12
     }

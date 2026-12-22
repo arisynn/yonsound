@@ -1,6 +1,5 @@
 package com.yonsound.engine.session
 
-import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.webkit.CookieManager
@@ -62,10 +61,6 @@ internal class YonsoundAccount(
         keeper = sessionKeeper,
         scope = scope
     )
-    private var sessionExpiredAutoOpened = false
-
-    /** Auto-open the login screen at most once per engine instance, never in a loop. */
-    private var loginAutoOpened = false
     @Volatile
     private var retryAfterLogin = false
 
@@ -202,37 +197,21 @@ internal class YonsoundAccount(
         _events.tryEmit(
             EngineEvent.Error(
                 "SESSION_EXPIRED",
-                "Sesi YouTube Music sudah berakhir. Masuk ulang untuk memutar lagu akun.",
+                "Sesi akun sudah berakhir. Masuk ulang jika ingin melanjutkan dengan akun.",
                 true
             )
         )
-        scope.launch {
-            if (sessionKeeper.isExpired && !sessionExpiredAutoOpened && isAppInForeground()) {
-                sessionExpiredAutoOpened = true
-                openYtMusicLogin()
-            }
-        }
     }
 
     fun onVerificationRequired() {
         retryAfterLogin = true
         val signedIn = authStore.load() != null
         val message = if (signedIn) {
-            "YouTube masih meminta verifikasi. Coba lagi nanti, ganti jaringan, atau masuk ulang."
+            "Lagu ini masih memerlukan verifikasi. Coba lagi nanti, atur proxy, atau masuk ulang."
         } else {
-            "YouTube meminta verifikasi. Masuk ke akun untuk melanjutkan."
+            "Lagu ini memerlukan verifikasi agar bisa diputar. Masuk ke akun atau atur proxy untuk melanjutkan."
         }
         _events.tryEmit(EngineEvent.Error("VERIFICATION_REQUIRED", message, true))
-        if (!signedIn && !loginAutoOpened && isAppInForeground()) {
-            loginAutoOpened = true
-            openYtMusicLogin()
-        }
-    }
-
-    private fun isAppInForeground(): Boolean {
-        val info = ActivityManager.RunningAppProcessInfo()
-        ActivityManager.getMyMemoryState(info)
-        return info.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }
 
     fun setWebCookieRefreshEnabled(enabled: Boolean) {

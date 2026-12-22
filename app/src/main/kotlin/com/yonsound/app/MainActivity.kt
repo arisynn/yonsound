@@ -56,6 +56,7 @@ import java.io.IOException
 class MainActivity : ComponentActivity() {
     private var availableUpdate by mutableStateOf<AvailableUpdate?>(null)
     private var dismissedOptionalTag by mutableStateOf<String?>(null)
+    private var checkingUpdate by mutableStateOf(false)
     private var pendingDeepLink by mutableStateOf<YonsoundDeepLink?>(null)
     private var lastUpdateCheckMs: Long? = null
 
@@ -152,7 +153,9 @@ class MainActivity : ComponentActivity() {
                             isDark = isDark,
                             showSplashOnStart = animationsEnabled && savedInstanceState == null && !skipSplashForActivePlayback,
                             pendingDeepLink = pendingDeepLink,
-                            onConsumeDeepLink = { pendingDeepLink = null }
+                            onConsumeDeepLink = { pendingDeepLink = null },
+                            checkingUpdate = checkingUpdate,
+                            onCheckForUpdates = { checkForUpdatesManually(strings.isIndonesian) }
                         )
                         if (available != null &&
                             available.requirement == UpdateRequirement.OPTIONAL &&
@@ -180,6 +183,47 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         parseYonsoundDeepLink(intent.data)?.let { link ->
             pendingDeepLink = link
+        }
+    }
+
+    private fun checkForUpdatesManually(isIndonesian: Boolean) {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        lifecycleScope.launch {
+            try {
+                val update = checkAvailableUpdate(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+                lastUpdateCheckMs = SystemClock.elapsedRealtime()
+                if (update != null) {
+                    dismissedOptionalTag = null
+                    availableUpdate = update
+                } else {
+                    playerViewModel.emitMessage(
+                        if (isIndonesian) {
+                            "YonSound sudah versi terbaru (v${BuildConfig.VERSION_NAME})."
+                        } else {
+                            "YonSound is up to date (v${BuildConfig.VERSION_NAME})."
+                        }
+                    )
+                }
+            } catch (_: IOException) {
+                playerViewModel.emitMessage(
+                    if (isIndonesian) {
+                        "Gagal memeriksa pembaruan. Periksa koneksi internet."
+                    } else {
+                        "Failed to check for updates. Check your connection."
+                    }
+                )
+            } catch (_: JSONException) {
+                playerViewModel.emitMessage(
+                    if (isIndonesian) {
+                        "Gagal membaca info pembaruan."
+                    } else {
+                        "Could not read update info."
+                    }
+                )
+            } finally {
+                checkingUpdate = false
+            }
         }
     }
 

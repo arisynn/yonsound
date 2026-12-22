@@ -394,7 +394,9 @@ internal fun AnonymousPulseSettingsCard(
 
 @Composable
 internal fun AboutCard(
-    onOpenSupportScreen: (() -> Unit)? = null
+    onOpenSupportScreen: (() -> Unit)? = null,
+    checkingUpdate: Boolean = false,
+    onCheckForUpdates: (() -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
     val uriHandler = LocalUriHandler.current
@@ -478,6 +480,20 @@ internal fun AboutCard(
                     onClick = { emailSubject("Usulan fitur") },
                     leadingIcon = YonsoundIcons.Dual.Lightbulb,
                     modifier = Modifier.weight(1f)
+                )
+            }
+            if (onCheckForUpdates != null) {
+                SettingsPillButton(
+                    text = if (checkingUpdate) {
+                        strings.t("Memeriksa…", "Checking…")
+                    } else {
+                        strings.t("Cek pembaruan", "Check for updates")
+                    },
+                    onClick = onCheckForUpdates,
+                    enabled = !checkingUpdate,
+                    isLoading = checkingUpdate,
+                    leadingIcon = YonsoundIcons.Dual.SystemUpdate,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
             SettingsPillButton(

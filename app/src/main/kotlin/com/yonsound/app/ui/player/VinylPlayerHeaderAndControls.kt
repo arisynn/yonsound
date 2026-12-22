@@ -284,15 +284,14 @@ internal fun VinylPlayerActionPills(
     shortScreen: Boolean,
     isLiked: Boolean,
     likeScale: Float,
-    @Suppress("UNUSED_PARAMETER") infoSelected: Boolean,
+    infoSelected: Boolean,
     colors: BlueMistPlayerColors,
     controlsFade: Modifier,
     onToggleLike: () -> Unit,
     onToggleLyricsPanel: () -> Unit,
     onAddToPlaylist: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onShowTrackInfo: () -> Unit = {},
-    isSessionActive: Boolean = false,
-    onOpenSession: () -> Unit = {}
+    onShowTrackInfo: () -> Unit = {},
+    onShareTrack: (() -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
     AnimatedVisibility(
@@ -389,28 +388,53 @@ internal fun VinylPlayerActionPills(
                         },
                         onClick = onAddToPlaylist
                     )
-                    ActionPillButton(
-                        label = strings.t("Sesi", "Session"),
-                        accessibleLabel = strings.t("Sesi Dengar Bersama", "Listening Session"),
-                        showLabel = showActionLabels,
-                        tightHorizontalPadding = tightLabelPad,
-                        selected = isSessionActive,
-                        pillBg = colors.pillBg,
-                        activeBg = colors.accent.copy(alpha = 0.22f),
-                        contentColor = if (isSessionActive) colors.accent else colors.textPrimary,
-                        modifier = Modifier.weight(1f),
-                        icon = { src ->
-                            PressableDualStateIcon(
-                                icon = YonsoundIcons.Dual.Session,
-                                active = isSessionActive,
-                                interactionSource = src,
-                                contentDescription = if (showActionLabels) null else strings.t("Sesi", "Session"),
-                                tint = if (isSessionActive) colors.accent else colors.textPrimary,
-                                modifier = Modifier.size(if (showActionLabels) 17.dp else 18.dp)
-                            )
-                        },
-                        onClick = onOpenSession
-                    )
+                    if (onShareTrack != null) {
+                        ActionPillButton(
+                            label = strings.share,
+                            accessibleLabel = strings.share,
+                            showLabel = showActionLabels,
+                            tightHorizontalPadding = tightLabelPad,
+                            selected = false,
+                            pillBg = colors.pillBg,
+                            activeBg = colors.accent.copy(alpha = 0.22f),
+                            contentColor = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                            icon = { src ->
+                                PressableDualStateIcon(
+                                    icon = YonsoundIcons.Dual.Share,
+                                    active = false,
+                                    interactionSource = src,
+                                    contentDescription = if (showActionLabels) null else strings.share,
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(if (showActionLabels) 17.dp else 18.dp)
+                                )
+                            },
+                            onClick = onShareTrack
+                        )
+                    } else {
+                        ActionPillButton(
+                            label = strings.t("Info", "Info"),
+                            accessibleLabel = strings.t("Info Lagu", "Track Info"),
+                            showLabel = showActionLabels,
+                            tightHorizontalPadding = tightLabelPad,
+                            selected = infoSelected,
+                            pillBg = colors.pillBg,
+                            activeBg = colors.accent.copy(alpha = 0.22f),
+                            contentColor = if (infoSelected) colors.accent else colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                            icon = { src ->
+                                PressableDualStateIcon(
+                                    icon = YonsoundIcons.Dual.Info,
+                                    active = infoSelected,
+                                    interactionSource = src,
+                                    contentDescription = if (showActionLabels) null else strings.t("Info", "Info"),
+                                    tint = if (infoSelected) colors.accent else colors.textPrimary,
+                                    modifier = Modifier.size(if (showActionLabels) 17.dp else 18.dp)
+                                )
+                            },
+                            onClick = onShowTrackInfo
+                        )
+                    }
                 }
             }
         }

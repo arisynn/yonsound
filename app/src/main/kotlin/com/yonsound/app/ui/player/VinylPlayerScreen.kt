@@ -563,6 +563,7 @@ internal fun VinylNowPlayingScreen(
                 }
 
                 val actions: @Composable () -> Unit = {
+                    val shareableTrackAction = if (!track.isLocal && !flags.activePlaybackIsLocal) onShareTrack else null
                     VinylPlayerActionPills(
                         activePanel = activePanel,
                         widePlayer = widePlayer,
@@ -578,8 +579,7 @@ internal fun VinylNowPlayingScreen(
                         },
                         onAddToPlaylist = onAddToPlaylist,
                         onShowTrackInfo = { handleShowTrackInfo(track) },
-                        isSessionActive = isSessionActive,
-                        onOpenSession = onOpenSession
+                        onShareTrack = shareableTrackAction
                     )
                 }
 

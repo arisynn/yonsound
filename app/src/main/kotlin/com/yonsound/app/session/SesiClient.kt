@@ -147,6 +147,12 @@ internal data class SesiPlaybackSnapshot(
     }
 }
 
+internal enum class SesiBusyAction {
+    NONE,
+    CREATING,
+    JOINING
+}
+
 internal data class SesiState(
     val code: String = "",
     val isActive: Boolean = false,
@@ -155,6 +161,7 @@ internal data class SesiState(
     val hostId: String = "",
     val isConnected: Boolean = false,
     val isBusy: Boolean = false,
+    val busyAction: SesiBusyAction = SesiBusyAction.NONE,
     val errorMessage: String? = null,
     val playback: SesiPlaybackSnapshot? = null,
     val participants: List<SesiParticipant> = emptyList(),
@@ -221,10 +228,12 @@ internal class SesiClient(
         displayName: String,
         initialPlayback: SesiPlaybackSnapshot?
     ): Result<SesiState> {
-        val cleanName = sanitizeDisplayName(displayName).ifBlank { "Host" }
+        val cleanName = sanitizeDisplayName(displayName)
+            .ifBlank { loadDisplayName(context) }
+            .ifBlank { "Host" }
         saveDisplayName(context, cleanName)
         stopBackgroundJobs()
-        _state.update { it.copy(isBusy = true, errorMessage = null) }
+        _state.update { it.copy(isBusy = true, busyAction = SesiBusyAction.CREATING, errorMessage = null) }
 
         val shareableInitial = initialPlayback?.takeIf { isShareableVideoId(it.trackId) }
         val payload = JSONObject().apply {
@@ -235,36 +244,41 @@ internal class SesiClient(
             }
         }
 
-        val response = withContext(Dispatchers.IO) {
-            postJson(SESSION_API_BASE, payload)
-        }
-        return response.fold(
-            onSuccess = { http ->
-                if (http.statusCode !in 200..299) {
-                    val message = extractErrorMessage(http.body, "Gagal membuat sesi (HTTP ${http.statusCode})")
-                    _state.update { it.copy(isBusy = false, errorMessage = message) }
-                    return Result.failure(IllegalStateException(message))
-                }
-                val parsed = parseSessionAuthResponse(
-                    body = http.body,
-                    requestedCode = null,
-                    defaultIsHost = true,
-                    fallbackOffsetMs = http.serverTimeOffsetMs()
-                )
-                if (parsed == null) {
-                    val message = "Respons server sesi tidak valid"
-                    _state.update { it.copy(isBusy = false, errorMessage = message) }
-                    return Result.failure(IllegalStateException(message))
-                }
-                activateSession(parsed)
-                Result.success(_state.value)
-            },
-            onFailure = { error ->
-                val message = error.message?.takeIf { it.isNotBlank() } ?: "Gagal terhubung ke server Sesi"
-                _state.update { it.copy(isBusy = false, errorMessage = message) }
-                Result.failure(error)
+        return try {
+            val response = withContext(Dispatchers.IO) {
+                postJson(SESSION_API_BASE, payload)
             }
-        )
+            response.fold(
+                onSuccess = { http ->
+                    if (http.statusCode !in 200..299) {
+                        val message = extractErrorMessage(http.body, "Gagal membuat sesi (HTTP ${http.statusCode})")
+                        _state.update { it.copy(isBusy = false, busyAction = SesiBusyAction.NONE, errorMessage = message) }
+                        return Result.failure(IllegalStateException(message))
+                    }
+                    val parsed = parseSessionAuthResponse(
+                        body = http.body,
+                        requestedCode = null,
+                        defaultIsHost = true,
+                        fallbackOffsetMs = http.serverTimeOffsetMs()
+                    )
+                    if (parsed == null) {
+                        val message = "Respons server sesi tidak valid"
+                        _state.update { it.copy(isBusy = false, busyAction = SesiBusyAction.NONE, errorMessage = message) }
+                        return Result.failure(IllegalStateException(message))
+                    }
+                    activateSession(parsed)
+                    Result.success(_state.value)
+                },
+                onFailure = { error ->
+                    val message = error.message?.takeIf { it.isNotBlank() } ?: "Gagal terhubung ke server Sesi"
+                    _state.update { it.copy(isBusy = false, busyAction = SesiBusyAction.NONE, errorMessage = message) }
+                    Result.failure(error)
+                }
+            )
+        } catch (ce: CancellationException) {
+            _state.update { if (!it.isActive) it.copy(isBusy = false, busyAction = SesiBusyAction.NONE) else it }
+            throw ce
+        }
     }
 
     suspend fun joinSession(
@@ -277,10 +291,16 @@ internal class SesiClient(
                 _state.update { it.copy(errorMessage = message) }
                 return Result.failure(IllegalArgumentException(message))
             }
-        val cleanName = sanitizeDisplayName(displayName).ifBlank { "Pendengar" }
+        val existing = _state.value
+        if (existing.isActive && existing.code == code) {
+            return Result.success(existing)
+        }
+        val cleanName = sanitizeDisplayName(displayName)
+            .ifBlank { loadDisplayName(context) }
+            .ifBlank { "Pendengar" }
         saveDisplayName(context, cleanName)
         stopBackgroundJobs()
-        _state.update { it.copy(isBusy = true, errorMessage = null) }
+        _state.update { it.copy(isBusy = true, busyAction = SesiBusyAction.JOINING, errorMessage = null) }
 
         val payload = JSONObject().apply {
             put("action", "join")
@@ -288,43 +308,48 @@ internal class SesiClient(
             put("displayName", cleanName)
         }
 
-        val response = withContext(Dispatchers.IO) {
-            postJson(SESSION_API_BASE, payload)
-        }
-        return response.fold(
-            onSuccess = { http ->
-                if (http.statusCode !in 200..299) {
-                    val message = extractErrorMessage(
-                        http.body,
-                        if (http.statusCode == 404) {
-                            "Sesi tidak ditemukan atau sudah berakhir"
-                        } else {
-                            "Gagal bergabung ke sesi (HTTP ${http.statusCode})"
-                        }
-                    )
-                    _state.update { it.copy(isBusy = false, errorMessage = message) }
-                    return Result.failure(IllegalStateException(message))
-                }
-                val parsed = parseSessionAuthResponse(
-                    body = http.body,
-                    requestedCode = code,
-                    defaultIsHost = false,
-                    fallbackOffsetMs = http.serverTimeOffsetMs()
-                )
-                if (parsed == null) {
-                    val message = "Respons server sesi tidak valid"
-                    _state.update { it.copy(isBusy = false, errorMessage = message) }
-                    return Result.failure(IllegalStateException(message))
-                }
-                activateSession(parsed)
-                Result.success(_state.value)
-            },
-            onFailure = { error ->
-                val message = error.message?.takeIf { it.isNotBlank() } ?: "Gagal terhubung ke server Sesi"
-                _state.update { it.copy(isBusy = false, errorMessage = message) }
-                Result.failure(error)
+        return try {
+            val response = withContext(Dispatchers.IO) {
+                postJson(SESSION_API_BASE, payload)
             }
-        )
+            response.fold(
+                onSuccess = { http ->
+                    if (http.statusCode !in 200..299) {
+                        val message = extractErrorMessage(
+                            http.body,
+                            if (http.statusCode == 404) {
+                                "Sesi tidak ditemukan atau sudah berakhir"
+                            } else {
+                                "Gagal bergabung ke sesi (HTTP ${http.statusCode})"
+                            }
+                        )
+                        _state.update { it.copy(isBusy = false, busyAction = SesiBusyAction.NONE, errorMessage = message) }
+                        return Result.failure(IllegalStateException(message))
+                    }
+                    val parsed = parseSessionAuthResponse(
+                        body = http.body,
+                        requestedCode = code,
+                        defaultIsHost = false,
+                        fallbackOffsetMs = http.serverTimeOffsetMs()
+                    )
+                    if (parsed == null) {
+                        val message = "Respons server sesi tidak valid"
+                        _state.update { it.copy(isBusy = false, busyAction = SesiBusyAction.NONE, errorMessage = message) }
+                        return Result.failure(IllegalStateException(message))
+                    }
+                    activateSession(parsed)
+                    Result.success(_state.value)
+                },
+                onFailure = { error ->
+                    val message = error.message?.takeIf { it.isNotBlank() } ?: "Gagal terhubung ke server Sesi"
+                    _state.update { it.copy(isBusy = false, busyAction = SesiBusyAction.NONE, errorMessage = message) }
+                    Result.failure(error)
+                }
+            )
+        } catch (ce: CancellationException) {
+            _state.update { if (!it.isActive) it.copy(isBusy = false, busyAction = SesiBusyAction.NONE) else it }
+            throw ce
+        }
     }
 
     /** Host-only non-blocking throttled playback publisher. Silently skips local-only tracks. */
@@ -409,13 +434,25 @@ internal class SesiClient(
 
     private fun activateSession(parsed: ParsedSessionAuth) {
         memberToken = parsed.memberToken
-        lastDispatchedPlaybackSignature = parsed.state.playback?.dispatchSignature()
+        val initialPlayback = parsed.state.playback
+        lastDispatchedPlaybackSignature = initialPlayback?.dispatchSignature()
         synchronized(nodeLock) {
             rtdbNode = parsed.initialNode ?: JSONObject()
         }
-        _state.value = parsed.state.copy(isActive = true, isBusy = false, errorMessage = null)
+        _state.value = parsed.state.copy(
+            isActive = true,
+            isBusy = false,
+            busyAction = SesiBusyAction.NONE,
+            errorMessage = null
+        )
         startSseListener(parsed.state.code)
         startHeartbeatLoop(parsed.state.code)
+        // Immediately sync joining listeners to the host's currently playing track & position.
+        if (!parsed.state.isHost && initialPlayback != null) {
+            scope.launch(Dispatchers.Main.immediate) {
+                onRemotePlaybackChanged?.invoke(initialPlayback)
+            }
+        }
     }
 
     private fun stopBackgroundJobs() {
@@ -604,7 +641,9 @@ internal class SesiClient(
             val sig = remotePlayback.dispatchSignature()
             if (sig != lastDispatchedPlaybackSignature) {
                 lastDispatchedPlaybackSignature = sig
-                onRemotePlaybackChanged?.invoke(remotePlayback)
+                scope.launch(Dispatchers.Main.immediate) {
+                    onRemotePlaybackChanged?.invoke(remotePlayback)
+                }
             }
         }
     }
@@ -619,7 +658,9 @@ internal class SesiClient(
         }
         _state.value = SesiState()
         if (wasActive && notifyCallback) {
-            onSessionClosed?.invoke()
+            scope.launch(Dispatchers.Main.immediate) {
+                onSessionClosed?.invoke()
+            }
         }
     }
 
@@ -633,7 +674,7 @@ internal class SesiClient(
         body: JSONObject,
         connectTimeoutMs: Int = HTTP_CONNECT_TIMEOUT_MS,
         readTimeoutMs: Int = HTTP_READ_TIMEOUT_MS
-    ): Result<HttpResponse> = runCatching {
+    ): Result<HttpResponse> = try {
         val payloadBytes = body.toString().toByteArray(StandardCharsets.UTF_8)
         val reqSentMs = System.currentTimeMillis()
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -652,15 +693,21 @@ internal class SesiClient(
             val stream = if (statusCode in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
             val respReceivedMs = System.currentTimeMillis()
-            HttpResponse(
-                statusCode = statusCode,
-                body = text,
-                reqSentMs = reqSentMs,
-                respReceivedMs = respReceivedMs
+            Result.success(
+                HttpResponse(
+                    statusCode = statusCode,
+                    body = text,
+                    reqSentMs = reqSentMs,
+                    respReceivedMs = respReceivedMs
+                )
             )
         } finally {
             runCatching { conn.disconnect() }
         }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     private data class HttpResponse(

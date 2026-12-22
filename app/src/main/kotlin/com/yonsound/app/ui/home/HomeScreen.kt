@@ -535,6 +535,9 @@ internal fun HomeScreen(
     activeTrackId: String?,
     likedIds: Set<String>,
     onOpenSettings: () -> Unit,
+    isSessionActive: Boolean = false,
+    sessionParticipantCount: Int = 0,
+    onOpenSession: () -> Unit = {},
     onOpenAlbum: (AlbumItem) -> Unit,
     onOpenMix: (SmartMix) -> Unit,
     onOpenPinnedPlaylist: (String) -> Unit,
@@ -589,25 +592,96 @@ internal fun HomeScreen(
                         width = if (layout.isCompactHeight) 114.dp else 130.dp,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (!layout.useNavigationRail) {
-                        val homeSettingsInteraction = remember { MutableInteractionSource() }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val homeSesiInteraction = remember { MutableInteractionSource() }
                         PastelClickableSurface(
-                            onClick = onOpenSettings,
-                            interactionSource = homeSettingsInteraction,
+                            onClick = onOpenSession,
+                            interactionSource = homeSesiInteraction,
                             shape = CircleShape,
-                            color = palette.fillBase,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            border = BorderStroke(0.95.dp, palette.borderColor),
+                            color = if (isSessionActive) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                palette.fillBase
+                            },
+                            contentColor = if (isSessionActive) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            border = BorderStroke(
+                                0.95.dp,
+                                if (isSessionActive) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
+                                } else {
+                                    palette.borderColor
+                                }
+                            ),
                             pressedScale = 0.89f,
                             hapticOnTap = true,
-                            modifier = Modifier.size(38.dp)
+                            modifier = if (isSessionActive) {
+                                Modifier.height(38.dp)
+                            } else {
+                                Modifier.size(38.dp)
+                            }
                         ) {
-                            PressableDualStateIcon(
-                                icon = YonsoundIcons.Dual.Settings,
+                            if (isSessionActive) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF34A853))
+                                    )
+                                    PressableDualStateIcon(
+                                        icon = YonsoundIcons.Dual.Session,
+                                        active = true,
+                                        interactionSource = homeSesiInteraction,
+                                        contentDescription = strings.t("Sesi", "Session"),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Text(
+                                        text = "${sessionParticipantCount.coerceAtLeast(1)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else {
+                                PressableDualStateIcon(
+                                    icon = YonsoundIcons.Dual.Session,
+                                    active = false,
+                                    interactionSource = homeSesiInteraction,
+                                    contentDescription = strings.t("Sesi", "Session"),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        if (!layout.useNavigationRail) {
+                            val homeSettingsInteraction = remember { MutableInteractionSource() }
+                            PastelClickableSurface(
+                                onClick = onOpenSettings,
                                 interactionSource = homeSettingsInteraction,
-                                contentDescription = strings.settings,
-                                modifier = Modifier.size(19.dp)
-                            )
+                                shape = CircleShape,
+                                color = palette.fillBase,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                border = BorderStroke(0.95.dp, palette.borderColor),
+                                pressedScale = 0.89f,
+                                hapticOnTap = true,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                PressableDualStateIcon(
+                                    icon = YonsoundIcons.Dual.Settings,
+                                    interactionSource = homeSettingsInteraction,
+                                    contentDescription = strings.settings,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
                 }

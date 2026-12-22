@@ -174,7 +174,9 @@ internal fun rememberDockCollapseState(
 internal fun YonsoundNavigationRail(
     currentTab: YonsoundTab,
     showSettingsPage: Boolean,
+    isSessionActive: Boolean = false,
     onSelectTab: (YonsoundTab) -> Unit,
+    onOpenSession: () -> Unit = {},
     onSelectSettings: () -> Unit
 ) {
     val strings = LocalYonsoundStrings.current
@@ -215,6 +217,27 @@ internal fun YonsoundNavigationRail(
             )
         }
         Spacer(Modifier.weight(1f))
+        val sessionRailInteraction = remember { MutableInteractionSource() }
+        NavigationRailItem(
+            selected = isSessionActive,
+            onClick = onOpenSession,
+            interactionSource = sessionRailInteraction,
+            icon = {
+                PressableDualStateIcon(
+                    icon = YonsoundIcons.Dual.Session,
+                    active = isSessionActive,
+                    interactionSource = sessionRailInteraction,
+                    contentDescription = strings.t("Sesi", "Session"),
+                    modifier = Modifier.size(20.dp)
+                )
+            },
+            label = {
+                ProvideClampedFontScale(1.1f) {
+                    Text(strings.t("Sesi", "Session"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            colors = colors
+        )
         val settingsRailInteraction = remember { MutableInteractionSource() }
         NavigationRailItem(
             selected = showSettingsPage,

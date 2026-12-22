@@ -47,6 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yonsound.app.state.PlayerViewModel
+import com.yonsound.app.state.VerificationPromptState
+import androidx.compose.material3.OutlinedButton
 import android.content.Intent
 import android.net.Uri
 import com.yonsound.app.session.SesiClient
@@ -114,6 +116,8 @@ internal fun YonsoundAppOverlays(
     showSesiSheet: Boolean = false,
     onShowSesiSheetChange: (Boolean) -> Unit = {},
     diagnosticTarget: PlaybackDiagnosticInfo? = null,
+    verificationPrompt: VerificationPromptState? = null,
+    onOpenProxySettings: () -> Unit = {},
     sharedPlaylistDeepLinkId: String? = null,
     onDismissSharedPlaylistPreview: () -> Unit = {}
 ) {
@@ -509,6 +513,108 @@ internal fun YonsoundAppOverlays(
                 }
             }
         )
+    }
+
+    // Friendly Verification / Account Session Notice Dialog (never auto-redirects to YouTube WebView)
+    verificationPrompt?.let { prompt ->
+        YonsoundGlassDialog(onDismissRequest = viewModel::dismissVerificationPrompt) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = YonsoundIcons.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (prompt.isSessionExpired) {
+                            strings.t("Sesi akun berakhir", "Session expired")
+                        } else {
+                            strings.t("Perlu verifikasi", "Verification needed")
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = if (prompt.isSessionExpired) {
+                        strings.t(
+                            "Sesi akunmu sudah berakhir. Masuk ulang jika ingin memutar dengan akun, atau lanjut tanpa login.",
+                            "Your account session expired. Sign in again to keep using your account, or continue without signing in."
+                        )
+                    } else {
+                        strings.t(
+                            "Jalur anonim sedang diminta verifikasi oleh sumber streaming. Kamu bisa masuk akun atau atur proxy untuk melanjutkan.",
+                            "The streaming source requested verification on the anonymous route. You can sign in or configure a proxy to continue."
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            viewModel.dismissVerificationPrompt()
+                            uiState.showYtLoginDialog = true
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = strings.t("Masuk Akun", "Sign In"),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.dismissVerificationPrompt()
+                                onOpenProxySettings()
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = strings.t("Atur Proxy", "Proxy"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        TextButton(
+                            onClick = viewModel::dismissVerificationPrompt,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = strings.t("Nanti", "Later"),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Deep-link Shared Playlist Preview Dialog (/p/<id>)

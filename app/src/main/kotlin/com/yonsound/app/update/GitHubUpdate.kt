@@ -864,8 +864,8 @@ internal fun OptionalUpdateDialog(
                     )
                     Text(
                         text = strings.t(
-                            "YonSound v$versionLabel siap diunduh.",
-                            "YonSound v$versionLabel is ready to download."
+                            "YonSound v$versionLabel tersedia · disarankan jika pemutaran bermasalah.",
+                            "YonSound v$versionLabel available · recommended if playback has issues."
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
