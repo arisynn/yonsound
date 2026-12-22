@@ -3,6 +3,7 @@
 package com.yonsound.app.ui.library
 
 import androidx.activity.compose.BackHandler
+import com.yonsound.engine.core.withArtworkSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -643,7 +644,7 @@ internal fun FolderDetailScreen(
                                     ) {
                                         if (!artworkUrl.isNullOrBlank()) {
                                             AsyncImage(
-                                                model = artworkUrl,
+                                                model = artworkUrl.withArtworkSize(180),
                                                 contentDescription = displayTitle,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
@@ -1270,7 +1271,7 @@ private fun FolderPickerRow(
                 ) {
                     if (!artworkUrl.isNullOrBlank()) {
                         AsyncImage(
-                            model = artworkUrl,
+                            model = artworkUrl.withArtworkSize(180),
                             contentDescription = title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

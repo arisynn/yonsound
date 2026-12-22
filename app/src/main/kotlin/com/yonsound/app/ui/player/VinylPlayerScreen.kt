@@ -114,6 +114,7 @@ import com.yonsound.engine.api.PlaybackState
 import com.yonsound.engine.api.PlaybackStatus
 import com.yonsound.engine.api.QueueMoodChip
 import com.yonsound.engine.api.RadioMood
+import com.yonsound.engine.api.StreamRouteOption
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.lyrics.LyricsClient
 import com.yonsound.engine.lyrics.TrackLyrics
@@ -159,7 +160,11 @@ internal fun VinylNowPlayingScreen(
     onOpenSession: () -> Unit = {},
     isSessionActive: Boolean = false,
     onRefreshStream: (() -> Unit)? = null,
-    onShareTrack: (() -> Unit)? = null
+    onShareTrack: (() -> Unit)? = null,
+    streamRouteOptions: List<StreamRouteOption> = emptyList(),
+    isProbingStreamRoutes: Boolean = false,
+    onLoadStreamRoutes: ((Boolean) -> Unit)? = null,
+    onSelectStreamRoute: ((String) -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
     val haptics = LocalHapticFeedback.current
@@ -927,6 +932,10 @@ internal fun VinylNowPlayingScreen(
                     usedProxy = if (isCurrentTrack) flags.routeHealth.lastStreamUsedProxy else null,
                     onRefreshStream = if (isCurrentTrack && !infoIsLocal) onRefreshStream else null,
                     onShareTrack = if (isCurrentTrack) onShareTrack else null,
+                    streamRouteOptions = if (isCurrentTrack && !infoIsLocal) streamRouteOptions else emptyList(),
+                    isProbingStreamRoutes = if (isCurrentTrack && !infoIsLocal) isProbingStreamRoutes else false,
+                    onLoadStreamRoutes = if (isCurrentTrack && !infoIsLocal) onLoadStreamRoutes else null,
+                    onSelectStreamRoute = if (isCurrentTrack && !infoIsLocal) onSelectStreamRoute else null,
                     onOpenArtist = { selectedArtist ->
                         localInfoTrack = null
                         handleArtistTap(selectedArtist, infoTrack.thumbnailUrl)
@@ -1062,7 +1071,8 @@ private fun VinylBackdropRefractionLayer(
                         .fillMaxSize()
                         .scale(1.34f)
                         .blur(48.dp),
-                    cornerRadius = 0.dp
+                    cornerRadius = 0.dp,
+                    decodeSizePx = 180
                 )
             }
             Box(

@@ -23,8 +23,8 @@ import java.util.Locale
 import kotlin.math.min
 
 /**
- * Local Overtone-style smart mix builders (`Favorit Lama`, `Sedang Sering Diputar`,
- * `Koleksi Mendalam`) and the 4-stage Troi exploration pipeline for [SmartMixCurator].
+ * Local YonSound smart mix builders (`Favorit Lama`, `Sedang Sering Diputar`,
+ * `Koleksi Mendalam`) and the 4-stage YonSound exploration mix pipeline for [SmartMixCurator].
  *
  * Invariant: Pure JVM (compiled directly by both Android and `desktop` modules).
  */
@@ -272,9 +272,9 @@ internal object SmartMixLocalBuilders {
         val tastePool = (library.likedTracks + library.recentTracks).distinctBy { it.id }
         val recentIds = library.recentTracks.take(15).mapTo(HashSet()) { it.id }
 
-        val tracks = runTroiPipeline(
+        val tracks = runMixPipeline(
             candidates = candidates,
-            context = SmartMixCurator.TroiContext(
+            context = SmartMixCurator.YonsoundMixContext(
                 seeds = topSeeds,
                 tasteTracks = tastePool,
                 likedArtistKeys = likedArtistKeys,
@@ -298,9 +298,9 @@ internal object SmartMixLocalBuilders {
         )
     }
 
-    fun runTroiPipeline(
+    fun runMixPipeline(
         candidates: List<TrackItem>,
-        context: SmartMixCurator.TroiContext,
+        context: SmartMixCurator.YonsoundMixContext,
         maxPerArtist: Int = 2,
         limit: Int = 12
     ): List<TrackItem> {

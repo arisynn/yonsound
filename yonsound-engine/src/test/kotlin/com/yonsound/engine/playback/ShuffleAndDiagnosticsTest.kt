@@ -78,11 +78,14 @@ class ShuffleAndDiagnosticsTest {
     fun streamLabelsBrandEveryInternalClientAndNeverLeakRawNames() {
         val expected = mapOf(
             "VISIONOS" to "YonSound OS",
+            "IOS_PRODUCER" to "YonSound Studio",
+            "TV_SAMSUNG" to "YonSound TV",
             "ANDROID_VR" to "YonSound VR",
             "ANDROID_KIDS" to "YonSound Kids",
             "IOS_KIDS" to "YonSound Kids iOS",
             "TV_ANON" to "YonSound TV",
-            "TV_AUTH" to "YonSound TV",
+            "TV_AUTH" to "YonSound TV (Akun)",
+            "WEB_REMIX_AUTH" to "YonSound Music (Akun)",
             "IOS" to "YonSound iOS",
             "WEB_EMBEDDED" to "YonSound Embed",
             "MWEB" to "YonSound Mobile",

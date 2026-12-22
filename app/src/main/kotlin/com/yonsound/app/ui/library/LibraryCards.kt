@@ -1,6 +1,7 @@
 package com.yonsound.app.ui.library
 
 import com.yonsound.app.ui.components.TrackArtwork
+import com.yonsound.engine.core.withArtworkSize
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.PastelClickableSurface
 import com.yonsound.app.ui.theme.PressableDualStateIcon
@@ -203,7 +204,7 @@ internal fun LibraryArtistStripTile(
                 ) {
                     if (!entry.artist.thumbnailUrl.isNullOrBlank()) {
                         AsyncImage(
-                            model = entry.artist.thumbnailUrl,
+                            model = entry.artist.thumbnailUrl.withArtworkSize(180),
                             contentDescription = entry.artist.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -285,7 +286,7 @@ internal fun LibraryArtistGridCard(
                 ) {
                     if (!entry.artist.thumbnailUrl.isNullOrBlank()) {
                         AsyncImage(
-                            model = entry.artist.thumbnailUrl,
+                            model = entry.artist.thumbnailUrl.withArtworkSize(180),
                             contentDescription = entry.artist.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

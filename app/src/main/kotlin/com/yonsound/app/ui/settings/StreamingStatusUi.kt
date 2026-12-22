@@ -58,15 +58,19 @@ internal fun formatYonsoundStreamLabel(rawId: String): String {
     val key = rawId.trim().uppercase(Locale.ROOT)
     return when {
         key == "VISIONOS" -> "YonSound OS"
+        key == "IOS_PRODUCER" -> "YonSound Studio"
+        key == "TV_SAMSUNG" -> "YonSound TV"
+        key == "TV_AUTH" -> "YonSound TV (Akun)"
+        key == "TV_ANON" || key == "TVHTML5" || key == "TV" -> "YonSound TV"
+        key == "WEB_REMIX_AUTH" -> "YonSound Music (Akun)"
         key == "ANDROID_VR" -> "YonSound VR"
         key == "ANDROID_KIDS" -> "YonSound Kids"
         key == "IOS_KIDS" -> "YonSound Kids iOS"
-        key == "TV_ANON" || key == "TV_AUTH" -> "YonSound TV"
-        key == "IOS" -> "YonSound iOS"
-        key == "WEB_EMBEDDED" -> "YonSound Embed"
+        key == "IOS" || key == "IOS_MUSIC" -> "YonSound iOS"
+        key == "WEB_EMBEDDED" || key == "WEB_EMBEDDED_PLAYER" -> "YonSound Embed"
         key == "MWEB" -> "YonSound Mobile"
         key == "LOCAL" || key == "LOCAL_FALLBACK" -> "YonSound Lokal"
-        key == "OFFLINE_DOWNLOAD" -> "YonSound Offline"
+        key == "OFFLINE_DOWNLOAD" || key == "OFFLINE" -> "YonSound Offline"
         key == "PRIMARY_STREAM" -> "YonSound Stream"
         key.startsWith("SECONDARY") -> "YonSound Cadangan"
         else -> "YonSound Stream"
@@ -185,6 +189,7 @@ internal fun StreamingStatusCard(
     onRefreshRoutes: () -> Unit,
     onUpdateSettings: (StreamingSettings) -> Unit,
     onBuildDiagnosticsText: () -> String,
+    isRefreshingRoutes: Boolean = false,
     embeddedInGroup: Boolean = false
 ) {
     val strings = LocalYonsoundStrings.current
@@ -271,8 +276,13 @@ internal fun StreamingStatusCard(
                     )
                 }
                 SettingsPillButton(
-                    text = strings.t("Segarkan", "Refresh"),
+                    text = if (isRefreshingRoutes) {
+                        strings.t("Memeriksa…", "Checking…")
+                    } else {
+                        strings.t("Segarkan", "Refresh")
+                    },
                     onClick = onRefreshRoutes,
+                    isLoading = isRefreshingRoutes,
                     primary = true
                 )
             }
@@ -318,6 +328,7 @@ internal fun StreamingStatusCard(
             onRefreshRoutes = onRefreshRoutes,
             onUpdateSettings = onUpdateSettings,
             onBuildDiagnosticsText = onBuildDiagnosticsText,
+            isRefreshingRoutes = isRefreshingRoutes,
             onDismiss = { showSheet = false }
         )
     }
@@ -332,6 +343,7 @@ internal fun StreamingGuideAndDetailsDialog(
     onRefreshRoutes: () -> Unit,
     onUpdateSettings: (StreamingSettings) -> Unit,
     onBuildDiagnosticsText: () -> String,
+    isRefreshingRoutes: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val strings = LocalYonsoundStrings.current
@@ -658,8 +670,13 @@ internal fun StreamingGuideAndDetailsDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SettingsPillButton(
-                    text = strings.t("Segarkan Jalur", "Refresh Routes"),
+                    text = if (isRefreshingRoutes) {
+                        strings.t("Memeriksa jalur…", "Checking routes…")
+                    } else {
+                        strings.t("Segarkan Jalur", "Refresh Routes")
+                    },
                     onClick = onRefreshRoutes,
+                    isLoading = isRefreshingRoutes,
                     primary = true
                 )
                 TextButton(onClick = onDismiss) {

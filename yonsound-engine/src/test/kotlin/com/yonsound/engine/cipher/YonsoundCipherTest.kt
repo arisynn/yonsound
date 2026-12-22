@@ -179,6 +179,47 @@ class YonsoundCipherTest {
     }
 
     @Test
+    fun `partial player uses short 2-minute TTL and merges healthy component from lastKnownGood`() {
+        var now = 1_000_000L
+        var baseJsCalls = 0
+        val partialJs = samplePlayerJs.replace("decSig = function(a)", "unused = function(a, z)")
+            .replace("a = a.split(\"\");\n    ab.s2", "z = 1;\n    ab.s2")
+        val lkg = YonsoundPlayerCipher.Snapshot(
+            id = "deadbeef",
+            signatureTimestamp = 20123,
+            signature = YonsoundScriptParser.extractSignature(samplePlayerJs),
+            throttling = YonsoundScriptParser.extractThrottling(samplePlayerJs)
+        )
+        val cipher = YonsoundPlayerCipher(
+            fetcher = { url, _ ->
+                if (url.contains("iframe_api")) {
+                    "/s/player/a1b2c3d4/"
+                } else {
+                    baseJsCalls++
+                    if (baseJsCalls == 1) partialJs else samplePlayerJs
+                }
+            },
+            lastKnownGood = lkg,
+            clockMs = { now }
+        )
+
+        // First fetch has broken signature -> merges healthy signature from lastKnownGood
+        assertEquals(20123, cipher.signatureTimestamp("dQw4w9WgXcQ"))
+        assertEquals("dcba", cipher.deobfuscateSignature("dQw4w9WgXcQ", "xabcd"))
+        assertEquals(1, baseJsCalls)
+
+        // Within 2 minutes, does not re-download
+        now += 60_000L
+        assertEquals("dcba", cipher.deobfuscateSignature("dQw4w9WgXcQ", "xabcd"))
+        assertEquals(1, baseJsCalls)
+
+        // After 2 minutes (NOT 30 minutes), partial player expires and downloads fresh complete base.js
+        now += 2 * 60_000L
+        assertEquals("dcba", cipher.deobfuscateSignature("dQw4w9WgXcQ", "xabcd"))
+        assertEquals(2, baseJsCalls)
+    }
+
+    @Test
     fun `rhino safe scope blocks access to Java classes`() {
         var failed = false
         try {

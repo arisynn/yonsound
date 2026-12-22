@@ -514,7 +514,7 @@ class SmartSearchAndHomeTest {
     }
 
     // =========================================================================
-    // 4. SmartMixCurator Overtone Local Mixes & Troi Pipeline Tests
+    // 4. SmartMixCurator Local Mixes & YonSound Mix Pipeline Tests
     // =========================================================================
 
     @Test

@@ -1,6 +1,7 @@
 package com.yonsound.app.ui.detail
 
 import com.yonsound.app.state.ArtistCatalogState
+import com.yonsound.engine.core.withArtworkSize
 import com.yonsound.app.ui.components.CatalogMessage
 import com.yonsound.app.ui.components.DetailStickyCollapsibleHeader
 import com.yonsound.app.ui.components.GroupedTrackRow
@@ -208,7 +209,7 @@ internal fun RedesignedArtistDetailScreen(
             ) {
                 if (!bannerUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = bannerUrl,
+                        model = bannerUrl.withArtworkSize(544),
                         contentDescription = catalog.artist.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

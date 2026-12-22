@@ -11,8 +11,8 @@ import com.yonsound.engine.catalog.MusicSourceProvider
 import com.yonsound.queue.DefaultQueueRecommendationEngine
 import com.yonsound.queue.ListenBrainzProvider
 import com.yonsound.queue.ListeningSignal
-import com.yonsound.queue.MetrolistAutomixProvider
-import com.yonsound.queue.NavidromeTasteReranker
+import com.yonsound.queue.YonsoundAutomixProvider
+import com.yonsound.queue.YonsoundTasteReranker
 import com.yonsound.queue.QueueMoodMode
 import com.yonsound.queue.QueueMoodOption
 import com.yonsound.queue.QueueRecommendationEngine
@@ -148,10 +148,10 @@ internal object YonsoundQueueAdapter {
 
     /**
      * Wires the default `:yonsound-queue` engine:
-     * 1. [MetrolistAutomixProvider] backed by [YonsoundNextFeed] (primary, priority 100)
-     * 2. [ListenBrainzProvider] backed by [MusicSourceProvider.searchTracks] (discovery, priority 50)
+     * 1. [YonsoundAutomixProvider] backed by [YonsoundNextFeed] (primary, priority 100)
+     * 2. [ListenBrainzProvider] backed by [MusicSourceProvider.searchTracks] (lazy discovery, priority 50)
      * 3. Mood-aware [MusicSourceProvider.getRadioTracks] fallback if native radio is exhausted
-     * 4. [NavidromeTasteReranker] local post-ranking layer
+     * 4. [YonsoundTasteReranker] local post-ranking layer
      */
     fun createQueueEngine(
         sourceProvider: MusicSourceProvider,
@@ -162,7 +162,7 @@ internal object YonsoundQueueAdapter {
             onResponseCookies = onResponseCookies
         )
     ): QueueRecommendationEngine {
-        val metrolistProvider = MetrolistAutomixProvider(nextClient) { videoId, mode ->
+        val automixProvider = YonsoundAutomixProvider(nextClient) { videoId, mode ->
             sourceProvider.getRadioTracks(videoId, limit = 24, mood = mode.toRadioMood())
                 .map { it.toQueueTrack("source_radio_fallback") }
         }
@@ -176,8 +176,8 @@ internal object YonsoundQueueAdapter {
         )
 
         return DefaultQueueRecommendationEngine(
-            providers = listOf(metrolistProvider, listenBrainzProvider),
-            reranker = NavidromeTasteReranker()
+            providers = listOf(automixProvider, listenBrainzProvider),
+            reranker = YonsoundTasteReranker()
         )
     }
 }

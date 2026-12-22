@@ -4,6 +4,7 @@ import com.yonsound.engine.api.AudioQuality
 import com.yonsound.engine.api.DiagnosticOperation
 import com.yonsound.engine.api.IdentityStage
 import com.yonsound.engine.api.ResolvedStream
+import com.yonsound.engine.api.StreamRouteStatus
 import com.yonsound.engine.api.YouTubeClient
 import com.yonsound.engine.api.YouTubeClientConfig
 import com.yonsound.engine.cipher.YonsoundCipher
@@ -32,11 +33,16 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Profil klien player bawaan YonSound.
+ * Profil klien player bawaan YonSound (sistem 2 peringkat: Anonim → Akun).
  *
- * Urutan enum (F7): semua klien anonim (`VISIONOS` → `ANDROID_VR` → `ANDROID_KIDS` → `IOS_KIDS` → `TV_ANON` → `IOS` → `WEB_EMBEDDED` → `MWEB`)
- * dicoba lebih dulu sebelum klien akun (`TV_AUTH`) agar sesi akun hanya dipakai sebagai cadangan terakhir.
- * Semua versi dan User-Agent diambil dari sumber tunggal [YonsoundClientVersions] (F5).
+ * Urutan aktif default:
+ *   `VISIONOS` → `IOS_PRODUCER` → `TV_SAMSUNG` → `WEB_EMBEDDED` → `MWEB` →
+ *   `ANDROID_KIDS` → `IOS_KIDS` → `TV_AUTH` → `WEB_REMIX_AUTH`
+ *
+ * Aturan keamanan akun mutlak:
+ *   Semua klien akun (`requiresAuth == true`: `TV_AUTH`, `WEB_REMIX_AUTH`) selalu berada di belakang
+ *   seluruh klien anonim, selalu lewat koneksi langsung (tidak pernah lewat proxy), dan tidak pernah
+ *   menerima `X-Goog-Visitor-Id` anonim saat `auth.visitorData == null`.
  */
 internal enum class YonsoundStreamClient(
     val configKey: YouTubeClient,
@@ -45,7 +51,7 @@ internal enum class YonsoundStreamClient(
     val userAgent: String,
     val endpointHost: String,
     val clientNameId: Int,
-    /** Mengirim cookie akun (hanya TV_AUTH; selalu langsung tanpa proxy). */
+    /** Mengirim cookie akun (`TV_AUTH`, `WEB_REMIX_AUTH`); selalu koneksi langsung tanpa proxy. */
     val requiresAuth: Boolean = false,
     /** Memakai deobfuskasi signature/n dari player JS via [YonsoundCipher]. */
     val usesCipher: Boolean = false,
@@ -55,7 +61,11 @@ internal enum class YonsoundStreamClient(
     val deviceModel: String? = null,
     val osName: String? = null,
     val osVersion: String? = null,
-    val androidSdkVersion: Int? = null
+    val androidSdkVersion: Int? = null,
+    /** Origin untuk penandatanganan SAPISIDHASH saat [requiresAuth] aktif. */
+    val authOrigin: String? = null,
+    /** False untuk profil lama yang dideprioritaskan (SABR-only / butuh PO-Token). */
+    val activeByDefault: Boolean = true
 ) {
     VISIONOS(
         configKey = YouTubeClient.VISIONOS,
@@ -69,65 +79,32 @@ internal enum class YonsoundStreamClient(
         osName = "visionOS",
         osVersion = "26.5.23O471"
     ),
-    ANDROID_VR(
-        configKey = YouTubeClient.ANDROID_VR,
-        clientName = "ANDROID_VR",
-        clientVersion = YonsoundClientVersions.ANDROID_VR_VERSION,
-        userAgent = YonsoundClientVersions.ANDROID_VR_USER_AGENT,
+    /** Klien iOS Producer tanpa cipher & tanpa PO-Token; mendukung reguler & Made for Kids (AAC 128k). */
+    IOS_PRODUCER(
+        configKey = YouTubeClient.IOS_PRODUCER,
+        clientName = "IOS_PRODUCER",
+        clientVersion = YonsoundClientVersions.IOS_PRODUCER_VERSION,
+        userAgent = YonsoundClientVersions.IOS_PRODUCER_USER_AGENT,
         endpointHost = "https://youtubei.googleapis.com",
-        clientNameId = 28,
-        deviceMake = "Oculus",
-        deviceModel = "Quest 3",
-        osName = "Android",
-        osVersion = "12L",
-        androidSdkVersion = 32
-    ),
-    /** Klien YouTube Kids Android tanpa cookie & non-cipher (memutar lagu Made for Kids tanpa 403/PO-token). */
-    ANDROID_KIDS(
-        configKey = YouTubeClient.ANDROID_KIDS,
-        clientName = "ANDROID_KIDS",
-        clientVersion = YonsoundClientVersions.ANDROID_KIDS_VERSION,
-        userAgent = YonsoundClientVersions.ANDROID_KIDS_USER_AGENT,
-        endpointHost = "https://youtubei.googleapis.com",
-        clientNameId = 18,
-        osName = "Android",
-        osVersion = "14",
-        androidSdkVersion = 34
-    ),
-    /** Cadangan YouTube Kids iOS tanpa cookie & non-cipher. */
-    IOS_KIDS(
-        configKey = YouTubeClient.IOS_KIDS,
-        clientName = "IOS_KIDS",
-        clientVersion = YonsoundClientVersions.IOS_KIDS_VERSION,
-        userAgent = YonsoundClientVersions.IOS_KIDS_USER_AGENT,
-        endpointHost = "https://youtubei.googleapis.com",
-        clientNameId = 19,
+        clientNameId = 92,
         deviceMake = "Apple",
         deviceModel = "iPhone16,2",
-        osName = "iPhone",
+        osName = "iOS",
         osVersion = "18.3.2.22D82"
     ),
-    /** TVHTML5 tanpa cookie: cadangan anonim setelah klien non-cipher. */
-    TV_ANON(
-        configKey = YouTubeClient.TV_ANON,
+    /** TVHTML5 versi 5.x (Samsung Tizen) tanpa cookie: menggantikan TV_ANON 7.x yang SABR-only. */
+    TV_SAMSUNG(
+        configKey = YouTubeClient.TV_SAMSUNG,
         clientName = "TVHTML5",
-        clientVersion = YonsoundClientVersions.TV_AUTH_VERSION,
-        userAgent = YonsoundClientVersions.TV_AUTH_USER_AGENT,
+        clientVersion = YonsoundClientVersions.TV_DOWNGRADED_VERSION,
+        userAgent = YonsoundClientVersions.TV_SAMSUNG_USER_AGENT,
         endpointHost = "https://www.youtube.com",
         clientNameId = 7,
-        usesCipher = true
-    ),
-    IOS(
-        configKey = YouTubeClient.IOS,
-        clientName = "IOS",
-        clientVersion = YonsoundClientVersions.IOS_VERSION,
-        userAgent = YonsoundClientVersions.IOS_USER_AGENT,
-        endpointHost = "https://youtubei.googleapis.com",
-        clientNameId = 5,
-        deviceMake = "Apple",
-        deviceModel = "iPhone16,2",
-        osName = "iPhone",
-        osVersion = "18.3.2.22D82"
+        usesCipher = true,
+        deviceMake = "Samsung",
+        deviceModel = "UKS9800",
+        osName = "Tizen",
+        osVersion = "2.4.0"
     ),
     WEB_EMBEDDED(
         configKey = YouTubeClient.WEB_EMBEDDED,
@@ -148,6 +125,32 @@ internal enum class YonsoundStreamClient(
         clientNameId = 2,
         usesCipher = true
     ),
+    /** Cadangan khusus Made for Kids Android tanpa cookie & non-cipher. */
+    ANDROID_KIDS(
+        configKey = YouTubeClient.ANDROID_KIDS,
+        clientName = "ANDROID_KIDS",
+        clientVersion = YonsoundClientVersions.ANDROID_KIDS_VERSION,
+        userAgent = YonsoundClientVersions.ANDROID_KIDS_USER_AGENT,
+        endpointHost = "https://youtubei.googleapis.com",
+        clientNameId = 18,
+        osName = "Android",
+        osVersion = "14",
+        androidSdkVersion = 34
+    ),
+    /** Cadangan khusus Made for Kids iOS tanpa cookie & non-cipher. */
+    IOS_KIDS(
+        configKey = YouTubeClient.IOS_KIDS,
+        clientName = "IOS_KIDS",
+        clientVersion = YonsoundClientVersions.IOS_KIDS_VERSION,
+        userAgent = YonsoundClientVersions.IOS_KIDS_USER_AGENT,
+        endpointHost = "https://youtubei.googleapis.com",
+        clientNameId = 19,
+        deviceMake = "Apple",
+        deviceModel = "iPhone16,2",
+        osName = "iPhone",
+        osVersion = "18.3.2.22D82"
+    ),
+    /** Klien akun #1: TVHTML5 5.20260707 (Cobalt), koneksi langsung saja. */
     TV_AUTH(
         configKey = YouTubeClient.TV_AUTH,
         clientName = "TVHTML5",
@@ -156,8 +159,70 @@ internal enum class YonsoundStreamClient(
         endpointHost = "https://www.youtube.com",
         clientNameId = 7,
         requiresAuth = true,
-        usesCipher = true
-    )
+        usesCipher = true,
+        authOrigin = "https://www.youtube.com"
+    ),
+    /** Klien akun #2: WEB_REMIX (music.youtube.com + SAPISIDHASH/1P/3P), koneksi langsung saja. */
+    WEB_REMIX_AUTH(
+        configKey = YouTubeClient.WEB_REMIX_AUTH,
+        clientName = "WEB_REMIX",
+        clientVersion = YonsoundClientVersions.WEB_REMIX_AUTH_VERSION,
+        userAgent = YonsoundClientVersions.WEB_REMIX_AUTH_USER_AGENT,
+        endpointHost = "https://music.youtube.com",
+        clientNameId = 67,
+        requiresAuth = true,
+        usesCipher = true,
+        authOrigin = YonsoundAuthSigner.YTM_ORIGIN
+    ),
+    /** Dideprioritaskan (butuh GVS PO-Token); dipertahankan untuk kompatibilitas konfigurasi. */
+    ANDROID_VR(
+        configKey = YouTubeClient.ANDROID_VR,
+        clientName = "ANDROID_VR",
+        clientVersion = YonsoundClientVersions.ANDROID_VR_VERSION,
+        userAgent = YonsoundClientVersions.ANDROID_VR_USER_AGENT,
+        endpointHost = "https://youtubei.googleapis.com",
+        clientNameId = 28,
+        deviceMake = "Oculus",
+        deviceModel = "Quest 3",
+        osName = "Android",
+        osVersion = "12L",
+        androidSdkVersion = 32,
+        activeByDefault = false
+    ),
+    /** Dideprioritaskan (SABR-only pada anonim); dipertahankan untuk kompatibilitas konfigurasi. */
+    IOS(
+        configKey = YouTubeClient.IOS,
+        clientName = "IOS",
+        clientVersion = YonsoundClientVersions.IOS_VERSION,
+        userAgent = YonsoundClientVersions.IOS_USER_AGENT,
+        endpointHost = "https://youtubei.googleapis.com",
+        clientNameId = 5,
+        deviceMake = "Apple",
+        deviceModel = "iPhone16,2",
+        osName = "iPhone",
+        osVersion = "18.3.2.22D82",
+        activeByDefault = false
+    ),
+    /** Dideprioritaskan (digantikan TV_SAMSUNG); dipertahankan untuk kompatibilitas konfigurasi. */
+    TV_ANON(
+        configKey = YouTubeClient.TV_ANON,
+        clientName = "TVHTML5",
+        clientVersion = YonsoundClientVersions.TV_AUTH_VERSION,
+        userAgent = YonsoundClientVersions.TV_AUTH_USER_AGENT,
+        endpointHost = "https://www.youtube.com",
+        clientNameId = 7,
+        usesCipher = true,
+        activeByDefault = false
+    );
+
+    companion object {
+        val activeDefaults: List<YonsoundStreamClient> = entries.filter { it.activeByDefault }
+
+        fun findByName(raw: String?): YonsoundStreamClient? {
+            val normalized = raw?.trim()?.uppercase(Locale.ROOT) ?: return null
+            return entries.firstOrNull { it.name == normalized }
+        }
+    }
 }
 
 internal data class AudioFormatCandidate(
@@ -168,9 +233,16 @@ internal data class AudioFormatCandidate(
     val isCiphered: Boolean = false
 )
 
+internal data class ClientProbeOutcome(
+    val status: StreamRouteStatus,
+    val latencyMs: Long? = null,
+    val detailHint: String? = null
+)
+
 /**
- * Multi-client audio stream resolver dengan fallback otomatis, kill-switch per klien (F10),
- * batas waktu total (F1), circuit breaker per klien, dan cipher terinjeksi (F13).
+ * Multi-client audio stream resolver dengan fallback otomatis, kill-switch per klien,
+ * batas waktu total, circuit breaker per klien, transformasi `n`-param kondisional,
+ * proteksi kuota jaringan seluler/metered, dan cipher terinjeksi.
  */
 internal class YonsoundStreamResolver(
     private val cipher: YonsoundCipher,
@@ -180,10 +252,12 @@ internal class YonsoundStreamResolver(
     private val visitorData: () -> String? = { null },
     private val identities: IdentityRotator? = null,
     private val circuitBreaker: ClientCircuitBreaker = ClientCircuitBreaker(clockMs = clockMs),
-    /** Set-Cookie dari respons klien akun (TV_AUTH); diserap ke sesi tersimpan. */
+    /** Set-Cookie dari respons klien akun (`TV_AUTH`, `WEB_REMIX_AUTH`); diserap ke sesi tersimpan. */
     private val onResponseCookies: (YonsoundSession, List<String>) -> Unit = { _, _ -> },
-    /** Dipanggil saat klien akun ditolak LOGIN_REQUIRED, untuk mengecek apakah sesinya masih hidup. */
-    private val onAuthRejected: () -> Unit = {}
+    /** Dipanggil saat klien akun ditolak LOGIN_REQUIRED/401/403, untuk mengecek apakah sesinya masih hidup. */
+    private val onAuthRejected: () -> Unit = {},
+    /** Pure-JVM lambda untuk mengecek jaringan berbayar/seluler agar video fallback (`itag 18`) diblokir. */
+    private val isMeteredNetwork: () -> Boolean = { false }
 ) {
 
     fun resolveAudioStream(
@@ -196,19 +270,25 @@ internal class YonsoundStreamResolver(
         identity: SessionIdentity? = null,
         clientConfig: YouTubeClientConfig = ClientProfileConfigs.current,
         identityStage: IdentityStage = if (identity == null) IdentityStage.DEFAULT else IdentityStage.PROXY,
-        deadlineMs: Long = Long.MAX_VALUE
+        deadlineMs: Long = Long.MAX_VALUE,
+        preferredClient: String? = null
     ): ResolvedStream {
         val videoId = requireNotNull(YonsoundStreamCoordinator.extractVideoId(trackId)) { "Invalid video ID" }
-        val candidates = clientOrder(
+        val remaining = clientOrder(
             hasSession = session != null,
             excludedClients = excludedClients,
             preferAuth = preferAuth,
-            clientConfig = clientConfig
-        )
+            clientConfig = clientConfig,
+            preferredClient = preferredClient
+        ).toMutableList()
+
         var lastError: Throwable? = null
         var deadlineExceeded = false
+        var kidsPrioritized = false
+        val allowVideoFallback = !runCatching { isMeteredNetwork() }.getOrDefault(false)
 
-        for (profile in candidates) {
+        while (remaining.isNotEmpty()) {
+            val profile = remaining.removeAt(0)
             if (clockMs() >= deadlineMs) {
                 deadlineExceeded = true
                 break
@@ -233,12 +313,14 @@ internal class YonsoundStreamResolver(
                     nowMs = clockMs(),
                     allowsMimeType = allowsMimeType,
                     cipher = cipher.takeIf { profile.usesCipher },
-                    userAgent = userAgent
+                    userAgent = userAgent,
+                    throttlingCipher = cipher,
+                    allowVideoProgressiveFallback = allowVideoFallback
                 )
                 if (stream != null) {
                     circuitBreaker.recordSuccess(profile.name)
                     YonsoundDiagnostics.recordSuccess(profile.name, (clockMs() - attemptStart).coerceAtLeast(0L))
-                    // Klien akun selalu lewat koneksi langsung; hanya klien anonim yang ikut jalur proxy.
+                    // Invariant keamanan: klien akun selalu lewat koneksi langsung; hanya klien anonim yang ikut proxy.
                     return stream.copy(identityId = if (profile.requiresAuth) null else identity?.id)
                 }
                 circuitBreaker.recordFailure(profile.name)
@@ -258,6 +340,17 @@ internal class YonsoundStreamResolver(
                 if (profile.requiresAuth && (error is StreamSignInRequiredException || isAuthHttpRejection)) {
                     runCatching { onAuthRejected() }
                 }
+                if (!kidsPrioritized &&
+                    preferredClient == null &&
+                    !profile.requiresAuth &&
+                    profile !in KIDS_CLIENTS &&
+                    error is StreamUnavailableException &&
+                    error !is StreamSignInRequiredException &&
+                    isKidsOrEmbedRestrictedCue(error.message)
+                ) {
+                    kidsPrioritized = true
+                    prioritizeKidsClients(remaining)
+                }
                 lastError = pickMoreSpecificError(lastError, error)
             }
         }
@@ -266,6 +359,71 @@ internal class YonsoundStreamResolver(
             throw lastError ?: SocketTimeoutException("Stream resolution deadline exceeded")
         }
         throw lastError ?: StreamUnavailableException("No playable audio stream from active clients")
+    }
+
+    /**
+     * Pengecekan ringan ketersediaan satu klien untuk fitur "Segarkan jalur" pada popup pemilih jalur.
+     */
+    internal fun probeClientAvailability(
+        profile: YonsoundStreamClient,
+        trackId: String,
+        quality: AudioQuality = AudioQuality.MEDIUM,
+        session: YonsoundSession? = null,
+        allowsMimeType: (String) -> Boolean = { true },
+        identity: SessionIdentity? = null,
+        clientConfig: YouTubeClientConfig = ClientProfileConfigs.current,
+        deadlineMs: Long = Long.MAX_VALUE
+    ): ClientProbeOutcome {
+        if (profile.requiresAuth && session == null) {
+            return ClientProbeOutcome(StreamRouteStatus.RECOVERING, detailHint = "Perlu login akun")
+        }
+        if (clockMs() >= deadlineMs) {
+            return ClientProbeOutcome(StreamRouteStatus.RECOVERING, detailHint = "Batas waktu habis")
+        }
+        val videoId = YonsoundStreamCoordinator.extractVideoId(trackId)
+            ?: return ClientProbeOutcome(StreamRouteStatus.UNAVAILABLE, detailHint = "ID lagu tidak valid")
+        val overrides = clientConfig[profile.configKey]
+        val version = overrides?.clientVersion ?: profile.clientVersion
+        val userAgent = overrides?.userAgent ?: profile.userAgent
+        val allowVideoFallback = !runCatching { isMeteredNetwork() }.getOrDefault(false)
+        val start = clockMs()
+        return try {
+            val response = playerFetcher?.invoke(profile, videoId, session)
+                ?: fetchPlayerJson(profile, videoId, session, identity, version, userAgent)
+            val stream = parsePlayerResponse(
+                root = response,
+                trackId = videoId,
+                quality = quality,
+                profile = profile,
+                nowMs = clockMs(),
+                allowsMimeType = allowsMimeType,
+                cipher = cipher.takeIf { profile.usesCipher },
+                userAgent = userAgent,
+                throttlingCipher = cipher,
+                allowVideoProgressiveFallback = allowVideoFallback
+            )
+            val elapsed = (clockMs() - start).coerceAtLeast(0L)
+            if (stream != null) {
+                circuitBreaker.recordSuccess(profile.name)
+                YonsoundDiagnostics.recordSuccess(profile.name, elapsed)
+                ClientProbeOutcome(StreamRouteStatus.HEALTHY, latencyMs = elapsed, detailHint = "Siap pakai")
+            } else {
+                ClientProbeOutcome(StreamRouteStatus.UNAVAILABLE, latencyMs = elapsed, detailHint = "Tidak ada audio")
+            }
+        } catch (error: Throwable) {
+            circuitBreaker.rethrowCancellation(profile.name, error)
+            val elapsed = (clockMs() - start).coerceAtLeast(0L)
+            when (error) {
+                is StreamSignInRequiredException ->
+                    ClientProbeOutcome(StreamRouteStatus.RECOVERING, latencyMs = elapsed, detailHint = "Perlu verifikasi")
+                is StreamRateLimitedException ->
+                    ClientProbeOutcome(StreamRouteStatus.RECOVERING, latencyMs = elapsed, detailHint = "Dibatasi sementara")
+                is SocketTimeoutException ->
+                    ClientProbeOutcome(StreamRouteStatus.RECOVERING, latencyMs = elapsed, detailHint = "Waktu habis")
+                else ->
+                    ClientProbeOutcome(StreamRouteStatus.UNAVAILABLE, latencyMs = elapsed, detailHint = "Tidak tersedia")
+            }
+        }
     }
 
     internal fun resetCircuitBreaker(clientName: String? = null) {
@@ -291,9 +449,11 @@ internal class YonsoundStreamResolver(
         userAgent: String
     ): JSONObject {
         val auth = session?.takeIf { profile.requiresAuth }
-        val anonymousIdentity = identity.takeIf { auth == null }
+        // Invariant keamanan: klien akun TIDAK PERNAH melalui proxy.
+        val anonymousIdentity = identity.takeIf { !profile.requiresAuth }
+        // Isolasi X-Goog-Visitor-Id: jangan kirim visitorData anonim pada klien akun saat auth.visitorData == null.
         val visitor = when {
-            auth != null -> auth.visitorData ?: visitorData()
+            profile.requiresAuth -> auth?.visitorData
             anonymousIdentity != null -> anonymousIdentity.visitorData
             else -> visitorData()
         }
@@ -314,8 +474,27 @@ internal class YonsoundStreamResolver(
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
         visitor?.let { requestBuilder.header("X-Goog-Visitor-Id", it) }
 
+        when (profile) {
+            YonsoundStreamClient.WEB_EMBEDDED -> {
+                requestBuilder
+                    .header("Origin", "https://www.youtube.com")
+                    .header("Referer", "https://www.youtube.com/embed/$videoId")
+            }
+            YonsoundStreamClient.MWEB -> {
+                requestBuilder
+                    .header("Origin", "https://m.youtube.com")
+                    .header("Referer", "https://m.youtube.com/watch?v=$videoId")
+            }
+            YonsoundStreamClient.WEB_REMIX_AUTH -> {
+                requestBuilder
+                    .header("Origin", YonsoundAuthSigner.YTM_ORIGIN)
+                    .header("Referer", "${YonsoundAuthSigner.YTM_ORIGIN}/")
+            }
+            else -> Unit
+        }
+
         if (auth != null) {
-            val origin = "https://www.youtube.com"
+            val origin = profile.authOrigin ?: "https://www.youtube.com"
             requestBuilder
                 .header("Origin", origin)
                 .header("X-Origin", origin)
@@ -324,7 +503,11 @@ internal class YonsoundStreamResolver(
                 .header("Authorization", YonsoundAuthSigner.computeAuthorization(auth.cookieHeader, auth.sapisid, origin))
         }
 
-        val routed = anonymousIdentity?.let { identities?.clientFor(it.proxy) } ?: client
+        val routed = if (profile.requiresAuth) {
+            client
+        } else {
+            anonymousIdentity?.let { identities?.clientFor(it.proxy) } ?: client
+        }
         val http = if (auth != null) routed.newBuilder().followRedirects(false).build() else routed
         val proxy = anonymousIdentity?.proxy
         val response = try {
@@ -355,25 +538,62 @@ internal class YonsoundStreamResolver(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val KIDS_CLIENTS = listOf(
+            YonsoundStreamClient.IOS_PRODUCER,
+            YonsoundStreamClient.ANDROID_KIDS,
+            YonsoundStreamClient.IOS_KIDS
+        )
+
+        private fun isKidsOrEmbedRestrictedCue(message: String?): Boolean {
+            if (message.isNullOrBlank()) return false
+            val lower = message.lowercase(Locale.ROOT)
+            return lower.contains("kids") ||
+                lower.contains("child") ||
+                lower.contains("embed") ||
+                lower.contains("playback on other") ||
+                lower.contains("unplayable") ||
+                lower.contains("not available")
+        }
+
+        private fun prioritizeKidsClients(remaining: MutableList<YonsoundStreamClient>) {
+            val promoted = KIDS_CLIENTS.filter { it in remaining }
+            if (promoted.isEmpty()) return
+            remaining.removeAll(promoted.toSet())
+            remaining.addAll(0, promoted)
+        }
 
         internal fun clientOrder(
             hasSession: Boolean,
             excludedClients: Set<String> = emptySet(),
             preferAuth: Boolean = false,
-            clientConfig: YouTubeClientConfig = YouTubeClientConfig()
+            clientConfig: YouTubeClientConfig = YouTubeClientConfig(),
+            preferredClient: String? = null
         ): List<YonsoundStreamClient> {
-            // F7: semua klien anonim dulu (VISIONOS -> ANDROID_VR -> ANDROID_KIDS -> IOS_KIDS -> TV_ANON -> IOS), baru klien akun (TV_AUTH)
-            // kecuali preferAuth=true untuk lagu yang sedang gagal di jalur anonim.
+            // Sistem 2 peringkat: semua klien anonim dulu (VISIONOS -> IOS_PRODUCER -> TV_SAMSUNG ->
+            // WEB_EMBEDDED -> MWEB -> ANDROID_KIDS -> IOS_KIDS), baru klien akun (TV_AUTH -> WEB_REMIX_AUTH),
+            // kecuali preferAuth=true atau pengguna memilih jalur manual lewat preferredClient.
+            val base = YonsoundStreamClient.activeDefaults
             val ordered = if (preferAuth) {
-                YonsoundStreamClient.entries.sortedByDescending { it.requiresAuth }
+                base.sortedByDescending { it.requiresAuth }
             } else {
-                YonsoundStreamClient.entries.sortedBy { it.requiresAuth }
+                base.sortedBy { it.requiresAuth }
             }
-            return ordered.filter {
+            val filtered = ordered.filter {
                 it.name !in excludedClients &&
                     (!it.requiresAuth || hasSession) &&
                     clientConfig.isClientEnabled(it.configKey)
+            }.toMutableList()
+
+            val preferred = YonsoundStreamClient.findByName(preferredClient)
+            if (preferred != null &&
+                preferred.name !in excludedClients &&
+                (!preferred.requiresAuth || hasSession) &&
+                clientConfig.isClientEnabled(preferred.configKey)
+            ) {
+                filtered.remove(preferred)
+                filtered.add(0, preferred)
             }
+            return filtered
         }
 
         internal fun buildPlayerPayload(
@@ -424,7 +644,9 @@ internal class YonsoundStreamResolver(
             nowMs: Long,
             allowsMimeType: (String) -> Boolean = { true },
             cipher: YonsoundCipher? = null,
-            userAgent: String = profile.userAgent
+            userAgent: String = profile.userAgent,
+            throttlingCipher: YonsoundCipher? = cipher,
+            allowVideoProgressiveFallback: Boolean = true
         ): ResolvedStream? {
             val playability = root.optJSONObject("playabilityStatus")
             val status = playability?.optString("status").orEmpty()
@@ -464,17 +686,27 @@ internal class YonsoundStreamResolver(
             }
 
             val selected = selectAudioFormat(candidates, quality)
-                ?: progressiveFallback(streamingData, allowsMimeType)
+                ?: progressiveFallback(streamingData, allowsMimeType, allowVideoProgressiveFallback)
                 ?: return null
-            val finalUrl = if (cipher == null) {
-                selected.url
-            } else {
-                val plain = if (selected.isCiphered) {
-                    decipher(cipher, trackId, selected.url)
-                } else {
-                    selected.url
+            val finalUrl = when {
+                selected.isCiphered -> {
+                    val activeCipher = cipher ?: return null
+                    val plain = decipher(activeCipher, trackId, selected.url)
+                    activeCipher.throttlingSafeUrl(trackId, plain)
                 }
-                cipher.throttlingSafeUrl(trackId, plain)
+                cipher != null -> {
+                    cipher.throttlingSafeUrl(trackId, selected.url)
+                }
+                else -> {
+                    // Transformasi n-param kondisional meskipun usesCipher == false; gagal secara halus bila cipher tidak tersedia.
+                    val hasNParam = selected.url.toHttpUrlOrNull()?.queryParameter("n") != null
+                    if (hasNParam && throttlingCipher != null) {
+                        runCatching { throttlingCipher.throttlingSafeUrl(trackId, selected.url) }
+                            .getOrDefault(selected.url)
+                    } else {
+                        selected.url
+                    }
+                }
             }
             val parsedUrl = finalUrl.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return null
 
@@ -490,21 +722,26 @@ internal class YonsoundStreamResolver(
         }
 
         /**
-         * Cadangan bila `adaptiveFormats` tidak punya audio: entri `formats` (audio saja, atau
-         * progresif video+audio) yang punya URL langsung. Dipilih yang terkecil agar hemat data;
-         * bitrate 0 karena angka dari server mencakup video.
+         * Cadangan bila `adaptiveFormats` tidak punya audio: entri `formats` yang punya URL langsung.
+         * Pada jaringan seluler/metered (`allowVideoFallback == false`), hanya format `audio/` murni
+         * yang diizinkan untuk memblokir pemborosan kuota video+audio progresif (`itag 18`).
          */
         private fun progressiveFallback(
             streamingData: JSONObject,
-            allowsMimeType: (String) -> Boolean
+            allowsMimeType: (String) -> Boolean,
+            allowVideoFallback: Boolean = true
         ): AudioFormatCandidate? {
             val formats = streamingData.optJSONArray("formats") ?: return null
             return (0 until formats.length())
                 .mapNotNull { formats.optJSONObject(it) }
                 .filter { fmt ->
                     val mime = fmt.optString("mimeType")
-                    val hasAudio = mime.startsWith("audio/", ignoreCase = true) ||
-                        fmt.has("audioQuality") || fmt.has("audioChannels")
+                    val isPureAudio = mime.startsWith("audio/", ignoreCase = true)
+                    val hasAudio = if (allowVideoFallback) {
+                        isPureAudio || fmt.has("audioQuality") || fmt.has("audioChannels")
+                    } else {
+                        isPureAudio
+                    }
                     hasAudio && !fmt.has("drmFamilies") &&
                         fmt.optString("url").toHttpUrlOrNull()?.isHttps == true &&
                         allowsMimeType(mime.substringBefore(";").trim())
@@ -547,7 +784,7 @@ internal class YonsoundStreamResolver(
             return candidates.minWithOrNull(
                 compareBy<AudioFormatCandidate> { abs(it.bitrateKbps - quality.targetBitrateKbps) }
                     .thenByDescending { if (it.mimeType.equals("audio/mp4", ignoreCase = true)) 1 else 0 }
-                    .thenByDescending { it.bitrateKbps }
+                    .thenBy { it.bitrateKbps }
             )
         }
 

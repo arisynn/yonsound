@@ -888,7 +888,8 @@ internal fun VinylTurntableHero(
                             contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
                             cornerRadius = 0.dp,
-                            smartCenterSquare = true
+                            smartCenterSquare = true,
+                            decodeSizePx = 544
                         )
                     }
                     // Subtle matte paper label shading + soft spotlight gloss that dims when paused

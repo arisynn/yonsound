@@ -152,8 +152,10 @@ internal fun YonsoundApp(
     val streamingSettings by viewModel.streamingSettings.collectAsStateWithLifecycle()
     val streamingMetrics by viewModel.streamingMetrics.collectAsStateWithLifecycle()
     val streamSourceHealth by viewModel.streamSourceHealth.collectAsStateWithLifecycle()
+    val isProbingStreamRoutes by viewModel.isProbingStreamRoutes.collectAsStateWithLifecycle()
     val offlineDownloads by viewModel.offlineDownloads.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
+    val cacheBreakdown by viewModel.cacheBreakdown.collectAsStateWithLifecycle()
     val activeAddToPlaylistId by viewModel.activeAddToPlaylistId.collectAsStateWithLifecycle()
     val sessionDisplayName by viewModel.sessionDisplayName.collectAsStateWithLifecycle()
     val diagnosticTarget by viewModel.diagnosticDialogTarget.collectAsStateWithLifecycle()
@@ -227,7 +229,7 @@ internal fun YonsoundApp(
             lastHostPublishedPosMs
         }
         val seekDetected = !trackChanged && abs(posMs - expectedPosMs) > 2_000L
-        val periodicResyncDue = isPlaying && (nowMs - lastHostPublishedWallMs) >= 12_000L
+        val periodicResyncDue = isPlaying && (nowMs - lastHostPublishedWallMs) >= 30_000L
 
         if (!trackChanged && !playStateChanged && !seekDetected && !periodicResyncDue) {
             return@LaunchedEffect
@@ -717,8 +719,10 @@ internal fun YonsoundApp(
                         streamingSettings = streamingSettings,
                         streamingMetrics = streamingMetrics,
                         streamSourceHealth = streamSourceHealth,
+                        isRefreshingRoutes = isProbingStreamRoutes,
                         offlineDownloads = offlineDownloads,
                         cacheSizeBytes = cacheSizeBytes,
+                        cacheBreakdown = cacheBreakdown,
                         openRewindStory = openRewindStory,
                         onLaunchImportPlaylistFile = {
                             importPlaylistFileLauncher.launch(PLAYLIST_IMPORT_MIME_TYPES)

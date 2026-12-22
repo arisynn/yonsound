@@ -422,18 +422,89 @@ class IdentityRotatorTest {
     }
 
     @Test
-    fun `failed escalation without proxies does not starve stage reset window`() {
+    fun `without proxies allows up to 3 direct rotations per 15m window with backoff`() {
         val r = rotator(IdentityConfig())
-        // First escalation rotates visitorId -> NEW_ID
+        // Rotation 1 succeeds immediately
         assertTrue(hit(r))
         assertEquals(IdentityStage.NEW_ID, r.currentRoute().stage)
+        assertEquals(1, idRotations)
 
-        // Repeated blocked attempts without proxies every 40 min must not reset the 1h stage timer
-        now += 40L * 60_000L
+        // Immediate retry within 15s backoff is suppressed to prevent visitorId spam
+        assertFalse(hit(r))
+        assertEquals(1, idRotations)
+
+        // After 15s backoff, rotation 2 succeeds
+        now += IdentityRotator.DIRECT_ROTATION_BACKOFF_MS
+        assertTrue(hit(r))
+        assertEquals(2, idRotations)
+
+        // After another 15s backoff, rotation 3 succeeds
+        now += IdentityRotator.DIRECT_ROTATION_BACKOFF_MS
+        assertTrue(hit(r))
+        assertEquals(3, idRotations)
+
+        // 4th rotation within 15-minute window is blocked
+        now += IdentityRotator.DIRECT_ROTATION_BACKOFF_MS
+        assertFalse(hit(r))
+        assertEquals(3, idRotations)
+
+        // After 15-minute window slides past oldest rotation, rotation is allowed again
+        now += IdentityRotator.DIRECT_WINDOW_MS + 1L
+        assertTrue(hit(r))
+        assertEquals(4, idRotations)
+    }
+
+    @Test
+    fun `resetToDefault clears direct rotation quota and proxy cooldowns`() {
+        val a = proxy(1)
+        val r = rotator(IdentityConfig())
+        repeat(IdentityRotator.MAX_DIRECT_ROTATIONS) {
+            assertTrue(hit(r))
+            now += IdentityRotator.DIRECT_ROTATION_BACKOFF_MS
+        }
+        assertFalse(hit(r))
+
+        r.resetToDefault()
+        assertEquals(IdentityStage.DEFAULT, r.currentRoute().stage)
+        assertEquals(IdentityRotator.MAX_DIRECT_ROTATIONS, r.remainingDirectRotations())
+        assertTrue(hit(r))
+
+        // Also clears proxy cooldowns
+        r.configure(IdentityConfig(proxies = listOf(a)))
+        r.reportProxyFailure(a)
+        r.resetToDefault()
+        assertTrue(hit(r)) // NEW_ID
+        assertTrue(hit(r)) // PROXY (cooldown was cleared)
+        assertEquals(a, r.currentRoute().identity?.proxy)
+    }
+
+    @Test
+    fun `rotateDirectForLoopback rotates visitorId independently and respects max quota`() {
+        val r = rotator(IdentityConfig(proxies = listOf(proxy(1))))
+        repeat(IdentityRotator.MAX_DIRECT_ROTATIONS) {
+            assertTrue(r.rotateDirectForLoopback())
+        }
+        assertFalse(r.rotateDirectForLoopback())
+        assertEquals(IdentityRotator.MAX_DIRECT_ROTATIONS, idRotations)
+        assertNull(r.currentRoute().identity)
+    }
+
+    @Test
+    fun `failed escalation without proxies does not starve stage reset window`() {
+        val r = rotator(IdentityConfig())
+        // Exhaust all 3 direct rotations in the 15-minute window
+        repeat(IdentityRotator.MAX_DIRECT_ROTATIONS) {
+            assertTrue(hit(r))
+            now += IdentityRotator.DIRECT_ROTATION_BACKOFF_MS
+        }
+        assertEquals(IdentityStage.NEW_ID, r.currentRoute().stage)
+
+        // Blocked attempts mid-window must not push out the window reset
+        now += 10L * 60_000L
         assertFalse(hit(r))
         assertEquals(IdentityStage.NEW_ID, r.currentRoute().stage)
 
-        now += 25L * 60_000L // 65 min since initial NEW_ID transition -> escalation resets and rotates again
+        now += 6L * 60_000L // > 15m since initial rotation -> window resets and rotates again
         assertTrue(hit(r))
         assertEquals(IdentityStage.NEW_ID, r.currentRoute().stage)
     }

@@ -57,6 +57,9 @@ internal class YonsoundWebRefresher(
             web.settings.allowFileAccess = false
             web.settings.javaScriptEnabled = true
             web.settings.domStorageEnabled = true
+            sanitizeWebViewUserAgent(web.settings.userAgentString)?.let { realDeviceUa ->
+                web.settings.userAgentString = realDeviceUa
+            }
             web.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String) {
                     val page = Uri.parse(url)

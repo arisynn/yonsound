@@ -87,6 +87,14 @@ internal data class AlbumCatalogState(
 
 
 
+internal data class CacheBreakdown(
+    val audioBytes: Long = 0L,
+    val artworkBytes: Long = 0L,
+    val otherBytes: Long = 0L
+) {
+    val totalBytes: Long get() = audioBytes + artworkBytes + otherBytes
+}
+
 internal val whitespaceCollapsePattern = Regex("\\s+")
 internal val artistCreditSplitPattern = Regex("(?:,|\\s+(?:feat\\.?|ft\\.?|x|×|&)\\s+)", RegexOption.IGNORE_CASE)
 

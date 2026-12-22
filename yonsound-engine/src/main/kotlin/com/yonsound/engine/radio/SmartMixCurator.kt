@@ -24,16 +24,16 @@ import kotlinx.coroutines.coroutineScope
 import java.time.ZoneId
 
 /**
- * Curates personalized Home recommendations ("Mix Untukmu", Overtone local mixes, Troi-style
+ * Curates personalized Home recommendations ("Mix Untukmu", YonSound local mixes,
  * Daily Exploration, and "Lagu Untukmu") by combining on-device listening history, local library,
  * YouTube Music `RDAMVM` radio graphs, and rich `FEmusic_home` shelves.
  *
- * Delegates local/Troi mix generation to [SmartMixLocalBuilders] and text/pacing utilities to [SmartMixTextUtils].
+ * Delegates local/exploration mix generation to [SmartMixLocalBuilders] and text/pacing utilities to [SmartMixTextUtils].
  * Invariant: Pure JVM (compiled directly by both Android and `desktop` modules).
  */
 internal object SmartMixCurator {
 
-    internal data class TroiContext(
+    internal data class YonsoundMixContext(
         val seeds: List<TrackItem>,
         val tasteTracks: List<TrackItem>,
         val likedArtistKeys: Set<String>,
@@ -76,11 +76,11 @@ internal object SmartMixCurator {
             )
         }
 
-        // Overtone-inspired 100% local on-device mixes (computed immediately with zero network cost)
+        // 100% local on-device YonSound mixes (computed immediately with zero network cost)
         val onRepeatMix = buildOnRepeatMix(library, listeningHistory, localTracks, nowMs)
         val forgottenMix = buildForgottenFavorites(library, listeningHistory, localTracks, nowMs)
         val deepCatalogMix = buildDeepCatalogGems(library, listeningHistory, localTracks, nowMs, zoneId)
-        val localOvertoneMixes = listOfNotNull(onRepeatMix, forgottenMix, deepCatalogMix)
+        val localDeviceMixes = listOfNotNull(onRepeatMix, forgottenMix, deepCatalogMix)
 
         if (topSeeds.isEmpty() && library.likedArtists.isEmpty()) {
             val quickPicksDeferred = async {
@@ -102,7 +102,7 @@ internal object SmartMixCurator {
             )
             val remoteHomeMixes = richHome.mixedForYou.filter { it.tracks.size >= 3 }.take(2)
             val defaultMixes = buildDefaultIndonesianMixes(quickPicks, indiePicks)
-            val combinedMixes = (localOvertoneMixes + remoteHomeMixes + defaultMixes)
+            val combinedMixes = (localDeviceMixes + remoteHomeMixes + defaultMixes)
                 .distinctBy { it.id }
                 .take(6)
             val albums = (richHome.albums + homeAlbumsDeferred.await())
@@ -114,7 +114,7 @@ internal object SmartMixCurator {
                 mixes = combinedMixes,
                 forYouTracks = diverseForYou,
                 albums = albums.take(10),
-                isPersonalized = localOvertoneMixes.isNotEmpty() || richHome.listenAgain.isNotEmpty(),
+                isPersonalized = localDeviceMixes.isNotEmpty() || richHome.listenAgain.isNotEmpty(),
                 favoriteArtistReleases = favoriteReleases
             )
         }
@@ -144,9 +144,9 @@ internal object SmartMixCurator {
 
         val mixes = mutableListOf<SmartMix>()
 
-        val mainMixFresh = runTroiPipeline(
+        val mainMixFresh = runMixPipeline(
             candidates = allCandidates,
-            context = TroiContext(
+            context = YonsoundMixContext(
                 seeds = topSeeds,
                 tasteTracks = tastePool,
                 likedArtistKeys = likedArtistKeys,
@@ -174,7 +174,7 @@ internal object SmartMixCurator {
             )
         }
 
-        localOvertoneMixes.forEach { mixes += it }
+        localDeviceMixes.forEach { mixes += it }
 
         val dailyExploration = buildDailyExplorationMix(
             candidates = allCandidates + rawHomeQuickPicks,
@@ -193,9 +193,9 @@ internal object SmartMixCurator {
             .take(2)
             .forEach { mixes += it }
 
-        val chillTracks = runTroiPipeline(
+        val chillTracks = runMixPipeline(
             candidates = allCandidates,
-            context = TroiContext(
+            context = YonsoundMixContext(
                 seeds = topSeeds,
                 tasteTracks = tastePool,
                 likedArtistKeys = likedArtistKeys,
@@ -218,9 +218,9 @@ internal object SmartMixCurator {
             )
         }
 
-        val upbeatTracks = runTroiPipeline(
+        val upbeatTracks = runMixPipeline(
             candidates = allCandidates,
-            context = TroiContext(
+            context = YonsoundMixContext(
                 seeds = topSeeds,
                 tasteTracks = tastePool,
                 likedArtistKeys = likedArtistKeys,
@@ -244,9 +244,9 @@ internal object SmartMixCurator {
         }
 
         val discoveryTracks = dailyExploration?.tracks.orEmpty().ifEmpty {
-            runTroiPipeline(
+            runMixPipeline(
                 candidates = allCandidates,
-                context = TroiContext(
+                context = YonsoundMixContext(
                     seeds = topSeeds,
                     tasteTracks = tastePool,
                     likedArtistKeys = likedArtistKeys,
@@ -455,12 +455,12 @@ internal object SmartMixCurator {
         candidates, library, topSeeds, radioIds, homeIds, limit
     )
 
-    internal fun runTroiPipeline(
+    internal fun runMixPipeline(
         candidates: List<TrackItem>,
-        context: TroiContext,
+        context: YonsoundMixContext,
         maxPerArtist: Int = 2,
         limit: Int = 12
-    ): List<TrackItem> = SmartMixLocalBuilders.runTroiPipeline(candidates, context, maxPerArtist, limit)
+    ): List<TrackItem> = SmartMixLocalBuilders.runMixPipeline(candidates, context, maxPerArtist, limit)
 
     internal fun filterCleanTracks(tracks: List<TrackItem>): List<TrackItem> =
         SmartMixTextUtils.filterCleanTracks(tracks)

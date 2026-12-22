@@ -19,7 +19,7 @@ internal data class YonsoundSession(
 )
 
 /**
- * Pure-JVM SAPISID cookie parser and InnerTube SAPISIDHASH authorization header signer.
+ * Pure-JVM SAPISID cookie parser and YonSound SAPISIDHASH authorization header signer.
  */
 internal object YonsoundAuthSigner {
     const val YTM_ORIGIN = "https://music.youtube.com"
@@ -63,7 +63,7 @@ internal object YonsoundAuthSigner {
     }
 
     /**
-     * Computes YouTube InnerTube SAPISIDHASH authorization header value.
+     * Computes SAPISIDHASH authorization header value for authenticated music catalog and stream requests.
      */
     fun computeSapisidHash(
         sapisid: String,

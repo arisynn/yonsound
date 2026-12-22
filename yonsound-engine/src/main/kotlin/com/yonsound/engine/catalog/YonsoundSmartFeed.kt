@@ -41,8 +41,7 @@ internal data class RichHomeFeed(
 }
 
 /**
- * Standalone InnerTube (`WEB_REMIX`) smart catalog & search feed client modeled on
- * `ytmusicapi`, `SimpMusic`, and `Metrolist`.
+ * Standalone YonSound (`WEB_REMIX`) smart catalog & search feed client.
  *
  * Also serves catalog search and playlists for `YonsoundCatalogGateway`; separate from stream resolving.
  */
@@ -52,8 +51,8 @@ internal class YonsoundSmartFeed(
     private val onResponseCookies: (YonsoundSession, List<String>) -> Unit = { _, _ -> }
 ) {
     /**
-     * Live search autocomplete via InnerTube `music/get_search_suggestions` (`WEB_REMIX`, ID/id).
-     * Cadangan berlapis bila kosong/gagal: InnerTube anonim US/en, lalu nama artis dan judul
+     * Live search autocomplete via catalog `music/get_search_suggestions` (`WEB_REMIX`, ID/id).
+     * Cadangan berlapis bila kosong/gagal: katalog anonim US/en, lalu nama artis dan judul
      * dari pencarian katalog. HTTP 429 menghentikan percobaan.
      */
     suspend fun fetchSearchSuggestions(
@@ -83,7 +82,7 @@ internal class YonsoundSmartFeed(
         hl: String
     ): List<String>? = try {
         val body = JSONObject().put("input", query)
-        parseSearchSuggestions(postInnerTube("music/get_search_suggestions", body, session, gl = gl, hl = hl))
+        parseSearchSuggestions(postCatalogRequest("music/get_search_suggestions", body, session, gl = gl, hl = hl))
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: YonsoundHttpException) {
@@ -117,7 +116,7 @@ internal class YonsoundSmartFeed(
         if (trimmed.isEmpty()) return@withContext null
         try {
             val body = JSONObject().put("query", trimmed)
-            val root = postInnerTube("search", body, session, gl = gl, hl = hl)
+            val root = postCatalogRequest("search", body, session, gl = gl, hl = hl)
             parseTopResult(root)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -136,7 +135,7 @@ internal class YonsoundSmartFeed(
         hl: String = YonsoundCatalogClient.defaultHl()
     ): RichHomeFeed = withContext(Dispatchers.IO) {
         val root = try {
-            postInnerTube("browse", JSONObject().put("browseId", "FEmusic_home"), session, gl = gl, hl = hl)
+            postCatalogRequest("browse", JSONObject().put("browseId", "FEmusic_home"), session, gl = gl, hl = hl)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -195,7 +194,7 @@ internal class YonsoundSmartFeed(
         val browseIds = listOf("FEmusic_moods_and_genres", "FEmusic_explore")
         for (browseId in browseIds) {
             val chips = try {
-                val root = postInnerTube("browse", JSONObject().put("browseId", browseId), session, gl = effectiveGl, hl = hl)
+                val root = postCatalogRequest("browse", JSONObject().put("browseId", browseId), session, gl = effectiveGl, hl = hl)
                 parseMoodsAndGenres(root)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -216,11 +215,11 @@ internal class YonsoundSmartFeed(
                     .put("playlistId", rawId)
                     .put("isAudioOnly", true)
                     .put("enablePersistentPlaylistPanel", true)
-                val nextRoot = postInnerTube("next", body, session)
+                val nextRoot = postCatalogRequest("next", body, session)
                 YonsoundCatalogClient.parseNextRadioTracks(nextRoot).take(15)
             } else {
                 val browseId = if (rawId.startsWith("VL")) rawId else "VL$rawId"
-                val browseRoot = postInnerTube("browse", JSONObject().put("browseId", browseId), session)
+                val browseRoot = postCatalogRequest("browse", JSONObject().put("browseId", browseId), session)
                 YonsoundCatalogClient.parsePlaylistTracks(browseRoot, availableOnly = true).take(15)
             }
         } catch (cancelled: CancellationException) {
@@ -327,13 +326,13 @@ internal class YonsoundSmartFeed(
     /** Request katalog anonim. HTTP 429 dilaporkan sebagai verifikasi (VERIFICATION_REQUIRED). */
     private suspend fun postCatalog(endpoint: String, body: JSONObject): JSONObject =
         try {
-            postInnerTube(endpoint, body, session = null)
+            postCatalogRequest(endpoint, body, session = null)
         } catch (error: YonsoundHttpException) {
-            if (error.code == 429) throw StreamRateLimitedException("InnerTube rate limited ($endpoint)", endpoint)
+            if (error.code == 429) throw StreamRateLimitedException("YonSound catalog rate limited ($endpoint)", endpoint)
             throw error
         }
 
-    private suspend fun postInnerTube(
+    private suspend fun postCatalogRequest(
         endpoint: String,
         extraBody: JSONObject,
         session: YonsoundSession?,

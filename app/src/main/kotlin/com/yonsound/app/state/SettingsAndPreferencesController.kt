@@ -4,27 +4,36 @@ import com.yonsound.app.ui.settings.ProxySettings
 import com.yonsound.app.ui.settings.ProxySettingsStore
 import com.yonsound.app.ui.settings.StreamingSettings
 import com.yonsound.app.ui.settings.StreamingSettingsStore
+import com.yonsound.app.ui.settings.formatYonsoundStreamLabel
+import com.yonsound.app.ui.settings.sanitizeAudioCacheLimitMb
 import com.yonsound.app.ui.theme.AppLanguage
 import com.yonsound.app.ui.theme.FontPreference
 import com.yonsound.app.ui.theme.ThemeMode
 import com.yonsound.app.ui.theme.resolveIsIndonesian
+import com.yonsound.engine.api.AudioCacheStats
 import com.yonsound.engine.api.EngineMetricsSnapshot
 import com.yonsound.engine.api.IdentityConfig
+import com.yonsound.engine.api.StreamRouteOption
 import com.yonsound.engine.api.StreamSourceHealth
 import com.yonsound.engine.api.YonsoundEngine
 import com.yonsound.engine.api.YouTubeClientConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private const val ROUTE_PROBE_FRESHNESS_MS = 120_000L
+
 /**
  * Manages UI appearance preferences (theme, font, AOD, language), encrypted proxy config,
- * streaming/diagnostics settings, and temporary cache inspection/clearing for [PlayerViewModel].
+ * streaming/route-picker diagnostics settings, and safe 3-bucket cache inspection/clearing
+ * for [PlayerViewModel].
  */
 internal class SettingsAndPreferencesController(
     private val engine: YonsoundEngine,
@@ -40,7 +49,8 @@ internal class SettingsAndPreferencesController(
     private val proxyStore: ProxySettingsStore?,
     private val streamingStore: StreamingSettingsStore?,
     private val emitMessage: suspend (String) -> Unit,
-    private val tryEmitMessage: (String) -> Unit
+    private val tryEmitMessage: (String) -> Unit,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     private val _themeMode = MutableStateFlow(initialThemeMode)
     val themeMode = _themeMode.asStateFlow()
@@ -66,6 +76,15 @@ internal class SettingsAndPreferencesController(
     private val _streamSourceHealth = MutableStateFlow<List<StreamSourceHealth>>(emptyList())
     val streamSourceHealth = _streamSourceHealth.asStateFlow()
 
+    private val _streamRouteOptions = MutableStateFlow<List<StreamRouteOption>>(emptyList())
+    val streamRouteOptions = _streamRouteOptions.asStateFlow()
+    private val _isProbingStreamRoutes = MutableStateFlow(false)
+    val isProbingStreamRoutes = _isProbingStreamRoutes.asStateFlow()
+    private var lastRouteProbeEpochMs: Long = 0L
+    private var routeProbeJob: Job? = null
+
+    private val _cacheBreakdown = MutableStateFlow(CacheBreakdown())
+    val cacheBreakdown = _cacheBreakdown.asStateFlow()
     private val _cacheSizeBytes = MutableStateFlow(0L)
     val cacheSizeBytes = _cacheSizeBytes.asStateFlow()
 
@@ -76,14 +95,18 @@ internal class SettingsAndPreferencesController(
         val currentStreamingStore = streamingStore
         if (currentStreamingStore != null) {
             runCatching {
-                val loaded = withContext(Dispatchers.IO) { currentStreamingStore.load() }
+                val loaded = withContext(ioDispatcher) { currentStreamingStore.load() }
                 _streamingSettings.value = loaded
                 applyStreamingSettings(loaded)
+            }
+        } else {
+            runCatching {
+                engine.setAudioCacheLimitBytes(_streamingSettings.value.audioCacheLimitBytes)
             }
         }
         if (proxyStore != null) {
             try {
-                _proxySettings.value = withContext(Dispatchers.IO) {
+                _proxySettings.value = withContext(ioDispatcher) {
                     proxyStore.load().also(::applyProxySettings)
                 }
             } catch (cancelled: CancellationException) {
@@ -137,11 +160,12 @@ internal class SettingsAndPreferencesController(
         _proxySettingsBusy.value = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     store.save(settings)
                     applyProxySettings(settings)
                 }
                 _proxySettings.value = settings
+                lastRouteProbeEpochMs = 0L
                 onSaved()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -164,23 +188,106 @@ internal class SettingsAndPreferencesController(
         _streamSourceHealth.value = engine.getStreamSourceHealth()
     }
 
+    fun loadStreamRoutes(forceProbe: Boolean = false) {
+        val trackId = engine.playbackState.value.currentTrack?.id
+        val immediate = runCatching { engine.getAvailableStreamRoutes(trackId) }.getOrDefault(emptyList())
+        if (immediate.isNotEmpty() || _streamRouteOptions.value.isEmpty()) {
+            _streamRouteOptions.value = immediate
+        }
+        val now = System.currentTimeMillis()
+        val isStale = lastRouteProbeEpochMs == 0L || (now - lastRouteProbeEpochMs) > ROUTE_PROBE_FRESHNESS_MS
+        if (!forceProbe && immediate.isNotEmpty() && !isStale) return
+        if (routeProbeJob?.isActive == true && !forceProbe) return
+        routeProbeJob?.cancel()
+        routeProbeJob = scope.launch {
+            _isProbingStreamRoutes.value = true
+            try {
+                val refreshed = engine.probeAndRefreshStreamRoutes(trackId)
+                _streamRouteOptions.value = refreshed
+                lastRouteProbeEpochMs = System.currentTimeMillis()
+                refreshStreamingStatus()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep existing route options if live probe fails.
+            } finally {
+                _isProbingStreamRoutes.value = false
+            }
+        }
+    }
+
+    fun selectStreamRoute(clientId: String) {
+        val cleanId = clientId.trim()
+        if (cleanId.isEmpty()) return
+        engine.selectStreamRoute(cleanId)
+        val trackId = engine.playbackState.value.currentTrack?.id
+        val updated = runCatching { engine.getAvailableStreamRoutes(trackId) }.getOrDefault(emptyList())
+        if (updated.isNotEmpty()) {
+            _streamRouteOptions.value = updated
+        }
+        refreshStreamingStatus()
+        val branded = formatYonsoundStreamLabel(cleanId)
+        tryEmitMessage(s("Memindahkan ke jalur $branded…", "Switching to $branded…"))
+    }
+
     fun resetStreamingRoutes() {
         engine.resetStreamingRoutes()
         refreshStreamingStatus()
-        scope.launch {
+        routeProbeJob?.cancel()
+        routeProbeJob = scope.launch {
+            _isProbingStreamRoutes.value = true
+            try {
+                val trackId = engine.playbackState.value.currentTrack?.id
+                val refreshed = engine.probeAndRefreshStreamRoutes(trackId)
+                _streamRouteOptions.value = refreshed
+                lastRouteProbeEpochMs = System.currentTimeMillis()
+                refreshStreamingStatus()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Ignore transient probe errors during manual refresh.
+            } finally {
+                _isProbingStreamRoutes.value = false
+            }
             emitMessage(s("Jalur streaming disegarkan", "Streaming routes refreshed"))
         }
     }
 
+    fun invalidateRouteProbeFreshness() {
+        lastRouteProbeEpochMs = 0L
+    }
+
     fun updateStreamingSettings(settings: StreamingSettings) {
-        _streamingSettings.value = settings
+        val sanitized = settings.copy(
+            audioCacheLimitMb = sanitizeAudioCacheLimitMb(settings.audioCacheLimitMb)
+        )
+        _streamingSettings.value = sanitized
         scope.launch {
-            withContext(Dispatchers.IO) {
-                streamingStore?.save(settings)
-                applyStreamingSettings(settings)
+            withContext(ioDispatcher) {
+                streamingStore?.save(sanitized)
+                applyStreamingSettings(sanitized)
             }
             refreshStreamingStatus()
             emitMessage(s("Setelan streaming disimpan", "Streaming settings saved"))
+        }
+    }
+
+    fun setAudioCacheLimitMb(mb: Int) {
+        val sanitizedMb = sanitizeAudioCacheLimitMb(mb)
+        val updated = _streamingSettings.value.copy(audioCacheLimitMb = sanitizedMb)
+        _streamingSettings.value = updated
+        scope.launch {
+            withContext(ioDispatcher) {
+                streamingStore?.save(updated)
+                engine.setAudioCacheLimitBytes(updated.audioCacheLimitBytes)
+            }
+            emitMessage(
+                if (sanitizedMb <= 0) {
+                    s("Cache audio dimatikan", "Audio cache turned off")
+                } else {
+                    s("Batas cache audio: $sanitizedMb MB", "Audio cache limit: $sanitizedMb MB")
+                }
+            )
         }
     }
 
@@ -210,29 +317,80 @@ internal class SettingsAndPreferencesController(
                 rotationEnabled = settings.rotationEnabled
             )
         )
+        engine.setAudioCacheLimitBytes(settings.audioCacheLimitBytes)
     }
 
     fun refreshCacheSize(cacheDir: File) {
         scope.launch {
-            val total = withContext(Dispatchers.IO) { computeDirectorySizeBytes(cacheDir) }
-            _cacheSizeBytes.value = total
+            val breakdown = withContext(ioDispatcher) { computeCacheBreakdown(cacheDir) }
+            _cacheBreakdown.value = breakdown
+            _cacheSizeBytes.value = breakdown.totalBytes
         }
     }
 
+    /**
+     * Clears temporary caches safely via official APIs:
+     * - Media3 SimpleCache & OkHttp `http_api` cache via [YonsoundEngine.clearEngineCaches]
+     * - Coil disk + memory cache via [onClearImageMemoryCache]
+     * - App-owned widget/share artwork temp directories
+     * NEVER deletes `cacheDir/audio_stream` directly or `cacheDir/player-cipher/`.
+     */
     fun clearTemporaryCache(cacheDir: File, onClearImageMemoryCache: () -> Unit = {}) {
         scope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    cacheDir.listFiles()?.forEach { child ->
-                        child.deleteRecursively()
+            withContext(ioDispatcher) {
+                runCatching { engine.clearEngineCaches() }
+                runCatching { onClearImageMemoryCache() }
+                SAFE_TEMP_CACHE_DIRS.forEach { dirName ->
+                    runCatching {
+                        val dir = File(cacheDir, dirName)
+                        if (dir.exists()) dir.deleteRecursively()
                     }
                 }
             }
-            runCatching { onClearImageMemoryCache() }
-            val updated = withContext(Dispatchers.IO) { computeDirectorySizeBytes(cacheDir) }
-            _cacheSizeBytes.value = updated
+            val updated = withContext(ioDispatcher) { computeCacheBreakdown(cacheDir) }
+            _cacheBreakdown.value = updated
+            _cacheSizeBytes.value = updated.totalBytes
             emitMessage(s("Cache sementara dibersihkan", "Temporary cache cleared"))
         }
+    }
+
+    private fun computeCacheBreakdown(cacheDir: File): CacheBreakdown {
+        val stats = runCatching { engine.getEngineCacheStats() }.getOrDefault(AudioCacheStats())
+        val audioDir = File(cacheDir, AUDIO_STREAM_CACHE_DIR)
+        val audioBytes = if (stats.audioCacheBytes > 0L) {
+            stats.audioCacheBytes
+        } else {
+            computeDirectorySizeBytes(audioDir)
+        }
+
+        val artworkBytes = ARTWORK_CACHE_DIRS.sumOf { dirName ->
+            computeDirectorySizeBytes(File(cacheDir, dirName))
+        }
+
+        val httpDir = File(cacheDir, HTTP_API_CACHE_DIR)
+        val httpBytes = if (stats.httpCacheBytes > 0L) {
+            stats.httpCacheBytes
+        } else {
+            computeDirectorySizeBytes(httpDir)
+        }
+
+        val managedNames = setOf(
+            AUDIO_STREAM_CACHE_DIR,
+            HTTP_API_CACHE_DIR,
+            PLAYER_CIPHER_CACHE_DIR
+        ) + ARTWORK_CACHE_DIRS
+        val extraTempBytes = cacheDir.listFiles()
+            ?.filter { it.name !in managedNames }
+            ?.sumOf { child ->
+                if (child.isDirectory) computeDirectorySizeBytes(child) else child.length()
+            }
+            ?: 0L
+
+        return CacheBreakdown(
+            audioBytes = audioBytes.coerceAtLeast(0L),
+            artworkBytes = artworkBytes.coerceAtLeast(0L),
+            otherBytes = (httpBytes + extraTempBytes).coerceAtLeast(0L)
+        )
     }
 
     private fun computeDirectorySizeBytes(dir: File): Long {
@@ -242,5 +400,13 @@ internal class SettingsAndPreferencesController(
             if (f.isFile) sum += f.length()
         }
         return sum
+    }
+
+    private companion object {
+        const val AUDIO_STREAM_CACHE_DIR = "audio_stream"
+        const val HTTP_API_CACHE_DIR = "http_api"
+        const val PLAYER_CIPHER_CACHE_DIR = "player-cipher"
+        val ARTWORK_CACHE_DIRS = setOf("coil_art", "widget_art", "local_artwork")
+        val SAFE_TEMP_CACHE_DIRS = listOf("widget_art", "shared_lyrics", "shared_rewind", "image_cache")
     }
 }

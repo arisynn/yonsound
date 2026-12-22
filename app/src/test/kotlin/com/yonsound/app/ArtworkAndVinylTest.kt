@@ -91,4 +91,33 @@ class ArtworkAndVinylTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun widgetArtCachePrunesOldestEntriesAboveMaxLimitAndHashesDeterministically() {
+        val dir = createTempDirectory(prefix = "yonsound_widget_art_test_").toFile()
+        try {
+            assertEquals(
+                YonsoundWidgetProvider.widgetArtCacheKey("https://lh3.googleusercontent.com/abc=w180-h180"),
+                YonsoundWidgetProvider.widgetArtCacheKey("https://lh3.googleusercontent.com/abc=w180-h180")
+            )
+            assertEquals(24, YonsoundWidgetProvider.widgetArtCacheKey("https://lh3.googleusercontent.com/abc=w180-h180").length)
+
+            for (i in 1..20) {
+                val f = File(dir, "art_$i.png").apply {
+                    writeBytes(byteArrayOf(i.toByte()))
+                    setLastModified(1_000_000L + i * 1_000L)
+                }
+                assertTrue(f.exists())
+            }
+            YonsoundWidgetProvider.pruneWidgetArtCache(dir, maxFiles = 15)
+            val remaining = dir.listFiles()?.map { it.name }?.toSet().orEmpty()
+            assertEquals(15, remaining.size)
+            assertFalse("art_1.png" in remaining)
+            assertFalse("art_5.png" in remaining)
+            assertTrue("art_6.png" in remaining)
+            assertTrue("art_20.png" in remaining)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

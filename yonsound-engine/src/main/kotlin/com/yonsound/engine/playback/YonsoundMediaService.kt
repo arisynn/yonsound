@@ -43,17 +43,22 @@ class YonsoundMediaService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        YonsoundSourceBridge.configureCacheDir(applicationContext.cacheDir)
+        YonsoundSourceBridge.initializeContext(applicationContext)
         audioEffects = MediaServiceAudioEffects(this, mainHandler)
 
         val upstreamFactory = OkHttpDataSource.Factory(
             IdentityCallFactory(YonsoundHttp.defaultClient(), YonsoundSourceBridge.identities)
         )
+        val streamingFactory = DataSource.Factory {
+            YonsoundDataSource(upstreamFactory.createDataSource())
+        }
+        val cachedStreamingFactory = YonsoundAudioCache.createCacheDataSourceFactory(streamingFactory)
         val localFactory = DefaultDataSource.Factory(this)
         val sourceFactory = DataSource.Factory {
             HybridLocalBypassDataSource(
                 localSource = localFactory.createDataSource(),
-                streamingSource = YonsoundDataSource(upstreamFactory.createDataSource())
+                streamingSource = streamingFactory.createDataSource(),
+                cachedStreamingSource = cachedStreamingFactory?.createDataSource()
             )
         }
         val mediaSourceFactory = DefaultMediaSourceFactory(sourceFactory)
@@ -66,11 +71,12 @@ class YonsoundMediaService : MediaSessionService() {
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
-                /* maxBufferMs = */ 60_000,
+                /* minBufferMs = */ 10_000,
+                /* maxBufferMs = */ 25_000,
                 /* bufferForPlaybackMs = */ 600,
                 /* bufferForPlaybackAfterRebufferMs = */ 1_500
             )
+            .setBackBuffer(30_000, false)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 

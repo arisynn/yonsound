@@ -64,15 +64,18 @@ class QueueResilienceTest {
     }
 
     @Test
-    fun completePageCancelsSlowExtraButFilteredPageStillWaitsForUsefulSongs() = runTest {
-        var cancelled = false
-        val slow = provider(1) { try { awaitCancellation() } finally { cancelled = true } }
+    fun completePageSkipsSlowSecondaryButFilteredPageStillWaitsForUsefulSongs() = runTest {
+        var slowCalls = 0
+        val slow = provider(1) {
+            slowCalls++
+            awaitCancellation()
+        }
         val useful = provider { QueueBatch(listOf(song("one"), song("two"))) }
         val context = QueueContext(seed, desiredCount = 2)
         val full = DefaultQueueRecommendationEngine(listOf(slow, useful)).nextBatch(context)
         assertEquals(2, full.tracks.size)
-        assertTrue(cancelled)
-        assertEquals(500L, testScheduler.currentTime)
+        assertEquals(0, slowCalls)
+        assertEquals(0L, testScheduler.currentTime)
         val duplicate = provider { QueueBatch(listOf(seed, seed)) }
         val late = provider(50) { delay(1_500); QueueBatch(listOf(song("late"))) }
         val partial = DefaultQueueRecommendationEngine(listOf(duplicate, late)).nextBatch(context)
@@ -101,7 +104,7 @@ class QueueResilienceTest {
     @Test
     fun nativeChipNeverFallsThroughToGenericRadioOrUnfilteredArtistSearch() = runTest {
         val requests = mutableListOf<String?>()
-        val gateway = object : MetrolistNextGateway {
+        val gateway = object : YonsoundNextGateway {
             override suspend fun fetchNext(
                 videoId: String?, playlistId: String?, continuation: String?, params: String?, tunerSetting: String?
             ): NextPanelResponse {
@@ -110,7 +113,7 @@ class QueueResilienceTest {
             }
         }
         val fallbackMoods = mutableListOf<QueueMoodMode>()
-        val source = MetrolistAutomixProvider(gateway) { _, mood ->
+        val source = YonsoundAutomixProvider(gateway) { _, mood ->
             fallbackMoods += mood
             listOf(song("generic"))
         }

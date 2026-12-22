@@ -39,6 +39,9 @@ class YonsoundLoginActivity : Activity() {
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.allowFileAccess = false
+        sanitizeWebViewUserAgent(webView.settings.userAgentString)?.let { realDeviceUa ->
+            webView.settings.userAgentString = realDeviceUa
+        }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         webView.webViewClient = object : WebViewClient() {
@@ -85,4 +88,20 @@ class YonsoundLoginActivity : Activity() {
         const val LOGIN_URL =
             "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"
     }
+}
+
+/**
+ * Builds a Google-Sign-In-compatible User-Agent from the device's real WebView UA by stripping
+ * the `; wv` WebView token and `Version/x.x` marker while preserving the actual Android version,
+ * real `Build.MODEL`, and installed Chrome WebView version (never spoofing a hardcoded model).
+ */
+internal fun sanitizeWebViewUserAgent(rawUserAgent: String?): String? {
+    val raw = rawUserAgent?.trim().orEmpty()
+    if (raw.isEmpty()) return null
+    val cleaned = raw
+        .replace(Regex("""\s*;\s*wv\b""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\bVersion/\S+\s*""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\s{2,}"""), " ")
+        .trim()
+    return cleaned.takeIf { it.isNotEmpty() }
 }

@@ -219,6 +219,7 @@ import com.yonsound.engine.api.RewindSummary
 import com.yonsound.engine.api.SessionHealth
 import com.yonsound.engine.api.SmartMix
 import com.yonsound.engine.api.TrackItem
+import com.yonsound.engine.core.withArtworkSize
 import com.yonsound.engine.library.PlaylistFileCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -263,9 +264,10 @@ internal fun CatalogMessage(message: String, onRetry: (() -> Unit)? = null) {
 @Composable
 internal fun ArtistArtwork(artist: ArtistItem, modifier: Modifier) {
     val context = LocalContext.current
-    val request = remember(artist.thumbnailUrl) {
+    val sizedUrl = remember(artist.thumbnailUrl) { artist.thumbnailUrl.withArtworkSize(180) }
+    val request = remember(sizedUrl) {
         ImageRequest.Builder(context)
-            .data(artist.thumbnailUrl)
+            .data(sizedUrl)
             .crossfade(220)
             .build()
     }
@@ -541,7 +543,7 @@ internal fun TrackRowItem(
 
 @Composable
 internal fun ArtworkThumb(url: String?, sizeDp: Int) {
-    val decodePx = (sizeDp * 3).coerceIn(144, 256)
+    val decodePx = (sizeDp * 3).coerceIn(144, 180)
     TrackArtwork(
         url = url,
         contentDescription = null,
@@ -589,9 +591,9 @@ internal fun TrackArtwork(
                 else -> 160.dp
             }
             val effectiveDecodePx = when {
-                boundedSide >= 120.dp -> 512
-                boundedSide >= 72.dp -> 256
-                else -> 160
+                boundedSide >= 176.dp -> 544
+                boundedSide >= 72.dp -> 300
+                else -> 180
             }
             TrackArtworkImage(
                 url = url,
@@ -611,17 +613,23 @@ private fun TrackArtworkImage(
     effectiveDecodePx: Int
 ) {
     val context = LocalContext.current
-    var loaded by remember(url) { mutableStateOf(false) }
+    val artworkUrlPx = when {
+        effectiveDecodePx <= 200 -> 180
+        effectiveDecodePx <= 360 -> 300
+        else -> 544
+    }
+    val sizedUrl = remember(url, artworkUrlPx) { url.withArtworkSize(artworkUrlPx) }
+    var loaded by remember(sizedUrl) { mutableStateOf(false) }
     val placeholderAlpha by animateFloatAsState(
         targetValue = if (loaded) 0f else 1f,
         animationSpec = tween(220),
         label = "artwork_placeholder_alpha"
     )
-    val isLocalUri = url != null && (url.startsWith("content://") || url.startsWith("file://") || url.startsWith("/"))
+    val isLocalUri = sizedUrl != null && (sizedUrl.startsWith("content://") || sizedUrl.startsWith("file://") || sizedUrl.startsWith("/"))
     val useSmartCrop = smartCenterSquare && !(isLocalUri && effectiveDecodePx <= 192)
-    val request = remember(url, useSmartCrop, effectiveDecodePx) {
+    val request = remember(sizedUrl, useSmartCrop, effectiveDecodePx) {
         ImageRequest.Builder(context)
-            .data(url)
+            .data(sizedUrl)
             .size(effectiveDecodePx, effectiveDecodePx)
             .crossfade(if (effectiveDecodePx <= 192) 120 else 220)
             .apply {

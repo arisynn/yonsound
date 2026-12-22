@@ -103,10 +103,15 @@ internal class YonsoundPlayerCipher(
         val id: String,
         val signatureTimestamp: Int?,
         val signature: JsComponent,
-        val throttling: JsComponent
+        val throttling: JsComponent,
+        val isComplete: Boolean = false
     )
 
-    private class Confirmed(val player: LoadedPlayer, val atMs: Long)
+    private class Confirmed(
+        val player: LoadedPlayer,
+        val atMs: Long,
+        val ttlMs: Long = PLAYER_ID_TTL_MS
+    )
     private class Failure(val error: Exception, val atMs: Long) {
         fun replay(): Exception {
             val msg = "Player script unavailable (cached failure): ${error.message}"
@@ -161,9 +166,12 @@ internal class YonsoundPlayerCipher(
             try {
                 val id = discoverPlayerId(videoId)
                 val loaded = known[id] ?: readDisk(id) ?: download(id)
-                known[id] = loaded
-                while (known.size > MAX_KNOWN_PLAYERS) known.remove(known.keys.first())
-                current = Confirmed(loaded, clockMs())
+                val ttlMs = if (loaded.isComplete) PLAYER_ID_TTL_MS else PARTIAL_PLAYER_TTL_MS
+                if (loaded.isComplete) {
+                    known[id] = loaded
+                    while (known.size > MAX_KNOWN_PLAYERS) known.remove(known.keys.first())
+                }
+                current = Confirmed(loaded, clockMs(), ttlMs)
                 failure = null
                 return loaded
             } catch (e: IOException) {
@@ -177,7 +185,7 @@ internal class YonsoundPlayerCipher(
     }
 
     private fun fresh(): LoadedPlayer? =
-        current?.takeIf { clockMs() - it.atMs in 0 until PLAYER_ID_TTL_MS }?.player
+        current?.takeIf { clockMs() - it.atMs in 0 until it.ttlMs }?.player
 
     private fun resolveLastKnownGood(): LoadedPlayer? {
         lastHealthyPlayer?.let { return it }
@@ -223,16 +231,29 @@ internal class YonsoundPlayerCipher(
         val (sigSnippet, sigError) = attempt { YonsoundScriptParser.extractSignature(js) }
         val (nSnippet, nError) = attempt { YonsoundScriptParser.extractThrottling(js) }
         val player = build(id, sts, sigSnippet, sigError, nSnippet, nError)
-        // Do not cache a completely broken player for 30 minutes; throw so lastKnownGood fallback activates.
-        if (sts == null || (!player.signature.isHealthy && !player.throttling.isHealthy)) {
+        val sigHealthy = player.signature.isHealthy
+        val nHealthy = player.throttling.isHealthy
+        // Do not cache a completely broken player; throw so lastKnownGood fallback activates.
+        if (sts == null || (!sigHealthy && !nHealthy)) {
             throw PlayerScriptException(
                 sigError ?: nError ?: "Player $id did not yield healthy cipher components"
             )
         }
         // Hanya simpan ke disk & last-known-good bila ketiganya terbukti jalan.
-        if (player.signature.isHealthy && player.throttling.isHealthy) {
-            lastHealthyPlayer = player
+        if (sigHealthy && nHealthy) {
+            val complete = LoadedPlayer(id, sts, player.signature, player.throttling, isComplete = true)
+            lastHealthyPlayer = complete
             writeDisk(id, sts, sigSnippet!!, nSnippet!!)
+            return complete
+        }
+        // Partial player: merge komponen yang gagal dari lastKnownGood jika ada, dan pakai TTL singkat (2 menit).
+        val lkg = resolveLastKnownGood()
+        if (lkg != null) {
+            val mergedSig = if (sigHealthy) player.signature else lkg.signature
+            val mergedN = if (nHealthy) player.throttling else lkg.throttling
+            if (mergedSig.isHealthy && mergedN.isHealthy) {
+                return LoadedPlayer(id, sts, mergedSig, mergedN, isComplete = false)
+            }
         }
         return player
     }
@@ -269,7 +290,9 @@ internal class YonsoundPlayerCipher(
     private fun readDisk(id: String): LoadedPlayer? {
         val loaded = readDiskFile("player-$id.props", expectedId = id) ?: return null
         if (loaded.signatureTimestamp != null && loaded.signature.isHealthy && loaded.throttling.isHealthy) {
-            lastHealthyPlayer = loaded
+            val complete = LoadedPlayer(loaded.id, loaded.signatureTimestamp, loaded.signature, loaded.throttling, isComplete = true)
+            lastHealthyPlayer = complete
+            return complete
         }
         return loaded
     }
@@ -329,6 +352,7 @@ internal class YonsoundPlayerCipher(
         private const val LAST_KNOWN_GOOD_FILE = "last-known-good.props"
         private const val IFRAME_API_URL = "https://www.youtube.com/iframe_api"
         private const val PLAYER_ID_TTL_MS = 30 * 60_000L
+        private const val PARTIAL_PLAYER_TTL_MS = 2 * 60_000L
         private const val FAILURE_BACKOFF_MS = 30_000L
         private const val MAX_PLAYER_BYTES = 16L * 1024 * 1024
         private const val MAX_DISCOVERY_BYTES = 2L * 1024 * 1024

@@ -37,13 +37,15 @@ import java.io.IOException
 @OptIn(UnstableApi::class)
 internal class HybridLocalBypassDataSource(
     private val localSource: DataSource,
-    private val streamingSource: DataSource
+    private val streamingSource: DataSource,
+    private val cachedStreamingSource: DataSource? = null
 ) : DataSource {
     private var activeSource: DataSource? = null
 
     override fun addTransferListener(transferListener: TransferListener) {
         localSource.addTransferListener(transferListener)
         streamingSource.addTransferListener(transferListener)
+        cachedStreamingSource?.addTransferListener(transferListener)
     }
 
     override fun open(dataSpec: DataSpec): Long {
@@ -52,9 +54,13 @@ internal class HybridLocalBypassDataSource(
             activeSource = localSource
             return localSource.open(dataSpec)
         }
-        if (scheme == YonsoundSourceBridge.SCHEME && dataSpec.uri.host == YonsoundSourceBridge.HOST_TRACK) {
-            val trackId = dataSpec.uri.lastPathSegment
-            val offlineUri = trackId?.let { YonsoundSourceBridge.resolveOfflineDownloadUri(it) }
+        val trackId = if (scheme == YonsoundSourceBridge.SCHEME && dataSpec.uri.host == YonsoundSourceBridge.HOST_TRACK) {
+            dataSpec.uri.lastPathSegment
+        } else {
+            null
+        }
+        if (trackId != null) {
+            val offlineUri = YonsoundSourceBridge.resolveOfflineDownloadUri(trackId)
             if (offlineUri != null) {
                 try {
                     activeSource = localSource
@@ -63,6 +69,11 @@ internal class HybridLocalBypassDataSource(
                     runCatching { localSource.close() }
                     activeSource = null
                 }
+            }
+            if (cachedStreamingSource != null && YonsoundAudioCache.isCachingEnabled()) {
+                activeSource = cachedStreamingSource
+                val cacheKey = YonsoundAudioCache.cacheKey(trackId, YonsoundSourceBridge.getQuality())
+                return cachedStreamingSource.open(dataSpec.buildUpon().setKey(cacheKey).build())
             }
         }
         activeSource = streamingSource

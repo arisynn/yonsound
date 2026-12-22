@@ -26,12 +26,12 @@ import kotlinx.coroutines.withContext
 internal class YonsoundAccount(
     private val appContext: Context,
     private val authStore: YonsoundAuthStore,
-    private val innerTubeClient: YonsoundCatalogClient,
+    private val catalogClient: YonsoundCatalogClient,
     private val library: YonsoundLibrary,
     private val scope: CoroutineScope,
     private val _events: MutableSharedFlow<EngineEvent>,
     private val isReleased: () -> Boolean,
-    private val resumePlayback: () -> Unit,
+    private val onAuthRecoveryReload: (force: Boolean) -> Unit,
     private val onHealthChanged: (SessionHealth, Long?) -> Unit
 ) {
     private val _authState = MutableStateFlow(authStore.load().toAuthState())
@@ -40,7 +40,7 @@ internal class YonsoundAccount(
     /** Pengecekan sesi akun ke server. Hanya 401/403 yang dianggap sesi mati; error lain = tidak pasti. */
     private val accountProbe = AccountProbe { session ->
         try {
-            innerTubeClient.probeAccount(session)
+            catalogClient.probeAccount(session)
             true
         } catch (error: YonsoundHttpException) {
             YonsoundDiagnostics.failure(DiagnosticOperation.ACCOUNT_PROBE, error, "WEB_REMIX")
@@ -123,7 +123,7 @@ internal class YonsoundAccount(
             visitorData = visitorData
         )
         val profile = try {
-            innerTubeClient.fetchAccountProfile(baseSession)
+            catalogClient.fetchAccountProfile(baseSession)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -145,12 +145,13 @@ internal class YonsoundAccount(
             _authState.value = nextAuth
             updateSessionHealth(enriched)
         }
+        YonsoundSourceBridge.identities.resetToDefault()
         YonsoundSourceBridge.provider.clearFailedClients()
+        YonsoundSourceBridge.verificationPending = false
         webRefresher.refreshIfDue()
-        if (retryAfterLogin) {
-            retryAfterLogin = false
-            resumePlayback()
-        }
+        val forceReload = retryAfterLogin
+        retryAfterLogin = false
+        onAuthRecoveryReload(forceReload)
         Result.success(nextAuth)
     }
 

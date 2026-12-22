@@ -6,7 +6,7 @@ import com.yonsound.engine.api.ListeningEvent
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.api.rankForDiscovery
 import com.yonsound.engine.api.searchArtworkUrl
-import com.yonsound.engine.catalog.InnerTubeJsonHelpers
+import com.yonsound.engine.catalog.YonsoundJsonHelpers
 import com.yonsound.engine.catalog.YonsoundSmartFeed
 import com.yonsound.engine.library.ListeningSessionTracker
 import com.yonsound.engine.playback.PlaybackSessionSnapshot
@@ -58,7 +58,7 @@ class AdaptiveEngineTest {
             {"url":"https://img.example.test/tiny","width":44,"height":44},
             {"url":"https://other.example.test/wrong","width":132,"height":132}
         ]}""")
-        val original = InnerTubeJsonHelpers.extractBestThumbnail(thumbs)
+        val original = YonsoundJsonHelpers.extractBestThumbnail(thumbs)
         assertEquals("https://img.example.test/large", original)
         assertEquals("https://img.example.test/row", searchArtworkUrl(original, 132))
         assertEquals("https://img.example.test/card", searchArtworkUrl(original, 186))

@@ -29,7 +29,25 @@ jobs:
         shell: bash
         run: bash release/check-version-sync.sh
       - name: Test, lint, and assemble
-        run: gradle --no-daemon --continue :yonsound-queue:test :yonsound-engine:testDebugUnitTest :yonsound-engine:lintDebug :yonsound-engine:assembleRelease :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: gradle --no-daemon --continue :yonsound-queue:test :yonsound-engine:testDebugUnitTest :yonsound-engine:lintDebug :yonsound-engine:assembleRelease :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleBeta
+      - name: Stage beta APK artifact
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/beta-artifact
+          BETA_APK="$(find app/build/outputs/apk/beta -maxdepth 2 -type f -name '*.apk' | head -n 1)"
+          if [ -z "$BETA_APK" ]; then
+            echo "ERROR: Beta APK not found under app/build/outputs/apk/beta" >&2
+            exit 1
+          fi
+          cp "$BETA_APK" build/beta-artifact/Yonsound-v1.2.0-beta.apk
+          ls -lh build/beta-artifact/Yonsound-v1.2.0-beta.apk
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: yonsound-beta-apk
+          path: build/beta-artifact/Yonsound-v1.2.0-beta.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -11,10 +11,11 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Music Assistant–inspired pluggable multi-provider recommendation engine.
+ * YonSound pluggable multi-provider recommendation engine.
  *
- * Orchestrates multiple [QueueProvider]s (e.g. Metrolist primary + ListenBrainz secondary),
- * applies [QueueSafetyFilter] and [NavidromeTasteReranker], and maintains live session state:
+ * Orchestrates multiple [QueueProvider]s (e.g. [YonsoundAutomixProvider] primary + lazy secondary
+ * discovery providers such as [ListenBrainzProvider]), applies [QueueSafetyFilter] and
+ * [YonsoundTasteReranker], and maintains live session state:
  * - **Live Skip Adaptation**: 2 consecutive fast skips (< 20s) shift away from the skipped
  *   artist/cluster, reset continuation, and signal the playback layer to refresh remaining autoplay items.
  * - **Rolling Seed**: gently shifts the anchor seed to the latest genuinely enjoyed track
@@ -24,7 +25,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class DefaultQueueRecommendationEngine(
     private val providers: List<QueueProvider>,
-    private val reranker: NavidromeTasteReranker = NavidromeTasteReranker(),
+    private val reranker: YonsoundTasteReranker = YonsoundTasteReranker(),
     private val safetyFilter: QueueSafetyFilter = QueueSafetyFilter,
     private val fastSkipThresholdMs: Long = 20_000L,
     private val consecutiveSkipsToShift: Int = 2,
@@ -222,27 +223,10 @@ class DefaultQueueRecommendationEngine(
         // Do not pass listening history, library artwork/URIs, likes or model state to
         // any provider, even during capability checks. Safety exclusions remain available.
         val sourceContext = effectiveContext.forProvider()
-        val sortedProviders = providers
-            .sortedByDescending { it.priority }
-            .filter { it.canServe(sourceContext) }
-
-        // Query supporting providers concurrently with graceful error isolation.
-        // When continuing from a playlist context without an active continuation token,
-        // also fan out across up to 2 additional distinct-artist playlist seeds so the
-        // recommendation pool reflects the whole playlist vibe.
-        val secondaryPlaylistSeeds = if (
-            effectiveContext.activeMoodChip == null &&
-            effectiveContext.playlistContextTracks.size >= 2 &&
-            effectiveContext.continuationToken.isNullOrBlank()
-        ) {
-            selectSecondaryPlaylistSeeds(
-                primarySeed = effectiveContext.seedTrack,
-                playlistTracks = effectiveContext.playlistContextTracks,
-                maxAdditional = 2
-            )
-        } else {
-            emptyList()
-        }
+        val orderedProviders = providers.sortedByDescending { it.priority }
+        val primaryIndex = orderedProviders.indexOfFirst { it.canServe(sourceContext) }
+        val primaryProvider = if (primaryIndex >= 0) orderedProviders[primaryIndex] else null
+        val secondaryProviders = if (primaryIndex >= 0) orderedProviders.drop(primaryIndex + 1) else emptyList()
 
         // Normalize a long timeline just once, even when checking a second page or
         // combining several sources. Only the local filter sees these song keys.
@@ -263,36 +247,56 @@ class DefaultQueueRecommendationEngine(
             excludedFingerprints = fingerprints
         )
 
-        val (batches, secondaryBatches) = coroutineScope {
-            val primary = sortedProviders.mapIndexed { index, provider ->
-                async {
-                    fetchBounded(provider, sourceContext, if (index == 0) ::filter else null)
-                }
-            }
-            val topProvider = sortedProviders.firstOrNull()
-            val secondary = if (topProvider == null) emptyList() else secondaryPlaylistSeeds.map { extraSeed ->
-                async {
-                    val anchor = extraSeed.providerAnchor()
-                    val extraCtx = sourceContext.copy(
-                        seedTrack = anchor,
-                        currentTrack = anchor,
-                        continuationToken = null,
-                        automixPlaylistId = null
+        // Query the primary provider first; execute secondary providers (e.g. ListenBrainz)
+        // and secondary playlist seeds lazily only when the primary provider returns < desiredCount.
+        val (batches, secondaryBatches) = if (primaryProvider == null) {
+            emptyList<QueueBatch>() to emptyList<QueueBatch>()
+        } else {
+            val primaryBatch = fetchBounded(primaryProvider, sourceContext, ::filter)
+            if (primaryBatch.tracks.size >= effectiveContext.desiredCount) {
+                listOf(primaryBatch) to emptyList()
+            } else {
+                val supportingSecondary = secondaryProviders.filter { it.canServe(sourceContext) }
+                val secondaryPlaylistSeeds = if (
+                    effectiveContext.activeMoodChip == null &&
+                    effectiveContext.playlistContextTracks.size >= 2 &&
+                    effectiveContext.continuationToken.isNullOrBlank()
+                ) {
+                    selectSecondaryPlaylistSeeds(
+                        primarySeed = effectiveContext.seedTrack,
+                        playlistTracks = effectiveContext.playlistContextTracks,
+                        maxAdditional = 2
                     )
-                    if (topProvider.canServe(extraCtx)) fetchBounded(topProvider, extraCtx) else QueueBatch()
+                } else {
+                    emptyList()
+                }
+                if (supportingSecondary.isEmpty() && secondaryPlaylistSeeds.isEmpty()) {
+                    listOf(primaryBatch) to emptyList()
+                } else {
+                    coroutineScope {
+                        val extraProviderJobs = supportingSecondary.map { provider ->
+                            async { fetchBounded(provider, sourceContext) }
+                        }
+                        val secondarySeedJobs = secondaryPlaylistSeeds.map { extraSeed ->
+                            async {
+                                val anchor = extraSeed.providerAnchor()
+                                val extraCtx = sourceContext.copy(
+                                    seedTrack = anchor,
+                                    currentTrack = anchor,
+                                    continuationToken = null,
+                                    automixPlaylistId = null
+                                )
+                                if (primaryProvider.canServe(extraCtx)) {
+                                    fetchBounded(primaryProvider, extraCtx)
+                                } else {
+                                    QueueBatch()
+                                }
+                            }
+                        }
+                        (listOf(primaryBatch) + extraProviderJobs.awaitAll()) to secondarySeedJobs.awaitAll()
+                    }
                 }
             }
-            // A full primary page should not be held up by one slow discovery request.
-            // Give other sources a chance to contribute, preserving provider order.
-            val extras = primary.drop(1) + secondary
-            if (extras.isNotEmpty()) {
-                val first = primary.first().await()
-                if (first.tracks.size >= effectiveContext.desiredCount) {
-                    withTimeoutOrNull(500L) { extras.awaitAll() }
-                    extras.filterNot { it.isCompleted }.forEach { it.cancel() }
-                }
-            }
-            primary.filterNot { it.isCancelled }.awaitAll() to secondary.filterNot { it.isCancelled }.awaitAll()
         }
 
         // Merge candidates in priority order, interleaving multi-seed playlist continuations
@@ -343,7 +347,7 @@ class DefaultQueueRecommendationEngine(
             ) filter(taste.libraryFallback) else emptyList()
         }
 
-        // Local Navidrome/Feishin taste reranking + artist spacing
+        // Local YonSound taste reranking + artist spacing
         val reranked = reranker.rankAutoplay(
             candidates = filtered,
             context = effectiveContext,

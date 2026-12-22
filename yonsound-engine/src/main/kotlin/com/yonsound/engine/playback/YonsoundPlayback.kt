@@ -8,6 +8,7 @@ import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.ParserException
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -509,6 +510,10 @@ internal class YonsoundPlayback(
         lastOpenedStream = stream
     }
 
+    fun activeClientForTrack(trackId: String?): String? =
+        lastOpenedStream?.takeIf { trackId == null || it.trackId == trackId }?.sourceClient
+            ?: _flags.value.routeHealth.lastSuccessfulClient
+
     fun onNetworkChanged(online: Boolean) {
         if (!isReleased()) autoplay.onNetworkChanged(online, controller?.takeIf { it.isConnected }, rewindSoundtrackToken)
     }
@@ -523,9 +528,13 @@ internal class YonsoundPlayback(
         if (_flags.value.radioRefillFailed) autoplay.cancelRefill()
         val retryPosition = failedPositionMs
         if (playerError != null || retryPosition != null) {
-            failedPositionMs = null
-            seekTo(retryPosition ?: currentPosition)
-            prepare()
+            performFullReload(
+                preservePositionMs = retryPosition ?: currentPosition,
+                forcePlay = true,
+                invalidateRoute = false
+            )
+            autoplay.maybeExtendQueue(this, rewindSoundtrackToken)
+            return@playerCommand
         } else if (mediaItemCount > 0 && playbackState == Player.STATE_IDLE) {
             prepare()
         } else if (mediaItemCount > 0 && playbackState == Player.STATE_ENDED) {
@@ -789,27 +798,113 @@ internal class YonsoundPlayback(
         persistSessionAsync(this, force = true)
     }
 
-    fun refreshCurrentStream(preservePositionMs: Long? = null, forcePlay: Boolean? = null) = playerCommand {
+    fun reloadCurrentTrackFull(
+        preservePositionMs: Long? = null,
+        forcePlay: Boolean = true,
+        invalidateRoute: Boolean = false,
+        preferredClient: String? = null
+    ) = playerCommand {
+        performFullReload(
+            preservePositionMs = preservePositionMs,
+            forcePlay = forcePlay,
+            invalidateRoute = invalidateRoute,
+            preferredClient = preferredClient,
+            manualSwitch = false
+        )
+    }
+
+    fun reloadIfInErrorOrStalled() = playerCommand {
+        if (mediaItemCount <= 0) return@playerCommand
+        val needsReload = playerError != null ||
+            failedPositionMs != null ||
+            _playbackState.value.status == PlaybackStatus.ERROR
+        if (!needsReload) return@playerCommand
+        performFullReload(
+            preservePositionMs = failedPositionMs ?: currentPosition,
+            forcePlay = true,
+            invalidateRoute = false
+        )
+    }
+
+    fun selectStreamRoute(clientId: String) = playerCommand {
+        performFullReload(
+            preservePositionMs = null,
+            forcePlay = true,
+            invalidateRoute = false,
+            preferredClient = clientId,
+            manualSwitch = false
+        )
+    }
+
+    fun refreshCurrentStream(
+        preservePositionMs: Long? = null,
+        forcePlay: Boolean? = null,
+        manualSwitch: Boolean = true
+    ) = playerCommand {
+        performFullReload(
+            preservePositionMs = preservePositionMs,
+            forcePlay = forcePlay,
+            invalidateRoute = !manualSwitch,
+            preferredClient = null,
+            manualSwitch = manualSwitch
+        )
+    }
+
+    private fun MediaController.performFullReload(
+        preservePositionMs: Long? = null,
+        forcePlay: Boolean? = true,
+        invalidateRoute: Boolean = false,
+        preferredClient: String? = null,
+        manualSwitch: Boolean = false
+    ) {
         val savedIdx = currentMediaItemIndex
-        if (savedIdx !in 0 until mediaItemCount) return@playerCommand
+        if (savedIdx !in 0 until mediaItemCount) return
         val currentItem = getMediaItemAt(savedIdx)
         val trackId = currentItem.mediaId
         val uriScheme = currentItem.localConfiguration?.uri?.scheme?.lowercase()
         val isLocalOrOffline = uriScheme == "content" ||
             uriScheme == "file" ||
             offlineDownloadManager?.findDownloadedFile(trackId) != null
-        if (isLocalOrOffline) {
-            prefetchUpcomingFromPlayer(this)
-            return@playerCommand
-        }
-        val quality = YonsoundSourceBridge.getQuality()
-        lastOpenedStream?.takeIf { it.trackId == trackId }?.let { failing ->
-            sourceProvider.invalidateStream(quality, failing)
-            lastOpenedStream = null
-        }
-        sourceProvider.invalidateTrackStream(trackId)
         val savedPosMs = (preservePositionMs ?: failedPositionMs ?: currentPosition).coerceAtLeast(0L)
         val targetPlayWhenReady = forcePlay ?: playWhenReady
+        if (isLocalOrOffline) {
+            if (playerError != null || playbackState == Player.STATE_IDLE) {
+                failedPositionMs = null
+                val items = (0 until mediaItemCount).map { getMediaItemAt(it) }
+                setMediaItems(items, savedIdx, savedPosMs)
+                prepare()
+                playWhenReady = targetPlayWhenReady
+                if (targetPlayWhenReady) play()
+                updateFromPlayer(this)
+            }
+            prefetchUpcomingFromPlayer(this)
+            return
+        }
+        // Evict cached audio segments for this track to prevent audio/mp4 vs audio/webm container mismatch.
+        YonsoundAudioCache.evictTrack(trackId)
+        val quality = YonsoundSourceBridge.getQuality()
+        when {
+            preferredClient != null -> {
+                YonsoundSourceBridge.streamCoordinator.selectStreamRoute(trackId, preferredClient)
+                lastOpenedStream = null
+            }
+            manualSwitch -> {
+                val activeClient = lastOpenedStream?.takeIf { it.trackId == trackId }?.sourceClient
+                    ?: _flags.value.routeHealth.lastSuccessfulClient
+                YonsoundSourceBridge.streamCoordinator.switchStreamRoute(trackId, activeClient)
+                lastOpenedStream = null
+            }
+            invalidateRoute -> {
+                lastOpenedStream?.takeIf { it.trackId == trackId }?.let { failing ->
+                    sourceProvider.invalidateStream(quality, failing)
+                    lastOpenedStream = null
+                }
+                sourceProvider.invalidateTrackStream(trackId)
+            }
+            else -> {
+                sourceProvider.invalidateTrackStream(trackId)
+            }
+        }
         failedPositionMs = null
         val items = (0 until mediaItemCount).map { getMediaItemAt(it) }
         _flags.update {
@@ -821,6 +916,7 @@ internal class YonsoundPlayback(
         setMediaItems(items, savedIdx, savedPosMs)
         prepare()
         playWhenReady = targetPlayWhenReady
+        if (targetPlayWhenReady) play()
         updateFromPlayer(this)
         prefetchUpcomingFromPlayer(this)
     }
@@ -1117,9 +1213,17 @@ internal class YonsoundPlayback(
                 return
             }
             val recoveryKey = "${track?.id}:${player.currentMediaItem?.queueOccurrence}"
+            if (isParserException(error) && track != null) {
+                YonsoundAudioCache.evictTrack(track.id)
+                if (autoRecoveryAttemptedKey != recoveryKey) {
+                    autoRecoveryAttemptedKey = recoveryKey
+                    reloadCurrentTrackFull(preservePositionMs = errorPosMs, forcePlay = true, invalidateRoute = false)
+                    return
+                }
+            }
             if ((httpStatus == 403 || httpStatus == 410) && track != null && autoRecoveryAttemptedKey != recoveryKey) {
                 autoRecoveryAttemptedKey = recoveryKey
-                refreshCurrentStream(preservePositionMs = errorPosMs, forcePlay = true)
+                refreshCurrentStream(preservePositionMs = errorPosMs, forcePlay = true, manualSwitch = false)
                 return
             }
             _events.tryEmit(
@@ -1130,6 +1234,17 @@ internal class YonsoundPlayback(
                 )
             )
         }
+    }
+
+    private fun isParserException(error: PlaybackException): Boolean {
+        if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
+        ) {
+            return true
+        }
+        return generateSequence<Throwable>(error) { it.cause }.take(8).any { it is ParserException }
     }
 
     private fun findHttpStatus(error: Throwable): Int? =

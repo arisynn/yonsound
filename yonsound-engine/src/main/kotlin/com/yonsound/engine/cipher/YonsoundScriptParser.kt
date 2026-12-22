@@ -416,7 +416,7 @@ internal object YonsoundScriptParser {
             val openBrace = js.lastIndexOf('{', m.range.first)
             if (openBrace < 0) continue
             val closeBrace = JsScanner.matchClosing(js, openBrace)
-            if (closeBrace < 0 || closeBrace - openBrace > 12_000) continue
+            if (closeBrace < 0 || closeBrace - openBrace > MAX_THROTTLING_BLOCK_BYTES) continue
             val block = js.substring(openBrace, closeBrace + 1)
 
             val joinRe = Regex(
@@ -512,6 +512,7 @@ internal object YonsoundScriptParser {
         return null
     }
 
-    private const val MAX_CLOSURE_DEFS = 80
-    private const val MAX_DEF_BYTES = 12_000
+    private const val MAX_THROTTLING_BLOCK_BYTES = 32_000
+    private const val MAX_CLOSURE_DEFS = 160
+    private const val MAX_DEF_BYTES = 32_000
 }

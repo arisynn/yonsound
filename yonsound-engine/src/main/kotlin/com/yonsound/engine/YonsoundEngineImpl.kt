@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import com.yonsound.engine.api.AlbumItem
 import com.yonsound.engine.api.ArtistItem
+import com.yonsound.engine.api.AudioCacheStats
 import com.yonsound.engine.api.AudioQuality
 import com.yonsound.engine.api.ChartCatalogEntry
 import com.yonsound.engine.api.DiagnosticOperation
@@ -27,6 +28,7 @@ import com.yonsound.engine.api.RadioMood
 import com.yonsound.engine.api.RepeatMode
 import com.yonsound.engine.api.RewindPeriod
 import com.yonsound.engine.api.RewindSummary
+import com.yonsound.engine.api.StreamRouteOption
 import com.yonsound.engine.api.StreamSourceHealth
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.api.YonsoundEngine
@@ -36,6 +38,7 @@ import com.yonsound.engine.catalog.YonsoundCatalogClient
 import com.yonsound.engine.catalog.YonsoundSmartFeed
 import com.yonsound.engine.charts.ExternalChartClient
 import com.yonsound.engine.core.YonsoundDiagnostics
+import com.yonsound.engine.core.YonsoundHttp
 import com.yonsound.engine.library.ListeningHistoryStore
 import com.yonsound.engine.library.LocalLibraryStore
 import com.yonsound.engine.library.RewindAggregator
@@ -48,6 +51,7 @@ import com.yonsound.engine.network.ClientProfileConfigs
 import com.yonsound.engine.network.VisitorDataStore
 import com.yonsound.engine.network.readClientProfileConfig
 import com.yonsound.engine.playback.PlaybackSessionStore
+import com.yonsound.engine.playback.YonsoundAudioCache
 import com.yonsound.engine.playback.YonsoundPlayback
 import com.yonsound.engine.playback.YonsoundSourceBridge
 import com.yonsound.engine.search.LocalFuzzySearch
@@ -65,6 +69,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -96,7 +101,7 @@ internal class YonsoundEngineImpl(
         invalidateStream = { quality, stream -> sourceProvider.invalidateStream(quality, stream) }
     ),
     private val authStore: YonsoundAuthStore = YonsoundAuthStore(appContext),
-    private val innerTubeClient: YonsoundCatalogClient = YonsoundCatalogClient(
+    private val catalogClient: YonsoundCatalogClient = YonsoundCatalogClient(
         onResponseCookies = YonsoundSourceBridge::absorbAccountCookies
     ),
     private val smartFeed: YonsoundSmartFeed = YonsoundSmartFeed(
@@ -130,7 +135,7 @@ internal class YonsoundEngineImpl(
     private val released = AtomicBoolean()
     internal val isReleased: Boolean get() = released.get()
 
-    private val library = YonsoundLibrary(libraryStore, sourceProvider, innerTubeClient, historyStore)
+    private val library = YonsoundLibrary(libraryStore, sourceProvider, catalogClient, historyStore)
     private val playback = YonsoundPlayback(
         appContext = appContext,
         sourceProvider = sourceProvider,
@@ -143,14 +148,24 @@ internal class YonsoundEngineImpl(
         onVerificationRequired = { onPlaybackVerificationRequired() }
     )
     private val account = YonsoundAccount(
-        appContext, authStore, innerTubeClient, library, scope, _events, { isReleased }, playback::resume
+        appContext = appContext,
+        authStore = authStore,
+        catalogClient = catalogClient,
+        library = library,
+        scope = scope,
+        _events = _events,
+        isReleased = { isReleased },
+        onAuthRecoveryReload = { force ->
+            if (force) playback.reloadCurrentTrackFull(forcePlay = true)
+            else playback.reloadIfInErrorOrStalled()
+        }
     ) { health, checkedAt ->
         _flags.update { it.copy(routeHealth = it.routeHealth.copy(session = health, lastSessionCheckMs = checkedAt)) }
     }
     private val catalog = EngineCatalogCoordinator(
         appContext = appContext,
         sourceProvider = sourceProvider,
-        innerTubeClient = innerTubeClient,
+        catalogClient = catalogClient,
         smartFeed = smartFeed,
         library = library,
         searchHistoryStore = searchHistoryStore,
@@ -184,6 +199,9 @@ internal class YonsoundEngineImpl(
         private var active: Network? = null
 
         override fun onAvailable(network: Network) {
+            if (active != null && active != network) {
+                YonsoundSourceBridge.identities.onNetworkChanged()
+            }
             active = network
         }
 
@@ -209,6 +227,7 @@ internal class YonsoundEngineImpl(
     }
 
     init {
+        YonsoundSourceBridge.initializeContext(appContext)
         YonsoundSourceBridge.setQuality(_flags.value.preferredQuality)
         connectivity?.registerDefaultNetworkCallback(playbackNetworkCallback)
         ClientProfileConfigs.loadOnFirstUse {
@@ -361,11 +380,15 @@ internal class YonsoundEngineImpl(
     override fun setIdentityConfig(config: IdentityConfig) {
         if (isReleased) return
         YonsoundSourceBridge.identities.configure(config)
+        YonsoundSourceBridge.identities.onNetworkChanged()
+        YonsoundSourceBridge.provider.clearFailedClients()
+        YonsoundSourceBridge.verificationPending = false
         val applied = YonsoundSourceBridge.identities.currentConfig()
         val poolSize = applied.proxies.size
         _flags.update {
             it.copy(identityMode = applied.mode, proxyPoolSize = poolSize, routeHealth = it.routeHealth.copy(proxyPoolSize = poolSize))
         }
+        playback.reloadIfInErrorOrStalled()
     }
 
     override fun setYouTubeClientConfig(config: YouTubeClientConfig) {
@@ -557,7 +580,7 @@ internal class YonsoundEngineImpl(
         if (session != null && !LocalAudioMetadataUtils.isLocalTrackId(resolved.id) && !ExternalChartClient.isExternalTrackId(resolved.id)) {
             scope.launch(Dispatchers.IO) {
                 runCatching {
-                    innerTubeClient.setLikeStatus(resolved.id, likedNow, session)
+                    catalogClient.setLikeStatus(resolved.id, likedNow, session)
                 }.onFailure {
                     if (it is CancellationException) throw it
                     YonsoundDiagnostics.failure(DiagnosticOperation.LIBRARY_SYNC, it, "WEB_REMIX")
@@ -703,8 +726,57 @@ internal class YonsoundEngineImpl(
 
     override fun resetStreamingRoutes() {
         if (isReleased) return
+        YonsoundSourceBridge.identities.resetToDefault()
         YonsoundSourceBridge.provider.clearFailedClients()
         YonsoundSourceBridge.verificationPending = false
+        playback.reloadIfInErrorOrStalled()
+    }
+
+    override fun getAvailableStreamRoutes(trackId: String?): List<StreamRouteOption> {
+        if (isReleased) return emptyList()
+        val targetTrack = trackId ?: playbackState.value.currentTrack?.id
+        return YonsoundSourceBridge.streamCoordinator.getAvailableRoutes(
+            trackId = targetTrack,
+            activeClient = playback.activeClientForTrack(targetTrack),
+            hasAuthSession = account.activeSession() != null
+        )
+    }
+
+    override suspend fun probeAndRefreshStreamRoutes(trackId: String?): List<StreamRouteOption> {
+        if (isReleased) return emptyList()
+        val targetTrack = trackId ?: playbackState.value.currentTrack?.id
+        return YonsoundSourceBridge.streamCoordinator.probeAndRefreshRoutes(
+            trackId = targetTrack,
+            activeClient = playback.activeClientForTrack(targetTrack),
+            hasAuthSession = account.activeSession() != null
+        )
+    }
+
+    override fun selectStreamRoute(clientId: String) {
+        if (!isReleased && clientId.isNotBlank()) {
+            playback.selectStreamRoute(clientId)
+        }
+    }
+
+    override fun setAudioCacheLimitBytes(maxBytes: Long) {
+        if (!isReleased) {
+            YonsoundAudioCache.setMaxSizeBytes(maxBytes)
+        }
+    }
+
+    override fun getEngineCacheStats(): AudioCacheStats = AudioCacheStats(
+        audioCacheBytes = YonsoundAudioCache.currentSizeBytes(),
+        maxAudioCacheBytes = YonsoundAudioCache.configuredMaxBytes(),
+        effectiveMaxAudioCacheBytes = YonsoundAudioCache.effectiveMaxBytes(),
+        httpCacheBytes = YonsoundHttp.httpCacheSizeBytes()
+    )
+
+    override suspend fun clearEngineCaches() {
+        if (isReleased) return
+        withContext(Dispatchers.IO) {
+            YonsoundAudioCache.clear()
+            YonsoundHttp.clearHttpCache()
+        }
     }
 
     override fun getListeningHistorySnapshot(): List<ListeningEvent> = historyStore.snapshot()

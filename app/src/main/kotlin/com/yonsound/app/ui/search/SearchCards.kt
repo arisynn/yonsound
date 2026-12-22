@@ -1,6 +1,7 @@
 package com.yonsound.app.ui.search
 
 import com.yonsound.app.ui.components.ArtistArtwork
+import com.yonsound.engine.core.withArtworkSize
 import com.yonsound.app.ui.theme.LiquidGlassTokens
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.PastelClickableSurface
@@ -336,7 +337,7 @@ internal fun SearchTopResultCard(
             )
             if (!topResult.thumbnailUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = topResult.thumbnailUrl,
+                    model = topResult.thumbnailUrl.withArtworkSize(180),
                     contentDescription = topResult.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

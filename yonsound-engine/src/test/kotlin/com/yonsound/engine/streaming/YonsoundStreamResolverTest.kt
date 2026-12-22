@@ -13,11 +13,17 @@ import com.yonsound.engine.core.StreamUnavailableException
 import com.yonsound.engine.core.YonsoundDiagnostics
 import com.yonsound.engine.network.SessionIdentity
 import com.yonsound.engine.session.YonsoundSession
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -53,19 +59,20 @@ class YonsoundStreamResolverTest {
     }
 
     @Test
-    fun `clientOrder places all anonymous clients before TV_AUTH unless preferAuth is set`() {
+    fun `clientOrder places all anonymous clients before TV_AUTH and WEB_REMIX_AUTH unless preferAuth is set`() {
         assertFalse(YonsoundStreamClient.TV_AUTH in YonsoundStreamResolver.clientOrder(hasSession = false))
+        assertFalse(YonsoundStreamClient.WEB_REMIX_AUTH in YonsoundStreamResolver.clientOrder(hasSession = false))
         assertEquals(
             listOf(
                 YonsoundStreamClient.VISIONOS,
-                YonsoundStreamClient.ANDROID_VR,
-                YonsoundStreamClient.ANDROID_KIDS,
-                YonsoundStreamClient.IOS_KIDS,
-                YonsoundStreamClient.TV_ANON,
-                YonsoundStreamClient.IOS,
+                YonsoundStreamClient.IOS_PRODUCER,
+                YonsoundStreamClient.TV_SAMSUNG,
                 YonsoundStreamClient.WEB_EMBEDDED,
                 YonsoundStreamClient.MWEB,
-                YonsoundStreamClient.TV_AUTH
+                YonsoundStreamClient.ANDROID_KIDS,
+                YonsoundStreamClient.IOS_KIDS,
+                YonsoundStreamClient.TV_AUTH,
+                YonsoundStreamClient.WEB_REMIX_AUTH
             ),
             YonsoundStreamResolver.clientOrder(hasSession = true)
         )
@@ -73,11 +80,16 @@ class YonsoundStreamResolverTest {
             YonsoundStreamClient.TV_AUTH,
             YonsoundStreamResolver.clientOrder(hasSession = true, preferAuth = true).first()
         )
+        // Deprecated SABR/PO-token clients are excluded from active defaults
+        val defaults = YonsoundStreamResolver.clientOrder(hasSession = true)
+        assertFalse(YonsoundStreamClient.ANDROID_VR in defaults)
+        assertFalse(YonsoundStreamClient.IOS in defaults)
+        assertFalse(YonsoundStreamClient.TV_ANON in defaults)
     }
 
     @Test
     fun `clientOrder skips excluded clients and disabled kill-switch clients`() {
-        val config = YouTubeClientConfig.fromJson("""{"disabledClients":["ANDROID_VR"]}""")
+        val config = YouTubeClientConfig.fromJson("""{"disabledClients":["IOS_PRODUCER"]}""")
         val filtered = YonsoundStreamResolver.clientOrder(
             hasSession = true,
             excludedClients = setOf(YonsoundStreamClient.VISIONOS.name),
@@ -85,13 +97,13 @@ class YonsoundStreamResolverTest {
         )
         assertEquals(
             listOf(
-                YonsoundStreamClient.ANDROID_KIDS,
-                YonsoundStreamClient.IOS_KIDS,
-                YonsoundStreamClient.TV_ANON,
-                YonsoundStreamClient.IOS,
+                YonsoundStreamClient.TV_SAMSUNG,
                 YonsoundStreamClient.WEB_EMBEDDED,
                 YonsoundStreamClient.MWEB,
-                YonsoundStreamClient.TV_AUTH
+                YonsoundStreamClient.ANDROID_KIDS,
+                YonsoundStreamClient.IOS_KIDS,
+                YonsoundStreamClient.TV_AUTH,
+                YonsoundStreamClient.WEB_REMIX_AUTH
             ),
             filtered
         )
@@ -154,7 +166,7 @@ class YonsoundStreamResolverTest {
             }
         )
 
-        // Two failures trip VISIONOS circuit open (ANDROID_VR serves both calls).
+        // Two failures trip VISIONOS circuit open (IOS_PRODUCER serves both calls).
         resolver.resolveAudioStream("dQw4w9WgXcQ", AudioQuality.HIGH)
         resolver.resolveAudioStream("dQw4w9WgXcQ", AudioQuality.HIGH)
         assertTrue(resolver.isCircuitOpen(YonsoundStreamClient.VISIONOS))
@@ -162,8 +174,8 @@ class YonsoundStreamResolverTest {
         // While open, VISIONOS is skipped completely.
         tried.clear()
         val third = resolver.resolveAudioStream("dQw4w9WgXcQ", AudioQuality.HIGH)
-        assertEquals(YonsoundStreamClient.ANDROID_VR.name, third.sourceClient)
-        assertEquals(listOf(YonsoundStreamClient.ANDROID_VR), tried)
+        assertEquals(YonsoundStreamClient.IOS_PRODUCER.name, third.sourceClient)
+        assertEquals(listOf(YonsoundStreamClient.IOS_PRODUCER), tried)
 
         // Advance past openDurationMs -> half-open probe succeeds and closes circuit.
         now += 31_000L
@@ -368,7 +380,7 @@ class YonsoundStreamResolverTest {
     }
 
     @Test
-    fun `made for kids fallback resolves via ANDROID_KIDS without hitting TV_ANON`() {
+    fun `made for kids fallback prioritizes IOS_PRODUCER and ANDROID_KIDS ahead of ciphered clients`() {
         val tried = mutableListOf<YonsoundStreamClient>()
         val resolver = YonsoundStreamResolver(
             cipher = fakeCipher,
@@ -377,7 +389,7 @@ class YonsoundStreamResolverTest {
                 tried += profile
                 when (profile) {
                     YonsoundStreamClient.VISIONOS,
-                    YonsoundStreamClient.ANDROID_VR -> samplePlayerJson(status = "UNPLAYABLE")
+                    YonsoundStreamClient.IOS_PRODUCER -> samplePlayerJson(status = "UNPLAYABLE")
                     YonsoundStreamClient.ANDROID_KIDS -> samplePlayerJson(audioFormat(averageBitrate = 129_000))
                     else -> samplePlayerJson(status = "LOGIN_REQUIRED")
                 }
@@ -386,9 +398,9 @@ class YonsoundStreamResolverTest {
         val stream = resolver.resolveAudioStream("XqZsoesa55w", AudioQuality.HIGH, session = null)
         assertEquals(YonsoundStreamClient.ANDROID_KIDS.name, stream.sourceClient)
         assertFalse(YonsoundStreamClient.ANDROID_KIDS.usesCipher)
-        assertFalse(YonsoundStreamClient.TV_ANON in tried)
+        assertFalse(YonsoundStreamClient.TV_SAMSUNG in tried)
         assertEquals(
-            listOf(YonsoundStreamClient.VISIONOS, YonsoundStreamClient.ANDROID_VR, YonsoundStreamClient.ANDROID_KIDS),
+            listOf(YonsoundStreamClient.VISIONOS, YonsoundStreamClient.IOS_PRODUCER, YonsoundStreamClient.ANDROID_KIDS),
             tried
         )
     }
@@ -408,6 +420,153 @@ class YonsoundStreamResolverTest {
         val stream = resolver.resolveAudioStream("e_04ZrNroTo", AudioQuality.HIGH, session = null)
         assertEquals(YonsoundStreamClient.IOS_KIDS.name, stream.sourceClient)
         assertFalse(YonsoundStreamClient.IOS_KIDS.usesCipher)
-        assertFalse(YonsoundStreamClient.TV_ANON in tried)
+        assertFalse(YonsoundStreamClient.TV_SAMSUNG in tried)
+    }
+
+    @Test
+    fun `WEB_EMBEDDED, MWEB, TV_AUTH, and WEB_REMIX_AUTH send proper Origin, Referer, and isolate visitorId`() {
+        val recorded = mutableListOf<okhttp3.Request>()
+        val okBody = samplePlayerJson(audioFormat()).toString()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            recorded += req
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(okBody.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+
+        val resolver = YonsoundStreamResolver(
+            cipher = fakeCipher,
+            client = http,
+            clockMs = { 1_000_000L },
+            visitorData = { "anon-visitor-999" }
+        )
+        val sessionNoVisitor = YonsoundSession(
+            cookieHeader = "SAPISID=s1; __Secure-1PAPISID=s2; __Secure-3PAPISID=s3",
+            sapisid = "s1",
+            visitorData = null
+        )
+
+        resolver.resolveAudioStream("dQw4w9WgXcQ", AudioQuality.MEDIUM, preferredClient = YonsoundStreamClient.WEB_EMBEDDED.name)
+        val embedReq = recorded.last()
+        assertEquals("https://www.youtube.com", embedReq.header("Origin"))
+        assertEquals("https://www.youtube.com/embed/dQw4w9WgXcQ", embedReq.header("Referer"))
+        assertEquals("anon-visitor-999", embedReq.header("X-Goog-Visitor-Id"))
+
+        resolver.resolveAudioStream("dQw4w9WgXcQ", AudioQuality.MEDIUM, preferredClient = YonsoundStreamClient.MWEB.name)
+        val mwebReq = recorded.last()
+        assertEquals("https://m.youtube.com", mwebReq.header("Origin"))
+        assertEquals("https://m.youtube.com/watch?v=dQw4w9WgXcQ", mwebReq.header("Referer"))
+
+        resolver.resolveAudioStream(
+            "dQw4w9WgXcQ",
+            AudioQuality.MEDIUM,
+            session = sessionNoVisitor,
+            preferredClient = YonsoundStreamClient.TV_AUTH.name
+        )
+        val tvAuthReq = recorded.last()
+        assertNull("TV_AUTH must NOT receive anonymous visitorData", tvAuthReq.header("X-Goog-Visitor-Id"))
+        assertEquals("https://www.youtube.com", tvAuthReq.header("Origin"))
+        assertTrue(tvAuthReq.header("Authorization")?.contains("SAPISIDHASH") == true)
+        assertTrue(tvAuthReq.header("Authorization")?.contains("SAPISID1PHASH") == true)
+        assertTrue(tvAuthReq.header("Authorization")?.contains("SAPISID3PHASH") == true)
+
+        val stream = resolver.resolveAudioStream(
+            "dQw4w9WgXcQ",
+            AudioQuality.MEDIUM,
+            session = sessionNoVisitor,
+            identity = SessionIdentity("p1", "proxy-visitor", ProxyEndpoint("proxy.example.test", 8080)),
+            preferredClient = YonsoundStreamClient.WEB_REMIX_AUTH.name
+        )
+        val remixAuthReq = recorded.last()
+        assertNull("WEB_REMIX_AUTH must NOT receive anonymous visitorData", remixAuthReq.header("X-Goog-Visitor-Id"))
+        assertNull("WEB_REMIX_AUTH must NEVER be tied to a proxy identity", stream.identityId)
+        assertEquals("https://music.youtube.com", remixAuthReq.header("Origin"))
+        assertEquals("https://music.youtube.com/", remixAuthReq.header("Referer"))
+        assertTrue(remixAuthReq.header("Authorization")?.contains("SAPISID3PHASH") == true)
+    }
+
+    @Test
+    fun `bitrate tie-breaker prefers 128 kbps over 256 kbps to save mobile data`() {
+        val candidates = listOf(
+            AudioFormatCandidate("https://cdn.example.test/256", "audio/mp4", bitrateKbps = 256),
+            AudioFormatCandidate("https://cdn.example.test/128", "audio/mp4", bitrateKbps = 128)
+        )
+        // AudioQuality.HIGH target is 192 kbps: |128 - 192| == 64 and |256 - 192| == 64 -> tie must pick 128 kbps
+        val chosen = YonsoundStreamResolver.selectAudioFormat(candidates, AudioQuality.HIGH)
+        assertNotNull(chosen)
+        assertEquals(128, chosen!!.bitrateKbps)
+    }
+
+    @Test
+    fun `progressive video fallback is blocked on metered networks while audio-only progressive still works`() {
+        val videoProgressive = JSONObject(
+            """{"playabilityStatus":{"status":"OK"},"streamingData":{"formats":[
+            {"mimeType":"video/mp4; codecs=\"avc1, mp4a\"","audioQuality":"AUDIO_QUALITY_LOW",
+             "bitrate":500000,"url":"https://a.googlevideo.com/v?expire=3000"}]}}"""
+        )
+        val meteredResolver = YonsoundStreamResolver(
+            cipher = fakeCipher,
+            clockMs = { 1_000_000L },
+            playerFetcher = { _, _, _ -> videoProgressive },
+            isMeteredNetwork = { true }
+        )
+        assertThrows(StreamUnavailableException::class.java) {
+            meteredResolver.resolveAudioStream("dQw4w9WgXcQ", AudioQuality.MEDIUM)
+        }
+
+        // Pure audio/ progressive format is still allowed even on metered networks
+        val audioProgressive = JSONObject(
+            """{"playabilityStatus":{"status":"OK"},"streamingData":{"formats":[
+            {"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","audioQuality":"AUDIO_QUALITY_MEDIUM",
+             "bitrate":128000,"url":"https://a.googlevideo.com/a?expire=3000"}]}}"""
+        )
+        val stream = YonsoundStreamResolver.parsePlayerResponse(
+            root = audioProgressive,
+            trackId = "dQw4w9WgXcQ",
+            quality = AudioQuality.MEDIUM,
+            profile = YonsoundStreamClient.VISIONOS,
+            nowMs = 1_000_000L,
+            allowVideoProgressiveFallback = false
+        )
+        assertNotNull(stream)
+        assertEquals("audio/mp4", stream!!.mimeType)
+    }
+
+    @Test
+    fun `conditional n-param transform runs even when usesCipher is false and fails gracefully`() {
+        val nCipher = object : YonsoundCipher {
+            override fun signatureTimestamp(videoId: String) = 1
+            override fun deobfuscateSignature(videoId: String, signature: String) = signature
+            override fun throttlingSafeUrl(videoId: String, url: String) = url.replace("n=rawN", "n=fixedN")
+        }
+        val resolver = YonsoundStreamResolver(
+            cipher = nCipher,
+            clockMs = { 1_000_000L },
+            playerFetcher = { _, _, _ ->
+                samplePlayerJson(audioFormat(url = "https://cdn.example.test/v?expire=3000&n=rawN"))
+            }
+        )
+        val stream = resolver.resolveAudioStream("dQw4w9WgXcQ", AudioQuality.MEDIUM)
+        assertEquals(YonsoundStreamClient.VISIONOS.name, stream.sourceClient)
+        assertFalse(YonsoundStreamClient.VISIONOS.usesCipher)
+        assertEquals("https://cdn.example.test/v?expire=3000&n=fixedN", stream.url)
+
+        // Broken throttling cipher must fail gracefully and return original URL
+        val brokenCipher = object : YonsoundCipher {
+            override fun signatureTimestamp(videoId: String) = 1
+            override fun deobfuscateSignature(videoId: String, signature: String) = signature
+            override fun throttlingSafeUrl(videoId: String, url: String): String = error("cipher broken")
+        }
+        val safeResolver = YonsoundStreamResolver(
+            cipher = brokenCipher,
+            clockMs = { 1_000_000L },
+            playerFetcher = { _, _, _ ->
+                samplePlayerJson(audioFormat(url = "https://cdn.example.test/v?expire=3000&n=rawN"))
+            }
+        )
+        assertEquals(
+            "https://cdn.example.test/v?expire=3000&n=rawN",
+            safeResolver.resolveAudioStream("dQw4w9WgXcQ", AudioQuality.MEDIUM).url
+        )
     }
 }

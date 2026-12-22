@@ -90,6 +90,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.yonsound.app.state.CacheBreakdown
 import com.yonsound.app.ui.components.AudioQualityRow
 import com.yonsound.app.ui.components.EqualizerControls
 import com.yonsound.app.ui.components.SegmentedOptionBar
@@ -360,6 +361,7 @@ internal fun SettingsScreen(
     streamingSettings: StreamingSettings = StreamingSettings(),
     streamingMetrics: EngineMetricsSnapshot = EngineMetricsSnapshot(),
     streamSourceHealth: List<StreamSourceHealth> = emptyList(),
+    isRefreshingRoutes: Boolean = false,
     onRefreshStreamingRoutes: () -> Unit = {},
     onUpdateStreamingSettings: (StreamingSettings) -> Unit = {},
     onBuildDiagnosticsText: () -> String = { "" },
@@ -368,6 +370,9 @@ internal fun SettingsScreen(
     onSignOutYtMusic: () -> Unit,
     offlineDownloadState: OfflineDownloadState = OfflineDownloadState(),
     cacheSizeBytes: Long = 0L,
+    cacheBreakdown: CacheBreakdown = CacheBreakdown(otherBytes = cacheSizeBytes),
+    audioCacheLimitMb: Int = streamingSettings.audioCacheLimitMb,
+    onSetAudioCacheLimitMb: (Int) -> Unit = {},
     onSetDownloadQuality: (AudioQuality) -> Unit = {},
     onSetDownloadWifiOnly: (Boolean) -> Unit = {},
     onClearCache: () -> Unit = {},
@@ -1169,6 +1174,9 @@ internal fun SettingsScreen(
                     onSetDownloadWifiOnly = onSetDownloadWifiOnly,
                     onClearCache = onClearCache,
                     onRequestDeleteAllDownloads = { showDeleteAllDownloadsDialog = true },
+                    cacheBreakdown = cacheBreakdown,
+                    audioCacheLimitMb = audioCacheLimitMb,
+                    onSetAudioCacheLimitMb = onSetAudioCacheLimitMb,
                     embeddedInGroup = true
                 )
             }
@@ -1247,6 +1255,7 @@ internal fun SettingsScreen(
                             onRefreshRoutes = onRefreshStreamingRoutes,
                             onUpdateSettings = onUpdateStreamingSettings,
                             onBuildDiagnosticsText = onBuildDiagnosticsText,
+                            isRefreshingRoutes = isRefreshingRoutes,
                             embeddedInGroup = true
                         )
                         SettingsInsetDivider()
@@ -1296,6 +1305,7 @@ internal fun SettingsScreen(
             onRefreshRoutes = onRefreshStreamingRoutes,
             onUpdateSettings = onUpdateStreamingSettings,
             onBuildDiagnosticsText = onBuildDiagnosticsText,
+            isRefreshingRoutes = isRefreshingRoutes,
             onDismiss = { showRouteDetailsDialog = false }
         )
     }

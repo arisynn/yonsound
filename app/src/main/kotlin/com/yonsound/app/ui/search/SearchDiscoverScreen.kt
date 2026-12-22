@@ -1,6 +1,7 @@
 package com.yonsound.app.ui.search
 
 import com.yonsound.app.state.CatalogState
+import com.yonsound.engine.core.withArtworkSize
 import com.yonsound.app.state.SearchTab
 import com.yonsound.app.ui.components.AlbumCardItem
 import com.yonsound.app.ui.components.CatalogMessage
@@ -609,7 +610,7 @@ internal fun SearchDiscoverScreen(
                                                     )
                                                     if (!artist.thumbnailUrl.isNullOrBlank()) {
                                                         AsyncImage(
-                                                            model = artist.thumbnailUrl,
+                                                            model = artist.thumbnailUrl.withArtworkSize(180),
                                                             contentDescription = artist.name,
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier.fillMaxSize()

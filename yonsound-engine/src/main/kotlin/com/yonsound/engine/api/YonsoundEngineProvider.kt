@@ -13,7 +13,7 @@ object YonsoundEngineProvider {
 
     fun get(context: Context): YonsoundEngine {
         val appContext = context.applicationContext
-        YonsoundSourceBridge.configureCacheDir(appContext.cacheDir)
+        YonsoundSourceBridge.initializeContext(appContext)
         return instance?.takeUnless { it.isReleased } ?: synchronized(this) {
             instance?.takeUnless { it.isReleased } ?: YonsoundEngineImpl(
                 appContext = appContext,

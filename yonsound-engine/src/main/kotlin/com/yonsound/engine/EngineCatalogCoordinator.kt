@@ -29,6 +29,7 @@ import com.yonsound.engine.radio.SmartMixCurator
 import com.yonsound.engine.search.SearchHistoryStore
 import com.yonsound.engine.session.YonsoundSession
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -51,7 +52,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal class EngineCatalogCoordinator(
     private val appContext: Context,
     private val sourceProvider: MusicSourceProvider,
-    private val innerTubeClient: YonsoundCatalogClient,
+    private val catalogClient: YonsoundCatalogClient,
     private val smartFeed: YonsoundSmartFeed,
     private val library: YonsoundLibrary,
     private val searchHistoryStore: SearchHistoryStore,
@@ -74,6 +75,8 @@ internal class EngineCatalogCoordinator(
 
     private val regionChartCache = ConcurrentHashMap<String, Pair<Long, ChartPlaylist>>()
     private val catalogChartCache = ConcurrentHashMap<String, Pair<Long, ChartPlaylist>>()
+    private val inFlightRegionCharts = ConcurrentHashMap<String, CompletableDeferred<ChartPlaylist>>()
+    private val inFlightDiscoverFeeds = ConcurrentHashMap<String, CompletableDeferred<DiscoverFeed>>()
     private val resolvedExternalTracks = ConcurrentHashMap<String, TrackItem>()
     private val externalChartClient = ExternalChartClient()
     private val chartsDiskCacheFile: File by lazy { File(appContext.cacheDir, "yonsound_charts_cache_v2.json") }
@@ -231,37 +234,56 @@ internal class EngineCatalogCoordinator(
             ) {
                 return@withContext Result.success(cached.second)
             }
+            val dedupKey = regionSignature.joinToString(",")
+            if (!forceRefresh) {
+                inFlightDiscoverFeeds[dedupKey]?.let { existing ->
+                    return@withContext runCatching { existing.await() }
+                }
+            }
+            val flight = if (!forceRefresh) {
+                val created = CompletableDeferred<DiscoverFeed>()
+                val race = inFlightDiscoverFeeds.putIfAbsent(dedupKey, created)
+                if (race != null) {
+                    return@withContext runCatching { race.await() }
+                }
+                created
+            } else {
+                null
+            }
             try {
                 val session = activeSession()
                 val primaryRegions = preferredRegions.take(3)
                 val primaryExploreRegion = primaryRegions.firstOrNull { it != "ZZ" } ?: "US"
 
                 val feed = coroutineScope {
-                    val regionFeedsDeferred = primaryRegions.take(2).map { region ->
+                    val regionFeedsDeferred = primaryRegions.take(2).distinct().map { region ->
                         async {
-                            runCatching { innerTubeClient.fetchDiscoverFeed(session = session, gl = region) }
+                            runCatching { catalogClient.fetchDiscoverFeed(session = session, gl = region) }
                                 .getOrDefault(DiscoverFeed())
                         }
-                    }
-                    val fallbackSourceDeferred = async {
-                        runCatching { sourceProvider.getDiscoverFeed() }.getOrDefault(DiscoverFeed())
                     }
                     val moodsDeferred = async {
                         runCatching { smartFeed.fetchMoodsAndGenres(session = session, gl = primaryExploreRegion) }
                             .getOrDefault(emptyList())
                     }
-                    val topChartsDeferred = primaryRegions.map { region ->
+                    val topChartsDeferred = primaryRegions.distinct().map { region ->
                         async { loadRegionChartInternal(region, forceRefresh = forceRefresh, session = session) }
                     }
 
                     val regionFeeds = regionFeedsDeferred.awaitAll()
-                    val fallbackFeed = fallbackSourceDeferred.await()
                     val moods = moodsDeferred.await()
                     val loadedTopCharts = topChartsDeferred.awaitAll().associateBy { it.regionCode }
 
-                    val allFeeds = regionFeeds.filter {
+                    val nonEmptyRegionFeeds = regionFeeds.filter {
                         it.hotArtists.isNotEmpty() || it.hotSongs.isNotEmpty() || it.newReleases.isNotEmpty()
-                    }.ifEmpty { listOf(fallbackFeed) }
+                    }
+                    // Hindari panggilan FEmusic_explore ganda: hanya jalankan fallback bila region feed kosong.
+                    val fallbackFeed = if (nonEmptyRegionFeeds.isEmpty()) {
+                        runCatching { sourceProvider.getDiscoverFeed() }.getOrDefault(DiscoverFeed())
+                    } else {
+                        DiscoverFeed()
+                    }
+                    val allFeeds = nonEmptyRegionFeeds.ifEmpty { listOf(fallbackFeed) }
 
                     val mergedArtists = interleaveDistinct(allFeeds.map { it.hotArtists }, { it.id }, limit = 16)
                     val mergedSongs = interleaveDistinct(allFeeds.map { it.hotSongs }, { it.id }, limit = 24)
@@ -300,12 +322,19 @@ internal class EngineCatalogCoordinator(
                 }
                 cachedDiscoverRegionSignature = regionSignature
                 cachedDiscoverFeed = now to feed
+                flight?.complete(feed)
                 Result.success(feed)
             } catch (cancelled: CancellationException) {
+                flight?.completeExceptionally(cancelled)
                 throw cancelled
             } catch (error: Exception) {
+                flight?.completeExceptionally(error)
                 YonsoundDiagnostics.failure(DiagnosticOperation.CATALOG, error)
                 Result.failure(error)
+            } finally {
+                if (flight != null) {
+                    inFlightDiscoverFeeds.remove(dedupKey, flight)
+                }
             }
         }
 
@@ -329,7 +358,7 @@ internal class EngineCatalogCoordinator(
                 var resolvedSource = entry.source
                 val tracks: List<TrackItem> = when {
                     entry.id == "trending_new_releases" -> {
-                        val ytmNew = innerTubeClient.fetchNewReleasesSongs(session = session, gl = "US", limit = 40)
+                        val ytmNew = catalogClient.fetchNewReleasesSongs(session = session, gl = "US", limit = 40)
                         if (ytmNew.isNotEmpty()) {
                             ytmNew
                         } else {
@@ -344,10 +373,10 @@ internal class EngineCatalogCoordinator(
                         externalChartClient.fetchDeezerChartTracks(entry.deezerGenreId ?: 0, limit = 50)
                     }
                     else -> {
-                        val ytmChart = innerTubeClient.fetchRegionChart(
+                        val ytmChart = loadRegionChartInternal(
                             regionCode = entry.regionCode,
-                            session = session,
-                            limit = 50
+                            forceRefresh = forceRefresh,
+                            session = session
                         )
                         if (ytmChart.tracks.isNotEmpty()) {
                             ytmChart.tracks
@@ -511,24 +540,41 @@ internal class EngineCatalogCoordinator(
         if (!forceRefresh && cached != null && (now - cached.first) < CHARTS_CACHE_TTL_MS && cached.second.tracks.isNotEmpty()) {
             return cached.second.copy(tracks = cached.second.tracks.map(::matchLocalTrackIfEnabled))
         }
-        val fetched = innerTubeClient.fetchRegionChart(regionCode = code, session = session)
-        val matched = fetched.copy(tracks = fetched.tracks.map(::matchLocalTrackIfEnabled))
-        if (matched.tracks.isNotEmpty()) {
-            regionChartCache[code] = now to matched
-            OfficialChartCatalog.findCountryEntry(code)?.let { entry ->
-                catalogChartCache[entry.id] = now to matched.copy(
-                    id = entry.id,
-                    title = entry.title,
-                    subtitle = entry.subtitle,
-                    category = entry.category,
-                    source = ChartSource.YOUTUBE_MUSIC
-                )
-            }
-            persistChartsDiskCache()
-        } else if (cached != null && cached.second.tracks.isNotEmpty()) {
-            return cached.second.copy(tracks = cached.second.tracks.map(::matchLocalTrackIfEnabled))
+        val mine = CompletableDeferred<ChartPlaylist>()
+        val existing = if (!forceRefresh) inFlightRegionCharts.putIfAbsent(code, mine) else null
+        if (existing != null) {
+            val shared = existing.await()
+            return shared.copy(tracks = shared.tracks.map(::matchLocalTrackIfEnabled))
         }
-        return matched
+        try {
+            val fetched = catalogClient.fetchRegionChart(regionCode = code, session = session)
+            val matched = fetched.copy(tracks = fetched.tracks.map(::matchLocalTrackIfEnabled))
+            val result = if (matched.tracks.isNotEmpty()) {
+                regionChartCache[code] = now to matched
+                OfficialChartCatalog.findCountryEntry(code)?.let { entry ->
+                    catalogChartCache[entry.id] = now to matched.copy(
+                        id = entry.id,
+                        title = entry.title,
+                        subtitle = entry.subtitle,
+                        category = entry.category,
+                        source = ChartSource.YOUTUBE_MUSIC
+                    )
+                }
+                persistChartsDiskCache()
+                matched
+            } else if (cached != null && cached.second.tracks.isNotEmpty()) {
+                cached.second.copy(tracks = cached.second.tracks.map(::matchLocalTrackIfEnabled))
+            } else {
+                matched
+            }
+            mine.complete(result)
+            return result
+        } catch (error: Throwable) {
+            mine.completeExceptionally(error)
+            throw error
+        } finally {
+            inFlightRegionCharts.remove(code, mine)
+        }
     }
 
     private fun matchLocalTrackIfEnabled(track: TrackItem): TrackItem {

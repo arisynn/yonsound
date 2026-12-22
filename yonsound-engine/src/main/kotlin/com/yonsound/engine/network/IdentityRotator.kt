@@ -18,7 +18,7 @@ import java.util.Random
 
 /**
  * Identitas jalur proxy: visitor ID yang diminta lewat proxy itu + proxy-nya. Stream yang di-resolve
- * lewat identitas ini harus diputar lewat proxy yang sama, karena URL stream YouTube terikat ke IP
+ * lewat identitas ini harus diputar lewat proxy yang sama, karena URL stream terikat ke IP
  * yang meminta. Jalur default (ID stabil + IP asli) tidak punya [SessionIdentity] (null).
  */
 internal data class SessionIdentity(
@@ -40,14 +40,16 @@ internal data class Route(
 )
 
 /**
- * Mengatur jalur keluar (ID + IP) saat YouTube meminta verifikasi.
+ * Mengatur jalur keluar (ID + IP) saat layanan meminta verifikasi.
  *
  * - Default: visitor ID stabil dan IP asli ([IdentityStage.DEFAULT]).
  * - Kena verifikasi pertama: visitor ID diganti ([IdentityStage.NEW_ID]), IP tetap.
- * - Masih kena: pindah ke proxy ([IdentityStage.PROXY]) dengan visitor ID baru yang diminta lewat
- *   proxy itu. Proxy yang gagal diistirahatkan [PROXY_COOLDOWN_MS] dan digantikan proxy lain.
+ * - Masih kena & ada proxy: pindah ke proxy ([IdentityStage.PROXY]) dengan visitor ID baru lewat
+ *   proxy itu. Proxy gagal diistirahatkan [PROXY_COOLDOWN_MS] dan digantikan proxy lain.
+ * - Tanpa proxy: jendela rotasi selektif terkontrol hingga [MAX_DIRECT_ROTATIONS] kali per
+ *   [DIRECT_WINDOW_MS] (15 menit) dengan backoff singkat [directRotationBackoffMs] (default 15 dtk).
  * - Setelah [IdentityConfig.proxyHoldMinutes] di proxy, kembali ke IP asli.
- * - Bila tenang lebih dari [STAGE_RESET_MS], verifikasi berikutnya mulai lagi dari ganti ID.
+ * - Reset otomatis pada pergantian jaringan, login manual, perubahan proxy, atau [resetToDefault].
  */
 internal class IdentityRotator(
     private val baseClient: OkHttpClient = YonsoundHttp.defaultClient(),
@@ -57,7 +59,8 @@ internal class IdentityRotator(
     private val directIdRotator: () -> Boolean = VisitorDataStore::rotate,
     /** Feature flag rotasi visitor ID/proxy: aktif otomatis secara default agar pemutaran tidak terganggu verifikasi, dan bisa dimatikan lewat config. */
     @Volatile
-    private var rotationEnabled: Boolean = true
+    private var rotationEnabled: Boolean = true,
+    private val directRotationBackoffMs: Long = DIRECT_ROTATION_BACKOFF_MS
 ) {
     /** Melindungi peta kecil di bawah. Tidak pernah dipegang sambil menunggu jaringan. */
     private val lock = Any()
@@ -75,6 +78,8 @@ internal class IdentityRotator(
     /** DEFAULT atau NEW_ID: tahap jalur langsung. Dijaga [escalateLock]. */
     private var directStage = IdentityStage.DEFAULT
     private var lastEscalationMs = 0L
+    private var lastProxyReleaseMs = Long.MIN_VALUE
+    private val directRotationTimestamps = ArrayDeque<Long>()
 
     @Volatile
     private var proxySinceMs = 0L
@@ -115,7 +120,49 @@ internal class IdentityRotator(
             if (current.stage == IdentityStage.PROXY &&
                 (newConfig.mode != IdentityMode.ON_VERIFICATION || proxy !in proxies)
             ) {
+                lastProxyReleaseMs = clockMs()
                 changed = setRoute(directStage, null)
+            }
+        }
+        changed?.let { notifyChanged(it) }
+    }
+
+    /**
+     * Reset jendela rotasi langsung & cooldown proxy (dipanggil pada Login manual, Reset jalur,
+     * atau pemulihan manual).
+     */
+    fun resetToDefault() {
+        val changed: Route? = synchronized(escalateLock) {
+            synchronized(lock) {
+                badUntilMs.clear()
+            }
+            directRotationTimestamps.clear()
+            directStage = IdentityStage.DEFAULT
+            lastEscalationMs = 0L
+            lastProxyReleaseMs = Long.MIN_VALUE
+            if (route.stage != IdentityStage.DEFAULT || route.identity != null) {
+                setRoute(IdentityStage.DEFAULT, null)
+            } else {
+                null
+            }
+        }
+        changed?.let { notifyChanged(it) }
+    }
+
+    /**
+     * Dipanggil saat jaringan berpindah (mis. Wi-Fi <-> Data Seluler): me-reset kuota rotasi
+     * visitorId langsung agar IP baru mulai dari kondisi bersih.
+     */
+    fun onNetworkChanged() {
+        val changed: Route? = synchronized(escalateLock) {
+            directRotationTimestamps.clear()
+            directStage = IdentityStage.DEFAULT
+            lastEscalationMs = 0L
+            lastProxyReleaseMs = Long.MIN_VALUE
+            if (route.stage == IdentityStage.NEW_ID) {
+                setRoute(IdentityStage.DEFAULT, null)
+            } else {
+                null
             }
         }
         changed?.let { notifyChanged(it) }
@@ -133,7 +180,12 @@ internal class IdentityRotator(
         }
         if (!isProxyBad && clockMs() - proxySinceMs < config.proxyHoldMinutes * 60_000L) return snapshot
         val changed: Route? = synchronized(escalateLock) {
-            if (route.generation == snapshot.generation) setRoute(directStage, null) else null
+            if (route.generation == snapshot.generation) {
+                lastProxyReleaseMs = clockMs()
+                setRoute(directStage, null)
+            } else {
+                null
+            }
         }
         changed?.let { notifyChanged(it) }
         return route
@@ -150,7 +202,50 @@ internal class IdentityRotator(
         return outcome.retry
     }
 
+    /**
+     * Rotasi visitor ID langsung yang disengaja untuk loop-back dari klien akun (`TV_AUTH`/`WEB_REMIX_AUTH`)
+     * gagal kembali ke jalur anonim. Menghormati batas [MAX_DIRECT_ROTATIONS] per jendela 15 menit.
+     */
+    fun rotateDirectForLoopback(bypassBackoff: Boolean = true): Boolean {
+        val outcome = synchronized(escalateLock) {
+            if (!isRotationEnabled()) return@synchronized Outcome(false)
+            if (config.mode != IdentityMode.ON_VERIFICATION) return@synchronized Outcome(false)
+            val now = clockMs()
+            pruneDirectWindowLocked(now)
+            if (!canRotateDirectLocked(now, bypassBackoff)) return@synchronized Outcome(false)
+            val rotated = runCatching { directIdRotator() }.getOrDefault(false)
+            if (!rotated) return@synchronized Outcome(false)
+            directRotationTimestamps.addLast(now)
+            directStage = IdentityStage.NEW_ID
+            lastEscalationMs = now
+            Outcome(true, setRoute(IdentityStage.NEW_ID, null))
+        }
+        outcome.changed?.let { notifyChanged(it) }
+        return outcome.retry
+    }
+
+    internal fun remainingDirectRotations(): Int = synchronized(escalateLock) {
+        pruneDirectWindowLocked(clockMs())
+        (MAX_DIRECT_ROTATIONS - directRotationTimestamps.size).coerceAtLeast(0)
+    }
+
     private class Outcome(val retry: Boolean, val changed: Route? = null)
+
+    private fun pruneDirectWindowLocked(now: Long) {
+        while (directRotationTimestamps.isNotEmpty() && now - directRotationTimestamps.first() > DIRECT_WINDOW_MS) {
+            directRotationTimestamps.removeFirst()
+        }
+        val recentlyLeftProxy = lastProxyReleaseMs != Long.MIN_VALUE && now - lastProxyReleaseMs <= DIRECT_WINDOW_MS
+        if (directRotationTimestamps.isEmpty() && !recentlyLeftProxy && directStage == IdentityStage.NEW_ID) {
+            directStage = IdentityStage.DEFAULT
+        }
+    }
+
+    private fun canRotateDirectLocked(now: Long, bypassBackoff: Boolean = false): Boolean {
+        if (directRotationTimestamps.size >= MAX_DIRECT_ROTATIONS) return false
+        val lastRotation = directRotationTimestamps.lastOrNull() ?: return true
+        return bypassBackoff || (now - lastRotation) >= directRotationBackoffMs
+    }
 
     private fun escalateLocked(failed: Route): Outcome {
         if (!isRotationEnabled()) return Outcome(false)
@@ -161,31 +256,47 @@ internal class IdentityRotator(
 
         val now = clockMs()
         failed.identity?.proxy?.let { markBad(it) }
-        if (failed.stage != IdentityStage.PROXY &&
-            directStage == IdentityStage.NEW_ID && now - lastEscalationMs > STAGE_RESET_MS
-        ) {
-            directStage = IdentityStage.DEFAULT
+        if (failed.stage != IdentityStage.PROXY) {
+            pruneDirectWindowLocked(now)
         }
 
-        // Tahap 1: ganti visitor ID, IP tetap.
+        // Tahap 1: ganti visitor ID di IP asli (pertama kali di jendela aktif).
         if (failed.stage != IdentityStage.PROXY && directStage == IdentityStage.DEFAULT) {
             val rotated = runCatching { directIdRotator() }.getOrDefault(false)
             if (rotated) {
+                directRotationTimestamps.addLast(now)
                 directStage = IdentityStage.NEW_ID
                 lastEscalationMs = now
                 return Outcome(true, setRoute(IdentityStage.NEW_ID, null))
             }
         }
 
-        // Tahap 2: proxy sebagai cadangan IP.
+        // Tahap 2: proxy sebagai cadangan IP bila dikonfigurasi.
         val proxyRoute = createProxyRouteLocked(cfg)
         if (proxyRoute != null) {
             lastEscalationMs = now
             return Outcome(true, proxyRoute)
         }
 
+        // Tahap 1b (tanpa proxy): izinkan hingga MAX_DIRECT_ROTATIONS rotasi visitorId per 15 menit
+        // dengan backoff adaptif singkat, alih-alih mengunci 60 menit penuh setelah 1 kali rotasi.
+        if (failed.stage != IdentityStage.PROXY && cfg.proxies.isEmpty() && canRotateDirectLocked(now)) {
+            val rotated = runCatching { directIdRotator() }.getOrDefault(false)
+            if (rotated) {
+                directRotationTimestamps.addLast(now)
+                directStage = IdentityStage.NEW_ID
+                lastEscalationMs = now
+                return Outcome(true, setRoute(IdentityStage.NEW_ID, null))
+            }
+        }
+
         // Tidak ada proxy yang bisa dipakai. Bila proxy sebelumnya baru saja gagal, kembali ke IP asli.
-        val back = if (failed.stage == IdentityStage.PROXY) setRoute(directStage, null) else null
+        val back = if (failed.stage == IdentityStage.PROXY) {
+            lastProxyReleaseMs = now
+            setRoute(directStage, null)
+        } else {
+            null
+        }
         return Outcome(false, back)
     }
 
@@ -315,8 +426,14 @@ internal class IdentityRotator(
     companion object {
         const val PROXY_COOLDOWN_MS = 10L * 60L * 1000L
 
-        /** Tenang selama ini = verifikasi berikutnya dianggap kasus baru (mulai lagi dari ganti ID). */
-        const val STAGE_RESET_MS = 60L * 60L * 1000L
+        /** Jendela rotasi visitorId langsung (15 menit, maks [MAX_DIRECT_ROTATIONS] kali). */
+        const val DIRECT_WINDOW_MS = 15L * 60L * 1000L
+
+        /** Alias kompatibilitas untuk jendela reset tahap langsung. */
+        const val STAGE_RESET_MS = DIRECT_WINDOW_MS
+
+        const val MAX_DIRECT_ROTATIONS = 3
+        const val DIRECT_ROTATION_BACKOFF_MS = 15_000L
         private const val MAX_PROXY_ATTEMPTS = 3
 
         // Lebih besar dari YonsoundStreamCache (128) supaya stream yang masih di-cache tidak kehilangan jalurnya.

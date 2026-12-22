@@ -1,6 +1,7 @@
 package com.yonsound.app.ui.library
 
 import com.yonsound.app.R
+import com.yonsound.engine.core.withArtworkSize
 import com.yonsound.app.ui.components.GroupedTrackRow
 import com.yonsound.app.ui.components.formatStorageBytes
 import com.yonsound.app.ui.player.YonsoundLayoutSpec
@@ -192,7 +193,7 @@ internal fun LibraryOverviewContent(
                             ) {
                                 if (!likedThumb.isNullOrBlank()) {
                                     AsyncImage(
-                                        model = likedThumb,
+                                        model = likedThumb.withArtworkSize(180),
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()

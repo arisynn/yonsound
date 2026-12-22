@@ -212,7 +212,7 @@ interface YonsoundEngine {
     fun exportLibraryBackupJson(): Result<String> = Result.failure(UnsupportedOperationException("Not implemented"))
     suspend fun restoreLibraryBackupJson(json: String): Result<LibraryRestoreReport> = Result.failure(UnsupportedOperationException("Not implemented"))
 
-    // YouTube Music WebView InnerTube Auth & Sync (no microG required)
+    // YouTube Music WebView Auth & Sync (no microG required)
     /** Opens the engine's own sign-in screen; the session is saved and playback retried automatically. */
     fun openYtMusicLogin() = Unit
     /** Penyegaran cookie lewat WebView tersembunyi. Mati secara default; belum diuji di perangkat. */
@@ -227,6 +227,14 @@ interface YonsoundEngine {
     fun getLastPlaybackDiagnostic(): PlaybackDiagnosticInfo? = lastPlaybackDiagnostic.value
     fun refreshCurrentStream() = Unit
     fun resetStreamingRoutes() = Unit
+    fun getAvailableStreamRoutes(trackId: String? = playbackState.value.currentTrack?.id): List<StreamRouteOption> =
+        emptyList()
+    suspend fun probeAndRefreshStreamRoutes(trackId: String? = playbackState.value.currentTrack?.id): List<StreamRouteOption> =
+        getAvailableStreamRoutes(trackId)
+    fun selectStreamRoute(clientId: String) = Unit
+    fun setAudioCacheLimitBytes(maxBytes: Long) = Unit
+    fun getEngineCacheStats(): AudioCacheStats = AudioCacheStats()
+    suspend fun clearEngineCaches() = Unit
     fun getListeningHistorySnapshot(): List<ListeningEvent> = emptyList()
     fun restoreListeningHistory(events: List<ListeningEvent>) = Unit
 

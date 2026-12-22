@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yonsound.app.state.PlayerViewModel
 import com.yonsound.app.state.VerificationPromptState
 import androidx.compose.material3.OutlinedButton
@@ -125,6 +126,8 @@ internal fun YonsoundAppOverlays(
 ) {
     val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
+    val streamRouteOptions by viewModel.streamRouteOptions.collectAsStateWithLifecycle()
+    val isProbingStreamRoutes by viewModel.isProbingStreamRoutes.collectAsStateWithLifecycle()
     val shareTrack: (TrackItem) -> Unit = { target ->
         val url = trackShareUrl(target.id)
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -218,7 +221,11 @@ internal fun YonsoundAppOverlays(
                 onOpenSession = { onShowSesiSheetChange(true) },
                 isSessionActive = sesiState.isActive,
                 onRefreshStream = viewModel::refreshCurrentStream,
-                onShareTrack = { shareTrack(track) }
+                onShareTrack = { shareTrack(track) },
+                streamRouteOptions = streamRouteOptions,
+                isProbingStreamRoutes = isProbingStreamRoutes,
+                onLoadStreamRoutes = viewModel::loadStreamRoutes,
+                onSelectStreamRoute = viewModel::selectStreamRoute
             )
         }
     }
@@ -443,6 +450,18 @@ internal fun YonsoundAppOverlays(
             } else null,
             onRefreshStream = if (isCurrent && !flags.activePlaybackIsLocal && !infoTrack.isLocal) {
                 { viewModel.refreshCurrentStream() }
+            } else null,
+            streamRouteOptions = if (isCurrent && !flags.activePlaybackIsLocal && !infoTrack.isLocal) {
+                streamRouteOptions
+            } else emptyList(),
+            isProbingStreamRoutes = if (isCurrent && !flags.activePlaybackIsLocal && !infoTrack.isLocal) {
+                isProbingStreamRoutes
+            } else false,
+            onLoadStreamRoutes = if (isCurrent && !flags.activePlaybackIsLocal && !infoTrack.isLocal) {
+                viewModel::loadStreamRoutes
+            } else null,
+            onSelectStreamRoute = if (isCurrent && !flags.activePlaybackIsLocal && !infoTrack.isLocal) {
+                viewModel::selectStreamRoute
             } else null,
             onShareTrack = if (!infoTrack.isLocal && isShareableVideoId(infoTrack.id)) {
                 { shareTrack(infoTrack) }

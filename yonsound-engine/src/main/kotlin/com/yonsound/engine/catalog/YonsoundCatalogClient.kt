@@ -38,7 +38,7 @@ internal data class YonsoundAccountProfile(
  * Authenticated YonSound catalog client using SAPISIDHASH cookies.
  * Syncs user playlists and Liked Music without requiring Google Play Services or microG.
  *
- * Delegates pure JSON parsing to [InnerTubeBrowseParsers] and [InnerTubeJsonHelpers].
+ * Delegates pure JSON parsing to [YonsoundBrowseParsers] and [YonsoundJsonHelpers].
  * Invariant: Pure JVM (compiled directly by both Android and `desktop` modules).
  */
 internal class YonsoundCatalogClient(
@@ -48,21 +48,21 @@ internal class YonsoundCatalogClient(
 ) {
     suspend fun fetchAccountProfile(session: YonsoundSession): YonsoundAccountProfile =
         withContext(Dispatchers.IO) {
-            val responseJson = postInnerTube("account/account_menu", JSONObject(), session)
+            val responseJson = postCatalogRequest("account/account_menu", JSONObject(), session)
             parseAccountProfile(responseJson)
         }
 
     /** Cek sesi secara sinkron (dipanggil dari jalur resolve). Melempar [YonsoundHttpException] bila ditolak. */
     internal fun probeAccount(session: YonsoundSession): YonsoundAccountProfile {
         val endpoint = "account/account_menu"
-        val call = innerTubeCall(endpoint, JSONObject(), session, defaultHl(), defaultGl())
+        val call = catalogRequestCall(endpoint, JSONObject(), session, defaultHl(), defaultGl())
         return call.execute().use { parseAccountProfile(parseResponse(it, endpoint, session)) }
     }
 
     suspend fun fetchLibraryPlaylists(session: YonsoundSession): List<PlaylistItem> =
         withContext(Dispatchers.IO) {
             val body = JSONObject().put("browseId", "FEmusic_liked_playlists")
-            val responseJson = postInnerTube("browse", body, session)
+            val responseJson = postCatalogRequest("browse", body, session)
             parseLibraryPlaylists(responseJson)
         }
 
@@ -79,7 +79,7 @@ internal class YonsoundCatalogClient(
         val collected = mutableListOf<TrackItem>()
         val seenIds = HashSet<String>()
         val seenTokens = HashSet<String>()
-        var responseJson = postInnerTube("browse", JSONObject().put("browseId", normalizedBrowseId), session)
+        var responseJson = postCatalogRequest("browse", JSONObject().put("browseId", normalizedBrowseId), session)
         var page = 0
         val maxPageCount = maxPages.coerceAtLeast(1)
         while (page < maxPageCount) {
@@ -92,7 +92,7 @@ internal class YonsoundCatalogClient(
                 ?.takeIf { it.isNotBlank() && seenTokens.add(it) }
                 ?: break
             responseJson = try {
-                postInnerTube("browse", JSONObject().put("continuation", nextToken), session)
+                postCatalogRequest("browse", JSONObject().put("continuation", nextToken), session)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -104,7 +104,7 @@ internal class YonsoundCatalogClient(
     }
 
     /**
-     * Best-effort YouTube Music like / unlike sync via InnerTube `like/like` or `like/removelike`.
+     * Best-effort YouTube Music like / unlike sync via catalog `like/like` or `like/removelike`.
      */
     suspend fun setLikeStatus(
         videoId: String,
@@ -115,7 +115,7 @@ internal class YonsoundCatalogClient(
         if (cleanId.isEmpty()) return@withContext false
         val endpoint = if (liked) "like/like" else "like/removelike"
         val body = JSONObject().put("target", JSONObject().put("videoId", cleanId))
-        postInnerTube(endpoint, body, session)
+        postCatalogRequest(endpoint, body, session)
         true
     }
 
@@ -131,7 +131,7 @@ internal class YonsoundCatalogClient(
         val body = JSONObject()
             .put("playlistId", cleanPlaylistId)
             .put("actions", JSONArray().put(action))
-        val responseJson = postInnerTube("browse/edit_playlist", body, session)
+        val responseJson = postCatalogRequest("browse/edit_playlist", body, session)
         responseJson.optString("status") == "STATUS_SUCCEEDED"
     }
 
@@ -148,7 +148,7 @@ internal class YonsoundCatalogClient(
                 .put("playlistId", "$prefix$videoId")
                 .put("isAudioOnly", true)
                 .put("enablePersistentPlaylistPanel", true)
-            val responseJson = runCatching { postInnerTube("next", body, session) }.getOrNull() ?: continue
+            val responseJson = runCatching { postCatalogRequest("next", body, session) }.getOrNull() ?: continue
             val tracks = parseNextRadioTracks(responseJson).take(bounded)
             if (tracks.any { it.id != videoId }) return@withContext tracks
         }
@@ -162,7 +162,7 @@ internal class YonsoundCatalogClient(
         hl: String = defaultHl()
     ): List<TrackItem> = withContext(Dispatchers.IO) {
         val body = JSONObject().put("browseId", "FEmusic_home")
-        val responseJson = postInnerTube("browse", body, session, defaultGl = gl, defaultHl = hl)
+        val responseJson = postCatalogRequest("browse", body, session, defaultGl = gl, defaultHl = hl)
         parseHomeQuickPicks(responseJson).take(limit.coerceAtLeast(1))
     }
 
@@ -173,7 +173,7 @@ internal class YonsoundCatalogClient(
         hl: String = defaultHl()
     ): List<AlbumItem> = withContext(Dispatchers.IO) {
         val body = JSONObject().put("browseId", "FEmusic_home")
-        val responseJson = postInnerTube("browse", body, session, defaultGl = gl, defaultHl = hl)
+        val responseJson = postCatalogRequest("browse", body, session, defaultGl = gl, defaultHl = hl)
         parseHomeAlbums(responseJson).take(limit.coerceAtLeast(1))
     }
 
@@ -189,7 +189,7 @@ internal class YonsoundCatalogClient(
         val body = JSONObject()
             .put("query", trimmed)
             .put("params", SEARCH_PARAMS_ALBUMS)
-        val responseJson = postInnerTube("search", body, session, defaultGl = gl, defaultHl = hl)
+        val responseJson = postCatalogRequest("search", body, session, defaultGl = gl, defaultHl = hl)
         parseSearchAlbums(responseJson).take(limit)
     }
 
@@ -226,14 +226,14 @@ internal class YonsoundCatalogClient(
             attemptGl: String,
             attemptHl: String
         ): Pair<List<TrackItem>, String?> {
-            val root = postInnerTube(
+            val root = postCatalogRequest(
                 "browse",
                 JSONObject().put("browseId", targetBrowseId),
                 attemptSession,
                 defaultGl = attemptGl,
                 defaultHl = attemptHl
             )
-            val albumCover = InnerTubeBrowseParsers.extractHeaderThumbnail(root) ?: album.thumbnailUrl
+            val albumCover = YonsoundBrowseParsers.extractHeaderThumbnail(root) ?: album.thumbnailUrl
             val parsed = parsePlaylistTracks(root, availableOnly = true)
                 .ifEmpty { parsePlaylistTracks(root, availableOnly = false) }
             if (parsed.isNotEmpty()) {
@@ -252,14 +252,14 @@ internal class YonsoundCatalogClient(
             val vlBrowseId = if (olakId.startsWith("VL")) olakId else "VL$olakId"
             if (vlBrowseId != targetBrowseId) {
                 val olakTracks = try {
-                    val olakRoot = postInnerTube(
+                    val olakRoot = postCatalogRequest(
                         "browse",
                         JSONObject().put("browseId", vlBrowseId),
                         attemptSession,
                         defaultGl = attemptGl,
                         defaultHl = attemptHl
                     )
-                    val olakCover = InnerTubeBrowseParsers.extractHeaderThumbnail(olakRoot) ?: albumCover
+                    val olakCover = YonsoundBrowseParsers.extractHeaderThumbnail(olakRoot) ?: albumCover
                     val rawOlak = parsePlaylistTracks(olakRoot, availableOnly = true)
                         .ifEmpty { parsePlaylistTracks(olakRoot, availableOnly = false) }
                     normalizeAlbumTracks(rawOlak, olakCover)
@@ -276,13 +276,13 @@ internal class YonsoundCatalogClient(
                 }
             }
 
-            // Secondary InnerTube fallback: `next` endpoint for the extracted OLAK5uy_ playlist
+            // Secondary catalog fallback: `next` endpoint for the extracted OLAK5uy_ playlist
             val nextTracks = try {
                 val nextBody = JSONObject()
                     .put("playlistId", olakId.removePrefix("VL"))
                     .put("isAudioOnly", true)
                     .put("enablePersistentPlaylistPanel", true)
-                val nextRoot = postInnerTube(
+                val nextRoot = postCatalogRequest(
                     "next",
                     nextBody,
                     attemptSession,
@@ -373,15 +373,15 @@ internal class YonsoundCatalogClient(
         session: YonsoundSession? = null
     ): ArtistProfile = withContext(Dispatchers.IO) {
         val body = JSONObject().put("browseId", artist.id)
-        val root = postInnerTube("browse", body, session = session, defaultHl = "en")
+        val root = postCatalogRequest("browse", body, session = session, defaultHl = "en")
         val parsed = parseArtistProfile(root, fallbackArtist = artist)
         val shelf = findArtistSongShelf(root)
         val playlistId = shelf?.let(::artistSongPlaylistId)
         val fullTracks = if (playlistId != null && parsed.popularTracks.size < trackLimit) {
             val expanded = try {
-                val playlist = postInnerTube("browse", JSONObject().put("browseId", playlistId), session = session)
+                val playlist = postCatalogRequest("browse", JSONObject().put("browseId", playlistId), session = session)
                 var tracks = emptyList<TrackItem>()
-                InnerTubeJsonHelpers.walkJsonObjects(playlist) { obj ->
+                YonsoundJsonHelpers.walkJsonObjects(playlist) { obj ->
                     val playlistShelf = obj.optJSONObject("musicPlaylistShelfRenderer")
                     if (tracks.isEmpty() && playlistShelf != null) {
                         tracks = parsePlaylistTracks(playlistShelf, availableOnly = true)
@@ -409,7 +409,7 @@ internal class YonsoundCatalogClient(
     ): DiscoverFeed = withContext(Dispatchers.IO) {
         val effectiveGl = if (gl.equals("ZZ", ignoreCase = true)) "US" else gl.uppercase(Locale.ROOT)
         val exploreJson = runCatching {
-            postInnerTube("browse", JSONObject().put("browseId", "FEmusic_explore"), session, defaultGl = effectiveGl, defaultHl = hl)
+            postCatalogRequest("browse", JSONObject().put("browseId", "FEmusic_explore"), session, defaultGl = effectiveGl, defaultHl = hl)
         }.getOrNull()
         val chartsJson = runCatching {
             postChartsBrowse(gl.uppercase(Locale.ROOT), session, hl)
@@ -446,7 +446,7 @@ internal class YonsoundCatalogClient(
             val chartPlaylistId = extractChartSongPlaylistId(chartsJson)
             if (!chartPlaylistId.isNullOrBlank()) {
                 val expanded = runCatching {
-                    val plJson = postInnerTube(
+                    val plJson = postCatalogRequest(
                         "browse",
                         JSONObject().put("browseId", chartPlaylistId),
                         session,
@@ -478,7 +478,7 @@ internal class YonsoundCatalogClient(
         limit: Int = 35
     ): List<TrackItem> = withContext(Dispatchers.IO) {
         val json = runCatching {
-            postInnerTube(
+            postCatalogRequest(
                 "browse",
                 JSONObject().put("browseId", "FEmusic_new_releases"),
                 session,
@@ -500,9 +500,9 @@ internal class YonsoundCatalogClient(
             .put("browseId", "FEmusic_charts")
             .put("formData", JSONObject().put("selectedValues", JSONArray().put(regionCode)))
         return runCatching {
-            postInnerTube("browse", body, session, defaultGl = effectiveGl, defaultHl = hl)
+            postCatalogRequest("browse", body, session, defaultGl = effectiveGl, defaultHl = hl)
         }.getOrElse {
-            postInnerTube(
+            postCatalogRequest(
                 "browse",
                 JSONObject().put("browseId", "FEmusic_charts"),
                 session,
@@ -512,21 +512,21 @@ internal class YonsoundCatalogClient(
         }
     }
 
-    private suspend fun postInnerTube(
+    private suspend fun postCatalogRequest(
         endpoint: String,
         extraBody: JSONObject,
         session: YonsoundSession?,
         defaultHl: String = defaultHl(),
         defaultGl: String = defaultGl()
     ): JSONObject {
-        val call = innerTubeCall(endpoint, extraBody, session, defaultHl, defaultGl)
+        val call = catalogRequestCall(endpoint, extraBody, session, defaultHl, defaultGl)
         return when (endpoint) {
             "search", "next" -> call.awaitCatalogResponse { parseResponse(it, endpoint, session) }
             else -> call.execute().use { parseResponse(it, endpoint, session) }
         }
     }
 
-    private fun innerTubeCall(
+    private fun catalogRequestCall(
         endpoint: String,
         extraBody: JSONObject,
         session: YonsoundSession?,
@@ -579,62 +579,62 @@ internal class YonsoundCatalogClient(
         private const val USER_AGENT = YonsoundClientVersions.WEB_REMIX_USER_AGENT
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-        internal val SUPPORTED_CHART_REGIONS = InnerTubeJsonHelpers.SUPPORTED_CHART_REGIONS
+        internal val SUPPORTED_CHART_REGIONS = YonsoundJsonHelpers.SUPPORTED_CHART_REGIONS
 
-        internal fun defaultHl(): String = InnerTubeJsonHelpers.defaultHl()
-        internal fun defaultGl(): String = InnerTubeJsonHelpers.defaultGl()
+        internal fun defaultHl(): String = YonsoundJsonHelpers.defaultHl()
+        internal fun defaultGl(): String = YonsoundJsonHelpers.defaultGl()
         internal fun normalizeChartRegion(regionCode: String): String =
-            InnerTubeJsonHelpers.normalizeChartRegion(regionCode)
+            YonsoundJsonHelpers.normalizeChartRegion(regionCode)
 
         internal fun chartMetadataForRegion(regionCode: String): Pair<String, String> =
-            InnerTubeJsonHelpers.chartMetadataForRegion(regionCode)
+            YonsoundJsonHelpers.chartMetadataForRegion(regionCode)
 
         internal fun isLikedMusicPlaylist(browseId: String?, title: String? = null): Boolean =
-            InnerTubeJsonHelpers.isLikedMusicPlaylist(browseId, title)
+            YonsoundJsonHelpers.isLikedMusicPlaylist(browseId, title)
 
         internal fun extractBrowseContinuationToken(root: JSONObject): String? =
-            InnerTubeBrowseParsers.extractBrowseContinuationToken(root)
+            YonsoundBrowseParsers.extractBrowseContinuationToken(root)
 
         internal fun extractChartSongPlaylistId(root: JSONObject): String? =
-            InnerTubeBrowseParsers.extractChartSongPlaylistId(root)
+            YonsoundBrowseParsers.extractChartSongPlaylistId(root)
 
         internal fun parseArtistProfile(root: JSONObject, fallbackArtist: ArtistItem): ArtistProfile =
-            InnerTubeBrowseParsers.parseArtistProfile(root, fallbackArtist)
+            YonsoundBrowseParsers.parseArtistProfile(root, fallbackArtist)
 
         internal fun parseDiscoverFeed(root: JSONObject): DiscoverFeed =
-            InnerTubeBrowseParsers.parseDiscoverFeed(root)
+            YonsoundBrowseParsers.parseDiscoverFeed(root)
 
         internal fun findArtistSongShelf(root: JSONObject): JSONObject? =
-            InnerTubeBrowseParsers.findArtistSongShelf(root)
+            YonsoundBrowseParsers.findArtistSongShelf(root)
 
         internal fun artistSongPlaylistId(shelf: JSONObject): String? =
-            InnerTubeBrowseParsers.artistSongPlaylistId(shelf)
+            YonsoundBrowseParsers.artistSongPlaylistId(shelf)
 
         internal fun parseAccountProfile(root: JSONObject): YonsoundAccountProfile =
-            InnerTubeBrowseParsers.parseAccountProfile(root)
+            YonsoundBrowseParsers.parseAccountProfile(root)
 
         internal fun parseLibraryPlaylists(root: JSONObject): List<PlaylistItem> =
-            InnerTubeBrowseParsers.parseLibraryPlaylists(root)
+            YonsoundBrowseParsers.parseLibraryPlaylists(root)
 
         internal fun parsePlaylistTracks(root: JSONObject, availableOnly: Boolean = false): List<TrackItem> =
-            InnerTubeBrowseParsers.parsePlaylistTracks(root, availableOnly)
+            YonsoundBrowseParsers.parsePlaylistTracks(root, availableOnly)
 
         internal fun parseNextRadioTracks(root: JSONObject): List<TrackItem> =
-            InnerTubeBrowseParsers.parseNextRadioTracks(root)
+            YonsoundBrowseParsers.parseNextRadioTracks(root)
 
         internal fun parseSearchAlbums(root: JSONObject): List<AlbumItem> =
-            InnerTubeBrowseParsers.parseSearchAlbums(root)
+            YonsoundBrowseParsers.parseSearchAlbums(root)
 
         internal fun parseHomeAlbums(root: JSONObject): List<AlbumItem> =
-            InnerTubeBrowseParsers.parseHomeAlbums(root)
+            YonsoundBrowseParsers.parseHomeAlbums(root)
 
         internal fun extractAlbumOlakPlaylistId(root: JSONObject): String? =
-            InnerTubeBrowseParsers.extractAlbumOlakPlaylistId(root)
+            YonsoundBrowseParsers.extractAlbumOlakPlaylistId(root)
 
         internal fun parseHomeQuickPicks(root: JSONObject): List<TrackItem> =
-            InnerTubeBrowseParsers.parseHomeQuickPicks(root)
+            YonsoundBrowseParsers.parseHomeQuickPicks(root)
 
         internal fun parseDurationToMs(text: String?): Long =
-            InnerTubeJsonHelpers.parseDurationToMs(text)
+            YonsoundJsonHelpers.parseDurationToMs(text)
     }
 }

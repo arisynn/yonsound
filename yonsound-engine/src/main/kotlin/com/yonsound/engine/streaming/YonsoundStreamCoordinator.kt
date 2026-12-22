@@ -2,11 +2,15 @@ package com.yonsound.engine.streaming
 
 import com.yonsound.engine.api.AudioQuality
 import com.yonsound.engine.api.ResolvedStream
+import com.yonsound.engine.api.StreamRouteOption
+import com.yonsound.engine.api.StreamRouteStatus
+import com.yonsound.engine.api.YonsoundStreamLabels
 import com.yonsound.engine.api.YouTubeClientConfig
 import com.yonsound.engine.cipher.YonsoundPlayerCipher
 import com.yonsound.engine.core.StreamRateLimitedException
 import com.yonsound.engine.core.StreamSignInRequiredException
 import com.yonsound.engine.core.YonsoundDiagnostics
+import com.yonsound.engine.core.YonsoundHttpException
 import com.yonsound.engine.network.ClientProfileConfigs
 import com.yonsound.engine.network.IdentityRotator
 import com.yonsound.engine.network.Route
@@ -20,21 +24,26 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Koordinator resolusi audio stream milik YonSound (Fase 1 + Fase 3).
+ * Koordinator resolusi audio stream milik YonSound.
  *
  * Fitur:
- * - Batas waktu total resolve: [interactiveBudgetMs] untuk jalur interaktif & [prefetchBudgetMs] untuk prefetch (F1).
- * - Exclusion klien dengan TTL [clientExclusionTtlMs] (default 15 menit) agar kegagalan sementara pulih otomatis (F2).
- * - Cooldown `preferAuth` dipersempit per lagu, bukan global, sehingga lagu lain tetap memakai klien anonim dulu (F4).
- * - Deduplikasi request in-flight dan pembatasan prefetch saat lagu sering dilewati.
+ * - Batas waktu total resolve: [interactiveBudgetMs] untuk jalur interaktif & [prefetchBudgetMs] untuk prefetch.
+ * - Pemisahan *soft-skip* / pemilihan jalur manual ([selectStreamRoute] & [switchStreamRoute])
+ *   dari *hard-exclusion* error fatal dengan TTL [clientExclusionTtlMs] (default 3 menit).
+ * - Pemulihan darurat 1x saat semua kandidat masuk *hard-exclusion*, serta pembersihan exclusion saat eskalasi berhasil.
+ * - Loop-back terstruktur 1x dari `TV_AUTH` / `WEB_REMIX_AUTH` gagal kembali ke jalur anonim + `visitorId` bersih.
+ * - Snapshot & probe live status jalur (🟢/🟡/🔴) untuk popup pemilih jalur.
  */
 internal class YonsoundStreamCoordinator(
     private val identities: IdentityRotator = IdentityRotator(),
@@ -57,12 +66,31 @@ internal class YonsoundStreamCoordinator(
     ),
     private val sourceChain: StreamSourceChain? = null
 ) {
+    private data class TrackRouteState(
+        var cursorIndex: Int = 0,
+        val softSkippedClients: LinkedHashSet<String> = LinkedHashSet(),
+        val hardExcludedClients: LinkedHashMap<String, Long> = LinkedHashMap(),
+        var preferredClient: String? = null,
+        var authFallbackUsed: Boolean = false
+    )
+
+    private data class ProbeCacheEntry(
+        val trackId: String,
+        val probedAtMs: Long,
+        val outcome: ClientProbeOutcome
+    )
+
     private val resolutionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inFlight = mutableMapOf<Pair<String, AudioQuality>, Deferred<ResolvedStream>>()
-    /** F2: trackId -> (clientName -> expiresAtEpochMs). */
-    private val failedClientsByTrack = LinkedHashMap<String, MutableMap<String, Long>>(32, 0.75f, true)
-    /** F4: trackId -> preferAuthUntilEpochMs (per-lagu, bukan global). */
+    private val routeStateLock = Any()
+    private val routeStatesByTrack = object : LinkedHashMap<String, TrackRouteState>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TrackRouteState>?): Boolean =
+            size > MAX_TRACK_ROUTE_STATES
+    }
+    /** trackId -> preferAuthUntilEpochMs (per-lagu, bukan global). */
     private val authPreferredByTrack = LinkedHashMap<String, Long>(32, 0.75f, true)
+    private val probeCache = ConcurrentHashMap<String, ProbeCacheEntry>()
+
     private var streamCacheConfig: YouTubeClientConfig? = null
     private var activePrefetches = 0
     private val speculative = mutableSetOf<Deferred<ResolvedStream>>()
@@ -78,8 +106,6 @@ internal class YonsoundStreamCoordinator(
     ): ResolvedStream {
         val budgetMs = if (interactive) interactiveBudgetMs else prefetchBudgetMs
         val pending = checkNotNull(requestStream(trackId, quality, budgetMs, prefetchOnly = false))
-        // The shared job may be a longer-running prefetch. Each listener has its own
-        // budget and timing out one listener must not cancel another listener's work.
         if (budgetMs <= 0L) return pending.await()
         return withTimeoutOrNull(budgetMs) { pending.await() }
             ?: throw SocketTimeoutException("Stream resolution budget exceeded")
@@ -102,8 +128,9 @@ internal class YonsoundStreamCoordinator(
             if (streamCacheConfig != null) {
                 cache.clear()
                 inFlight.clear()
-                synchronized(failedClientsByTrack) { failedClientsByTrack.clear() }
+                synchronized(routeStateLock) { routeStatesByTrack.clear() }
                 synchronized(authPreferredByTrack) { authPreferredByTrack.clear() }
+                probeCache.clear()
             }
             streamCacheConfig = config
         }
@@ -113,7 +140,6 @@ internal class YonsoundStreamCoordinator(
             return it
         }
 
-        // Drop excess speculative work during rapid skips. Never queue a play command behind it.
         if (prefetchOnly) {
             if (activePrefetches >= MAX_PREFETCHES) return null
             activePrefetches++
@@ -134,8 +160,6 @@ internal class YonsoundStreamCoordinator(
                 }
             }
             synchronized(inFlight) {
-                // An invalidated request may finish after a new one for the same key.
-                // Local paths have no URL expiry and must be checked again after file deletion.
                 if (inFlight[key] === coroutineContext.job &&
                     stream.sourceClient != LocalFallbackStreamSource.OFFLINE_DOWNLOAD_SOURCE_ID &&
                     stream.sourceClient != LocalFallbackStreamSource.SOURCE_ID
@@ -159,7 +183,6 @@ internal class YonsoundStreamCoordinator(
     }
 
     internal fun retainPrefetches(trackIds: Set<String>) {
-        // Detach before cancelling. A new interactive request must never inherit the cancelled job.
         val obsolete = synchronized(inFlight) {
             val removed = inFlight.filter { (key, job) -> key.first !in trackIds && job in speculative }
             removed.keys.forEach(inFlight::remove)
@@ -175,48 +198,256 @@ internal class YonsoundStreamCoordinator(
         }
     }
 
+    /**
+     * Hard-exclusion hanya untuk error fatal nyata (HTTP 403/410, UNPLAYABLE, cipher rusak)
+     * dengan TTL singkat ([clientExclusionTtlMs], default 3 menit).
+     */
     internal fun invalidate(quality: AudioQuality, expired: ResolvedStream) {
         cache.invalidate(quality, expired)
         sourceChain?.invalidate(quality, expired)
         val expiresAt = clockMs() + clientExclusionTtlMs
-        synchronized(failedClientsByTrack) {
-            val failed = failedClientsByTrack.getOrPut(expired.trackId) { LinkedHashMap() }
-            failed[expired.sourceClient] = expiresAt
-            if (failedClientsByTrack.size > 64) {
-                val oldest = failedClientsByTrack.keys.iterator()
-                if (oldest.hasNext()) {
-                    oldest.next()
-                    oldest.remove()
-                }
+        synchronized(routeStateLock) {
+            val state = routeStatesByTrack.getOrPut(expired.trackId) { TrackRouteState() }
+            state.hardExcludedClients[expired.sourceClient] = expiresAt
+            if (state.preferredClient.equals(expired.sourceClient, ignoreCase = true)) {
+                state.preferredClient = null
             }
         }
+    }
+
+    /**
+     * Pemilihan jalur manual oleh pengguna dari Popup Pemilih Jalur.
+     * Memprioritaskan [clientId] tanpa memasukkan jalur lain ke hard-exclusion.
+     */
+    internal fun selectStreamRoute(trackId: String, clientId: String) {
+        val normalized = clientId.trim().uppercase()
+        if (normalized.isEmpty()) return
+        synchronized(routeStateLock) {
+            val state = routeStatesByTrack.getOrPut(trackId) { TrackRouteState() }
+            state.preferredClient = normalized
+            state.softSkippedClients.remove(normalized)
+            state.hardExcludedClients.remove(normalized)
+            val profile = YonsoundStreamClient.findByName(normalized)
+            if (profile?.requiresAuth == true) {
+                state.authFallbackUsed = false
+            }
+        }
+        resolver.resetCircuitBreaker(normalized)
+        invalidateTrack(trackId)
+    }
+
+    /**
+     * Soft-skip manual ("Ganti jalur" cepat) dengan wrap-around tanpa mem-blacklist klien sebelumnya.
+     * Mengembalikan nama klien berikutnya yang dipilih.
+     */
+    internal fun switchStreamRoute(
+        trackId: String,
+        activeClient: String?,
+        clientConfig: YouTubeClientConfig = ClientProfileConfigs.current
+    ): String? {
+        val hasSession = runCatching { sessionProvider() }.getOrNull() != null
+        val hardExcluded = snapshotExcludedClients(trackId)
+        val allCandidates = YonsoundStreamResolver.clientOrder(
+            hasSession = hasSession,
+            excludedClients = hardExcluded,
+            clientConfig = clientConfig
+        ).ifEmpty {
+            // Jika semua kandidat masuk hard-exclusion, bersihkan agar ganti jalur tetap bisa memutar.
+            clearTrackHardExclusions(trackId)
+            YonsoundStreamResolver.clientOrder(hasSession = hasSession, clientConfig = clientConfig)
+        }
+        if (allCandidates.isEmpty()) return null
+
+        var wrappedAround = false
+        val chosen: YonsoundStreamClient = synchronized(routeStateLock) {
+            val state = routeStatesByTrack.getOrPut(trackId) { TrackRouteState() }
+            val currentName = activeClient?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+                ?: state.preferredClient
+            if (currentName != null) {
+                state.softSkippedClients.add(currentName)
+            }
+            val unskipped = allCandidates.filter { it.name !in state.softSkippedClients }
+            val next = if (unskipped.isNotEmpty()) {
+                val activeIdx = currentName?.let { name -> allCandidates.indexOfFirst { it.name == name } } ?: -1
+                if (activeIdx >= 0) {
+                    val rotated = (1..allCandidates.size)
+                        .map { offset -> allCandidates[(activeIdx + offset) % allCandidates.size] }
+                        .firstOrNull { it.name !in state.softSkippedClients }
+                        ?: unskipped.first()
+                    state.cursorIndex = allCandidates.indexOf(rotated).coerceAtLeast(0)
+                    rotated
+                } else {
+                    val idx = (state.cursorIndex + 1) % unskipped.size
+                    state.cursorIndex = allCandidates.indexOf(unskipped[idx]).coerceAtLeast(0)
+                    unskipped[idx]
+                }
+            } else {
+                // Wrap-around ke awal daftar kandidat sehat.
+                wrappedAround = true
+                state.softSkippedClients.clear()
+                state.cursorIndex = 0
+                allCandidates.first()
+            }
+            state.preferredClient = next.name
+            next
+        }
+
+        if (wrappedAround) {
+            val currentRoute = identities.currentRoute()
+            identities.escalate(currentRoute)
+            resolver.resetCircuitBreaker()
+        } else {
+            resolver.resetCircuitBreaker(chosen.name)
+        }
+        invalidateTrack(trackId)
+        return chosen.name
     }
 
     internal fun clearFailedClients() {
         prefetchCooldownUntilMs = 0L
-        synchronized(failedClientsByTrack) {
-            failedClientsByTrack.clear()
+        synchronized(routeStateLock) {
+            routeStatesByTrack.clear()
         }
         synchronized(authPreferredByTrack) {
             authPreferredByTrack.clear()
         }
+        probeCache.clear()
         resolver.resetCircuitBreaker()
         sourceChain?.reset()
     }
 
+    internal fun getAvailableRoutes(
+        trackId: String?,
+        activeClient: String?,
+        hasAuthSession: Boolean,
+        clientConfig: YouTubeClientConfig = ClientProfileConfigs.current
+    ): List<StreamRouteOption> {
+        val now = clockMs()
+        val hardExcluded = trackId?.let(::snapshotExcludedClients).orEmpty()
+        val metrics = YonsoundDiagnostics.snapshotMetrics().clients
+        val profiles = YonsoundStreamClient.activeDefaults.filter { clientConfig.isClientEnabled(it.configKey) }
+
+        return profiles.map { profile ->
+            val isActive = activeClient != null && profile.name.equals(activeClient, ignoreCase = true)
+            val isAuthAvailable = !profile.requiresAuth || hasAuthSession
+            val probe = probeCache[profile.name]?.takeIf { entry ->
+                (now - entry.probedAtMs) in 0L..PROBE_FRESH_TTL_MS &&
+                    (trackId == null || entry.trackId == trackId)
+            }
+            val metricLatency = metrics[profile.name]?.avgLatencyMs?.takeIf { it > 0L }
+
+            val (status, latencyMs, hint) = when {
+                profile.requiresAuth && !hasAuthSession ->
+                    Triple(StreamRouteStatus.RECOVERING, null, "Perlu login akun")
+                probe != null ->
+                    Triple(probe.outcome.status, probe.outcome.latencyMs ?: metricLatency, probe.outcome.detailHint)
+                profile.name in hardExcluded ->
+                    Triple(StreamRouteStatus.UNAVAILABLE, metricLatency, "Gagal sementara")
+                resolver.isCircuitOpen(profile) ->
+                    Triple(StreamRouteStatus.RECOVERING, metricLatency, "Dalam pemulihan")
+                else ->
+                    Triple(StreamRouteStatus.HEALTHY, metricLatency, if (isActive) "Aktif" else "Siap pakai")
+            }
+
+            StreamRouteOption(
+                clientId = profile.name,
+                displayName = YonsoundStreamLabels.displayName(profile.name),
+                status = status,
+                isActive = isActive,
+                requiresAuth = profile.requiresAuth,
+                isAuthAvailable = isAuthAvailable,
+                latencyMs = latencyMs,
+                detailHint = hint
+            )
+        }
+    }
+
+    /**
+     * Penyegaran jalur nyata: membersihkan exclusion & circuit breaker, lalu melakukan probe
+     * paralel ringan untuk memperbarui indikator status 🟢/🟡/🔴 sesuai kondisi jaringan saat ini.
+     */
+    internal suspend fun probeAndRefreshRoutes(
+        trackId: String?,
+        activeClient: String?,
+        hasAuthSession: Boolean,
+        clientConfig: YouTubeClientConfig = ClientProfileConfigs.current
+    ): List<StreamRouteOption> = withContext(Dispatchers.IO) {
+        clearFailedClients()
+        val session = runCatching { sessionProvider() }.getOrNull()
+        val effectiveHasAuth = hasAuthSession && session != null
+        val videoId = trackId?.let(::extractVideoId)
+        if (videoId != null) {
+            val route = identities.currentRoute()
+            val deadlineMs = computeDeadline(clockMs(), PROBE_BUDGET_MS)
+            val profiles = YonsoundStreamClient.activeDefaults.filter {
+                clientConfig.isClientEnabled(it.configKey) && (!it.requiresAuth || effectiveHasAuth)
+            }
+            withTimeoutOrNull(PROBE_BUDGET_MS) {
+                coroutineScope {
+                    profiles.map { profile ->
+                        async {
+                            val outcome = runInterruptible {
+                                resolver.probeClientAvailability(
+                                    profile = profile,
+                                    trackId = videoId,
+                                    quality = AudioQuality.MEDIUM,
+                                    session = session,
+                                    allowsMimeType = allowsMimeType,
+                                    identity = route.identity,
+                                    clientConfig = clientConfig,
+                                    deadlineMs = deadlineMs
+                                )
+                            }
+                            probeCache[profile.name] = ProbeCacheEntry(
+                                trackId = trackId,
+                                probedAtMs = clockMs(),
+                                outcome = outcome
+                            )
+                        }
+                    }.awaitAll()
+                }
+            }
+        }
+        getAvailableRoutes(trackId, activeClient, hasAuthSession, clientConfig)
+    }
+
     internal fun snapshotExcludedClients(trackId: String): Set<String> {
         val now = clockMs()
-        return synchronized(failedClientsByTrack) {
-            val map = failedClientsByTrack[trackId] ?: return@synchronized emptySet()
-            val it = map.entries.iterator()
+        return synchronized(routeStateLock) {
+            val state = routeStatesByTrack[trackId] ?: return@synchronized emptySet()
+            val it = state.hardExcludedClients.entries.iterator()
             while (it.hasNext()) {
                 if (it.next().value <= now) it.remove()
             }
-            if (map.isEmpty()) {
-                failedClientsByTrack.remove(trackId)
-                emptySet()
-            } else {
-                map.keys.toSet()
+            state.hardExcludedClients.keys.toSet()
+        }
+    }
+
+    internal fun snapshotSoftSkippedClients(trackId: String): Set<String> = synchronized(routeStateLock) {
+        routeStatesByTrack[trackId]?.softSkippedClients?.toSet().orEmpty()
+    }
+
+    private fun clearTrackHardExclusions(trackId: String) {
+        synchronized(routeStateLock) {
+            routeStatesByTrack[trackId]?.hardExcludedClients?.clear()
+        }
+    }
+
+    private fun currentPreferredClient(trackId: String): String? = synchronized(routeStateLock) {
+        routeStatesByTrack[trackId]?.preferredClient
+    }
+
+    private fun isAuthFallbackUsed(trackId: String): Boolean = synchronized(routeStateLock) {
+        routeStatesByTrack[trackId]?.authFallbackUsed == true
+    }
+
+    private fun markAuthFallbackUsed(trackId: String) {
+        synchronized(routeStateLock) {
+            val state = routeStatesByTrack.getOrPut(trackId) { TrackRouteState() }
+            state.authFallbackUsed = true
+            val preferred = YonsoundStreamClient.findByName(state.preferredClient)
+            if (preferred?.requiresAuth == true) {
+                state.preferredClient = null
             }
         }
     }
@@ -240,28 +471,57 @@ internal class YonsoundStreamCoordinator(
         clientConfig: YouTubeClientConfig,
         deadlineMs: Long = computeDeadline(clockMs(), interactiveBudgetMs)
     ): ResolvedStream {
-        val excluded = snapshotExcludedClients(trackId)
         val session = runCatching { sessionProvider() }.getOrNull()
         val preferAuth = isAuthPreferredForTrack(trackId)
+        var emergencyRecoveryUsed = false
         var escalations = 0
+
         while (true) {
             if (clockMs() >= deadlineMs) {
                 throw SocketTimeoutException("Stream resolution budget exceeded")
             }
+            var excluded = snapshotExcludedClients(trackId)
+            val preferredClient = currentPreferredClient(trackId)
+            val availableCandidates = YonsoundStreamResolver.clientOrder(
+                hasSession = session != null,
+                excludedClients = excluded,
+                preferAuth = preferAuth,
+                clientConfig = clientConfig,
+                preferredClient = preferredClient
+            )
+            // Pemulihan exhaustion 1x: jika semua kandidat masuk hard-exclusion, bersihkan & coba ulang 1x.
+            if (availableCandidates.isEmpty() && !emergencyRecoveryUsed) {
+                emergencyRecoveryUsed = true
+                clearTrackHardExclusions(trackId)
+                resolver.resetCircuitBreaker()
+                identities.escalate(identities.currentRoute())
+                excluded = emptySet()
+            }
+
             val route = identities.currentRoute()
             try {
-                return resolveOnce(trackId, quality, session, excluded, preferAuth, route, clientConfig, deadlineMs)
+                return resolveOnce(
+                    trackId = trackId,
+                    quality = quality,
+                    session = session,
+                    excluded = excluded,
+                    preferAuth = preferAuth,
+                    preferredClient = preferredClient,
+                    route = route,
+                    clientConfig = clientConfig,
+                    deadlineMs = deadlineMs
+                )
             } catch (error: Exception) {
                 val verification =
                     error is StreamRateLimitedException || error is StreamSignInRequiredException
-                val proxyFault = route.identity != null && error is IOException
+                val proxyFault = route.identity != null && error is java.io.IOException
                 if ((verification || proxyFault) &&
                     escalations < MAX_ESCALATIONS &&
                     clockMs() < deadlineMs &&
                     identities.escalate(route)
                 ) {
                     escalations++
-                    // Fresh visitorData or proxy invalidates prior per-client circuit trips (e.g. VISIONOS LOGIN_REQUIRED).
+                    clearTrackHardExclusions(trackId)
                     resolver.resetCircuitBreaker()
                     YonsoundDiagnostics.recordEscalation()
                     continue
@@ -277,32 +537,60 @@ internal class YonsoundStreamCoordinator(
         session: YonsoundSession?,
         excluded: Set<String>,
         preferAuth: Boolean,
+        preferredClient: String?,
         route: Route,
         clientConfig: YouTubeClientConfig,
         deadlineMs: Long
     ): ResolvedStream {
-        fun attempt(account: YonsoundSession?) = resolver.resolveAudioStream(
-            trackId = trackId,
-            quality = quality,
-            session = account,
-            excludedClients = excluded,
-            allowsMimeType = allowsMimeType,
-            preferAuth = preferAuth && account != null,
-            identity = route.identity,
-            clientConfig = clientConfig,
-            identityStage = route.stage,
-            deadlineMs = deadlineMs
-        )
+        fun attempt(account: YonsoundSession?, activeRoute: Route, customPreferred: String?) =
+            resolver.resolveAudioStream(
+                trackId = trackId,
+                quality = quality,
+                session = account,
+                excludedClients = excluded,
+                allowsMimeType = allowsMimeType,
+                preferAuth = preferAuth && account != null,
+                identity = activeRoute.identity,
+                clientConfig = clientConfig,
+                identityStage = activeRoute.stage,
+                deadlineMs = deadlineMs,
+                preferredClient = customPreferred
+            )
 
         return try {
-            attempt(session)
+            attempt(session, route, preferredClient)
         } catch (error: Exception) {
-            val handledAbove = error is CancellationException || error is InterruptedException || error is IOException ||
+            if (error is CancellationException || error is InterruptedException || clockMs() >= deadlineMs) {
+                throw error
+            }
+            val isAuthRejection = error is StreamSignInRequiredException ||
+                (error is YonsoundHttpException && error.code in setOf(401, 403))
+
+            // Loop-back terstruktur 1x: jika sesi akun gagal (TV_AUTH/WEB_REMIX_AUTH ditolak LOGIN_REQUIRED/401/403),
+            // rotasi visitorId baru & kembali ke jalur anonim tanpa auto-redirect WebView.
+            if (session != null && isAuthRejection && !isAuthFallbackUsed(trackId)) {
+                markAuthFallbackUsed(trackId)
+                runCatching { onAccountRejected() }
+                val rotated = identities.rotateDirectForLoopback(bypassBackoff = true)
+                if (rotated || preferAuth || YonsoundStreamClient.findByName(preferredClient)?.requiresAuth == true) {
+                    resolver.resetCircuitBreaker()
+                    val loopbackRoute = identities.currentRoute()
+                    try {
+                        return attempt(null, loopbackRoute, null)
+                    } catch (anonymous: Exception) {
+                        if (anonymous is StreamRateLimitedException ||
+                            anonymous is StreamSignInRequiredException
+                        ) throw anonymous
+                        throw error
+                    }
+                }
+            }
+
+            val handledAbove = error is java.io.IOException ||
                 error is StreamRateLimitedException || error is StreamSignInRequiredException
-            // Avoid double-sweeping all anonymous clients when attempt(session) already ran them first (!preferAuth).
-            if (session == null || !preferAuth || handledAbove || clockMs() >= deadlineMs) throw error
+            if (session == null || !preferAuth || handledAbove) throw error
             try {
-                attempt(null)
+                attempt(null, route, null)
             } catch (anonymous: Exception) {
                 if (anonymous is StreamRateLimitedException ||
                     anonymous is StreamSignInRequiredException
@@ -318,7 +606,7 @@ internal class YonsoundStreamCoordinator(
             prefetchCooldownUntilMs = until
             synchronized(authPreferredByTrack) {
                 authPreferredByTrack[trackId] = until
-                if (authPreferredByTrack.size > 64) {
+                if (authPreferredByTrack.size > MAX_TRACK_ROUTE_STATES) {
                     val oldest = authPreferredByTrack.keys.iterator()
                     if (oldest.hasNext()) {
                         oldest.next()
@@ -333,8 +621,11 @@ internal class YonsoundStreamCoordinator(
     companion object {
         internal const val INTERACTIVE_BUDGET_MS = 14_000L
         internal const val PREFETCH_BUDGET_MS = 20_000L
-        internal const val CLIENT_EXCLUSION_TTL_MS = 15L * 60L * 1000L
+        internal const val CLIENT_EXCLUSION_TTL_MS = 3L * 60L * 1000L
 
+        private const val PROBE_BUDGET_MS = 8_000L
+        private const val PROBE_FRESH_TTL_MS = 2L * 60L * 1000L
+        private const val MAX_TRACK_ROUTE_STATES = 64
         private const val MAX_PREFETCHES = 2
         private const val DEFAULT_STREAM_TTL_MS = 15L * 60L * 1000L
         private const val EXPIRY_MARGIN_MS = 30_000L

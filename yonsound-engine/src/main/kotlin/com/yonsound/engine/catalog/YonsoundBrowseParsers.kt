@@ -7,28 +7,28 @@ import com.yonsound.engine.api.DiscoverFeed
 import com.yonsound.engine.api.PlaylistItem
 import com.yonsound.engine.api.PlaylistSource
 import com.yonsound.engine.api.TrackItem
-import com.yonsound.engine.catalog.InnerTubeJsonHelpers.artistAlbumShelfTitles
-import com.yonsound.engine.catalog.InnerTubeJsonHelpers.artistSingleShelfTitles
-import com.yonsound.engine.catalog.InnerTubeJsonHelpers.artistSongShelfTitles
-import com.yonsound.engine.catalog.InnerTubeJsonHelpers.extractBestThumbnail
-import com.yonsound.engine.catalog.InnerTubeJsonHelpers.extractText
-import com.yonsound.engine.catalog.InnerTubeJsonHelpers.findFirstVideoId
-import com.yonsound.engine.catalog.InnerTubeJsonHelpers.olakIdRegex
-import com.yonsound.engine.catalog.InnerTubeJsonHelpers.parseDurationToMs
-import com.yonsound.engine.catalog.InnerTubeJsonHelpers.rawVideoStatsPattern
-import com.yonsound.engine.catalog.InnerTubeJsonHelpers.walkJsonObjects
+import com.yonsound.engine.catalog.YonsoundJsonHelpers.artistAlbumShelfTitles
+import com.yonsound.engine.catalog.YonsoundJsonHelpers.artistSingleShelfTitles
+import com.yonsound.engine.catalog.YonsoundJsonHelpers.artistSongShelfTitles
+import com.yonsound.engine.catalog.YonsoundJsonHelpers.extractBestThumbnail
+import com.yonsound.engine.catalog.YonsoundJsonHelpers.extractText
+import com.yonsound.engine.catalog.YonsoundJsonHelpers.findFirstVideoId
+import com.yonsound.engine.catalog.YonsoundJsonHelpers.olakIdRegex
+import com.yonsound.engine.catalog.YonsoundJsonHelpers.parseDurationToMs
+import com.yonsound.engine.catalog.YonsoundJsonHelpers.rawVideoStatsPattern
+import com.yonsound.engine.catalog.YonsoundJsonHelpers.walkJsonObjects
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
 /**
- * Pure-JVM InnerTube JSON response parsers for [YonsoundCatalogClient]:
+ * Pure-JVM YonSound catalog JSON response parsers for [YonsoundCatalogClient]:
  * account menu, library playlists, playlist tracks, `next` radio panels,
  * artist profiles, album browse, discover/charts, and home quick picks.
  *
  * Invariant: Pure JVM (compiled directly by both Android and `desktop` modules).
  */
-internal object InnerTubeBrowseParsers {
+internal object YonsoundBrowseParsers {
 
     fun extractBrowseContinuationToken(root: JSONObject): String? {
         var token: String? = null

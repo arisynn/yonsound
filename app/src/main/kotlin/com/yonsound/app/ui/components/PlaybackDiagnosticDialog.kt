@@ -57,19 +57,24 @@ private const val SUPPORT_EMAIL = "yondev.official@outlook.com"
 
 private val RAW_ROUTE_LABELS = listOf(
     "VISIONOS" to "YonSound OS",
+    "IOS_PRODUCER" to "YonSound Studio",
+    "TV_SAMSUNG" to "YonSound TV",
+    "TV_AUTH" to "YonSound TV (Akun)",
+    "TV_ANON" to "YonSound TV",
+    "WEB_REMIX_AUTH" to "YonSound Music (Akun)",
     "ANDROID_VR" to "YonSound VR",
     "ANDROID_KIDS" to "YonSound Kids",
     "IOS_KIDS" to "YonSound Kids iOS",
-    "TV_ANON" to "YonSound TV",
-    "TV_AUTH" to "YonSound TV Account",
     "WEB_EMBEDDED" to "YonSound Embed",
-    "WEB_REMIX" to "YonSound Studio",
-    "MWEB" to "YonSound Mobile Web",
-    "IOS" to "YonSound Mobile i",
+    "WEB_REMIX" to "YonSound Music",
+    "MWEB" to "YonSound Mobile",
+    "IOS" to "YonSound iOS",
     "WEB" to "YonSound Web",
     "INNERTUBE" to "YonSound Core",
-    "SECONDARY" to "YonSound Backup",
-    "LOCAL" to "YonSound Local"
+    "OFFLINE_DOWNLOAD" to "YonSound Offline",
+    "LOCAL_FALLBACK" to "YonSound Lokal",
+    "LOCAL" to "YonSound Lokal",
+    "SECONDARY" to "YonSound Cadangan"
 )
 
 internal data class PlaybackDiagnosticInfo(
@@ -92,6 +97,7 @@ internal fun brandStreamRouteName(rawClient: String): String {
     if (trimmed.isEmpty()) return "YonSound Route"
     val upper = trimmed.uppercase(Locale.ROOT)
     RAW_ROUTE_LABELS.firstOrNull { (key, _) -> key == upper }?.let { return it.second }
+    if (upper.startsWith("SECONDARY")) return "YonSound Cadangan"
     return if (trimmed.startsWith("YonSound", ignoreCase = true)) {
         trimmed
     } else {

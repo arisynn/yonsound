@@ -2,11 +2,13 @@ package com.yonsound.engine.streaming
 
 import com.yonsound.engine.api.AudioQuality
 import com.yonsound.engine.api.DiagnosticReason
+import com.yonsound.engine.api.StreamRouteStatus
 import com.yonsound.engine.api.YouTubeClientConfig
 import com.yonsound.engine.cipher.YonsoundCipher
 import com.yonsound.engine.core.StreamSignInRequiredException
 import com.yonsound.engine.core.YonsoundDiagnostics
 import com.yonsound.engine.network.ClientProfileConfigs
+import com.yonsound.engine.network.IdentityRotator
 import com.yonsound.engine.session.YonsoundSession
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -178,8 +180,9 @@ class YonsoundStreamCoordinatorTest {
     }
 
     @Test
-    fun `excluded client recovers automatically after TTL expires`() = runBlocking {
+    fun `excluded client recovers automatically after 3-minute TTL expires`() = runBlocking {
         var now = 1_000_000L
+        assertEquals(3L * 60L * 1000L, YonsoundStreamCoordinator.CLIENT_EXCLUSION_TTL_MS)
         val resolver = YonsoundStreamResolver(
             cipher = fakeCipher,
             clockMs = { now },
@@ -187,21 +190,20 @@ class YonsoundStreamCoordinatorTest {
         )
         val coordinator = YonsoundStreamCoordinator(
             clockMs = { now },
-            clientExclusionTtlMs = 15 * 60_000L,
             resolver = resolver
         )
 
         val first = coordinator.resolveStream("dQw4w9WgXcQ", AudioQuality.HIGH)
         assertEquals(YonsoundStreamClient.VISIONOS.name, first.sourceClient)
 
-        // Invalidate VISIONOS -> excluded within TTL, so ANDROID_VR serves next call.
+        // Invalidate VISIONOS -> excluded within 3m TTL, so IOS_PRODUCER serves next call.
         coordinator.invalidate(AudioQuality.HIGH, first)
         assertTrue(YonsoundStreamClient.VISIONOS.name in coordinator.snapshotExcludedClients("dQw4w9WgXcQ"))
         val second = coordinator.resolveStream("dQw4w9WgXcQ", AudioQuality.HIGH)
-        assertEquals(YonsoundStreamClient.ANDROID_VR.name, second.sourceClient)
+        assertEquals(YonsoundStreamClient.IOS_PRODUCER.name, second.sourceClient)
 
-        // Advance past 15-minute TTL -> VISIONOS is eligible again.
-        now += 15 * 60_000L + 1L
+        // Advance past 3-minute TTL -> VISIONOS is eligible again.
+        now += YonsoundStreamCoordinator.CLIENT_EXCLUSION_TTL_MS + 1L
         coordinator.invalidate(AudioQuality.HIGH, second)
         assertFalse(YonsoundStreamClient.VISIONOS.name in coordinator.snapshotExcludedClients("dQw4w9WgXcQ"))
         val third = coordinator.resolveStream("dQw4w9WgXcQ", AudioQuality.HIGH)
@@ -448,5 +450,160 @@ class YonsoundStreamCoordinatorTest {
         assertTrue(circuit.allowAttempt("PRIMARY"))
         circuit.recordSuccess("PRIMARY")
         assertTrue(circuit.allowAttempt("PRIMARY"))
+    }
+
+    @Test
+    fun `soft-skip switchStreamRoute wraps around without populating hardExcludedClients and selectStreamRoute picks directly`() = runBlocking {
+        val now = 10_000L
+        val resolver = YonsoundStreamResolver(
+            cipher = fakeCipher,
+            clockMs = { now },
+            playerFetcher = { _, _, _ -> okJson() }
+        )
+        val coordinator = YonsoundStreamCoordinator(
+            clockMs = { now },
+            resolver = resolver
+        )
+        val trackId = "dQw4w9WgXcQ"
+        val first = coordinator.resolveStream(trackId, AudioQuality.MEDIUM)
+        assertEquals(YonsoundStreamClient.VISIONOS.name, first.sourceClient)
+
+        // Soft-skip across all anonymous routes and wrap back around to VISIONOS
+        val visited = mutableListOf(first.sourceClient)
+        var active = first.sourceClient
+        repeat(7) {
+            coordinator.switchStreamRoute(trackId, active)
+            val next = coordinator.resolveStream(trackId, AudioQuality.MEDIUM)
+            visited += next.sourceClient
+            active = next.sourceClient
+            assertTrue("Manual switch must NOT hard-exclude clients", coordinator.snapshotExcludedClients(trackId).isEmpty())
+        }
+        assertEquals(YonsoundStreamClient.VISIONOS.name, visited.last())
+
+        // Manual selectStreamRoute picks requested client directly
+        coordinator.selectStreamRoute(trackId, YonsoundStreamClient.TV_SAMSUNG.name)
+        val picked = coordinator.resolveStream(trackId, AudioQuality.MEDIUM)
+        assertEquals(YonsoundStreamClient.TV_SAMSUNG.name, picked.sourceClient)
+        assertTrue(coordinator.snapshotExcludedClients(trackId).isEmpty())
+    }
+
+    @Test
+    fun `exhaustion of all hard-excluded clients triggers 1x emergency recovery`() = runBlocking {
+        val now = 20_000L
+        var rotated = false
+        val identities = IdentityRotator(
+            clockMs = { now },
+            directIdRotator = { rotated = true; true }
+        )
+        val resolver = YonsoundStreamResolver(
+            cipher = fakeCipher,
+            clockMs = { now },
+            identities = identities,
+            playerFetcher = { _, _, _ -> okJson("https://cdn.example.test/recovered") }
+        )
+        val coordinator = YonsoundStreamCoordinator(
+            identities = identities,
+            clockMs = { now },
+            resolver = resolver
+        )
+        val trackId = "exhausted11"
+        // Hard-exclude every anonymous active client
+        for (client in YonsoundStreamClient.activeDefaults.filterNot { it.requiresAuth }) {
+            coordinator.invalidate(
+                AudioQuality.MEDIUM,
+                com.yonsound.engine.api.ResolvedStream(trackId, "https://cdn.example.test/old", "audio/mp4", 128, now + 60_000L, client.name)
+            )
+        }
+        assertTrue(coordinator.snapshotExcludedClients(trackId).size >= 7)
+
+        val recovered = coordinator.resolveStream(trackId, AudioQuality.MEDIUM)
+        assertTrue(rotated)
+        assertEquals(YonsoundStreamClient.VISIONOS.name, recovered.sourceClient)
+        assertEquals("https://cdn.example.test/recovered", recovered.url)
+    }
+
+    @Test
+    fun `TV_AUTH failure performs 1x structured loop-back to anonymous with fresh visitorId`() = runBlocking {
+        val now = 30_000L
+        var rotated = false
+        var authRejectedCount = 0
+        val identities = IdentityRotator(
+            clockMs = { now },
+            directIdRotator = { rotated = true; true }
+        )
+        val session = YonsoundSession("SAPISID=abc", "abc")
+        val resolver = YonsoundStreamResolver(
+            cipher = fakeCipher,
+            clockMs = { now },
+            identities = identities,
+            playerFetcher = { profile, _, _ ->
+                if (profile.requiresAuth) {
+                    JSONObject().put("playabilityStatus", JSONObject().put("status", "LOGIN_REQUIRED"))
+                } else if (rotated && profile == YonsoundStreamClient.VISIONOS) {
+                    okJson("https://cdn.example.test/anon-loopback")
+                } else {
+                    JSONObject().put("playabilityStatus", JSONObject().put("status", "LOGIN_REQUIRED"))
+                }
+            }
+        )
+        val coordinator = YonsoundStreamCoordinator(
+            identities = identities,
+            clockMs = { now },
+            sessionProvider = { session },
+            onAccountRejected = { authRejectedCount++ },
+            resolver = resolver
+        )
+        // Simulate user explicitly choosing TV_AUTH (or preferAuth) and TV_AUTH failing
+        coordinator.selectStreamRoute("loopback111", YonsoundStreamClient.TV_AUTH.name)
+        val stream = coordinator.resolveStream("loopback111", AudioQuality.MEDIUM)
+        assertTrue(rotated)
+        assertTrue(authRejectedCount >= 1)
+        assertEquals(YonsoundStreamClient.VISIONOS.name, stream.sourceClient)
+        assertEquals("https://cdn.example.test/anon-loopback", stream.url)
+    }
+
+    @Test
+    fun `getAvailableRoutes and probeAndRefreshRoutes report accurate HEALTHY, RECOVERING, and UNAVAILABLE states`() = runBlocking {
+        val now = 40_000L
+        val circuit = ClientCircuitBreaker(failureThreshold = 1, openDurationMs = 60_000L, clockMs = { now })
+        val resolver = YonsoundStreamResolver(
+            cipher = fakeCipher,
+            clockMs = { now },
+            circuitBreaker = circuit,
+            playerFetcher = { profile, _, _ ->
+                when (profile) {
+                    YonsoundStreamClient.VISIONOS -> okJson()
+                    YonsoundStreamClient.IOS_PRODUCER -> JSONObject().put("playabilityStatus", JSONObject().put("status", "LOGIN_REQUIRED"))
+                    else -> JSONObject().put("playabilityStatus", JSONObject().put("status", "UNPLAYABLE"))
+                }
+            }
+        )
+        val coordinator = YonsoundStreamCoordinator(
+            clockMs = { now },
+            resolver = resolver
+        )
+        val trackId = "probeTrack1"
+        // Hard-exclude TV_SAMSUNG and trip circuit for MWEB
+        coordinator.invalidate(
+            AudioQuality.MEDIUM,
+            com.yonsound.engine.api.ResolvedStream(trackId, "https://cdn.example.test/x", "audio/mp4", 128, now + 60_000L, YonsoundStreamClient.TV_SAMSUNG.name)
+        )
+        circuit.recordFailure(YonsoundStreamClient.MWEB.name)
+
+        val snapshot = coordinator.getAvailableRoutes(trackId, activeClient = YonsoundStreamClient.VISIONOS.name, hasAuthSession = false)
+        val byId = snapshot.associateBy { it.clientId }
+        assertEquals(StreamRouteStatus.HEALTHY, byId[YonsoundStreamClient.VISIONOS.name]?.status)
+        assertTrue(byId[YonsoundStreamClient.VISIONOS.name]?.isActive == true)
+        assertEquals(StreamRouteStatus.UNAVAILABLE, byId[YonsoundStreamClient.TV_SAMSUNG.name]?.status)
+        assertEquals(StreamRouteStatus.RECOVERING, byId[YonsoundStreamClient.MWEB.name]?.status)
+        assertEquals(StreamRouteStatus.RECOVERING, byId[YonsoundStreamClient.TV_AUTH.name]?.status)
+        assertFalse(byId[YonsoundStreamClient.TV_AUTH.name]?.isAuthAvailable == true)
+
+        // Live probe clears exclusions & refreshes live statuses
+        val probed = coordinator.probeAndRefreshRoutes(trackId, activeClient = YonsoundStreamClient.VISIONOS.name, hasAuthSession = false)
+        val probedById = probed.associateBy { it.clientId }
+        assertEquals(StreamRouteStatus.HEALTHY, probedById[YonsoundStreamClient.VISIONOS.name]?.status)
+        assertEquals(StreamRouteStatus.RECOVERING, probedById[YonsoundStreamClient.IOS_PRODUCER.name]?.status)
+        assertEquals(StreamRouteStatus.UNAVAILABLE, probedById[YonsoundStreamClient.TV_SAMSUNG.name]?.status)
     }
 }

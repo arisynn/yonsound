@@ -6,6 +6,7 @@ import com.yonsound.app.ui.theme.YonsoundMotion
 import com.yonsound.app.ui.theme.pressBounceScale
 import android.annotation.SuppressLint
 import android.net.Uri
+import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -50,9 +51,31 @@ import kotlinx.coroutines.launch
 private const val YTM_LOGIN_URL =
     "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F"
 private const val YTM_HOST = "music.youtube.com"
+private val WEBVIEW_WV_MARKER = Regex(";\\s*wv\\b", RegexOption.IGNORE_CASE)
+private val WEBVIEW_VERSION_TOKEN = Regex("\\bVersion/\\S+\\s*", RegexOption.IGNORE_CASE)
+private val MULTI_WHITESPACE = Regex("\\s{2,}")
 
 /**
- * Full-screen WebView sign-in modal for YouTube Music InnerTube synchronization.
+ * Derives a Google Sign-In compatible User-Agent from the device's real WebView User-Agent
+ * by stripping only the WebView markers (`; wv` and `Version/x.x `), preserving the real
+ * Android OS version, device model, and installed Chrome WebView version.
+ */
+internal fun buildSanitizedDeviceWebViewUserAgent(rawUserAgent: String?): String {
+    val raw = rawUserAgent?.trim().orEmpty()
+    if (raw.isEmpty()) {
+        val release = Build.VERSION.RELEASE?.takeIf { it.isNotBlank() } ?: "14"
+        val model = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
+        return "Mozilla/5.0 (Linux; Android $release; $model) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    }
+    return raw
+        .replace(WEBVIEW_WV_MARKER, "")
+        .replace(WEBVIEW_VERSION_TOKEN, "")
+        .replace(MULTI_WHITESPACE, " ")
+        .trim()
+}
+
+/**
+ * Full-screen WebView sign-in modal for YonSound YouTube Music account synchronization.
  * Captures SAPISID cookies automatically once Google redirects to music.youtube.com.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -151,7 +174,7 @@ internal fun YonsoundAccountDialog(
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.userAgentString =
-                                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+                                buildSanitizedDeviceWebViewUserAgent(settings.userAgentString)
                             cookieManager.setAcceptThirdPartyCookies(this, true)
                             webViewClient = object : WebViewClient() {
                                 override fun onPageFinished(view: WebView?, url: String?) {

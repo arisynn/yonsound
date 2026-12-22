@@ -136,11 +136,13 @@ class ClientProfileConfigTest {
 
         // F5: single-source versions match enum defaults.
         assertEquals(YonsoundClientVersions.VISIONOS_VERSION, YonsoundStreamClient.VISIONOS.clientVersion)
-        assertEquals(YonsoundClientVersions.ANDROID_VR_VERSION, YonsoundStreamClient.ANDROID_VR.clientVersion)
+        assertEquals(YonsoundClientVersions.IOS_PRODUCER_VERSION, YonsoundStreamClient.IOS_PRODUCER.clientVersion)
+        assertEquals(YonsoundClientVersions.TV_DOWNGRADED_VERSION, YonsoundStreamClient.TV_SAMSUNG.clientVersion)
         assertEquals(YonsoundClientVersions.ANDROID_KIDS_VERSION, YonsoundStreamClient.ANDROID_KIDS.clientVersion)
         assertEquals(YonsoundClientVersions.IOS_KIDS_VERSION, YonsoundStreamClient.IOS_KIDS.clientVersion)
-        assertEquals(YonsoundClientVersions.IOS_VERSION, YonsoundStreamClient.IOS.clientVersion)
         assertEquals(YonsoundClientVersions.TV_AUTH_VERSION, YonsoundStreamClient.TV_AUTH.clientVersion)
+        assertEquals(YonsoundClientVersions.WEB_REMIX_AUTH_VERSION, YonsoundStreamClient.WEB_REMIX_AUTH.clientVersion)
+        assertFalse(YonsoundClientVersions.MWEB_USER_AGENT.contains("Pixel 8"))
     }
 
     private fun recordingClient(requests: MutableList<ClientRequest>, result: String): OkHttpClient =

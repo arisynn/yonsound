@@ -16,11 +16,15 @@ import android.os.Bundle
 import android.util.LruCache
 import android.view.View
 import android.widget.RemoteViews
+import com.yonsound.engine.core.withArtworkSize
 import com.yonsound.engine.playback.YonsoundMediaService
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
@@ -102,17 +106,22 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
         hasTrack: Boolean
     ) {
         if (widgetIds.isEmpty()) return
-        val cachedArt = if (hasTrack && isSafeArtworkUrl(artworkUrl)) artworkCache.get(artworkUrl) else null
+        val sizedArtworkUrl = artworkUrl.withArtworkSize(WIDGET_ARTWORK_PX).orEmpty()
+        val canLoadArtwork = hasTrack && isSafeArtworkUrl(sizedArtworkUrl)
+        val cachedArt = if (canLoadArtwork) artworkCache.get(sizedArtworkUrl) else null
         widgetIds.forEach { widgetId ->
             updateWidget(context, manager, widgetId, title, artist, isPlaying, hasTrack, cachedArt)
         }
-        if (hasTrack && isSafeArtworkUrl(artworkUrl) && cachedArt == null) {
+        if (canLoadArtwork && cachedArt == null) {
             val pendingResult = goAsync()
             artworkExecutor.execute {
                 try {
-                    val fetched = fetchRoundedArtwork(context, artworkUrl)
-                    if (fetched != null) {
-                        artworkCache.put(artworkUrl, fetched)
+                    val resolved = readDiskCachedArtwork(context, sizedArtworkUrl)
+                        ?: fetchRoundedArtwork(context, sizedArtworkUrl)?.also { bmp ->
+                            writeDiskCachedArtwork(context, sizedArtworkUrl, bmp)
+                        }
+                    if (resolved != null) {
+                        artworkCache.put(sizedArtworkUrl, resolved)
                         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         if (prefs.getString(KEY_ARTWORK_URL, "") == artworkUrl && prefs.getBoolean(KEY_HAS_TRACK, false)) {
                             widgetIds.forEach { widgetId ->
@@ -124,7 +133,7 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
                                     prefs.getString(KEY_ARTIST, "").orEmpty(),
                                     prefs.getBoolean(KEY_IS_PLAYING, false),
                                     true,
-                                    fetched
+                                    resolved
                                 )
                             }
                         }
@@ -214,6 +223,35 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
         return true
     }
 
+    private fun readDiskCachedArtwork(context: Context, sizedUrl: String): Bitmap? {
+        return runCatching {
+            val cacheDir = File(context.cacheDir, WIDGET_ART_CACHE_DIR)
+            val file = File(cacheDir, "${widgetArtCacheKey(sizedUrl)}.png")
+            if (!file.isFile || file.length() <= 0L) return null
+            val decoded = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            file.setLastModified(System.currentTimeMillis())
+            decoded
+        }.getOrNull()
+    }
+
+    private fun writeDiskCachedArtwork(context: Context, sizedUrl: String, bitmap: Bitmap) {
+        runCatching {
+            val cacheDir = File(context.cacheDir, WIDGET_ART_CACHE_DIR)
+            if (!cacheDir.exists()) cacheDir.mkdirs()
+            val target = File(cacheDir, "${widgetArtCacheKey(sizedUrl)}.png")
+            val temp = File(cacheDir, "${target.name}.tmp")
+            FileOutputStream(temp).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+            }
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+            target.setLastModified(System.currentTimeMillis())
+            pruneWidgetArtCache(cacheDir, MAX_DISK_CACHE_FILES)
+        }
+    }
+
     private fun fetchRoundedArtwork(context: Context, artworkUrl: String): Bitmap? {
         if (!isSafeArtworkUrl(artworkUrl)) return null
         return runCatching {
@@ -295,6 +333,9 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
         private const val ACTION_PREV = "com.yonsound.engine.WIDGET_PREV"
         private const val PREFS_NAME = "yonsound_widget_prefs"
         private const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
+        private const val WIDGET_ARTWORK_PX = 180
+        internal const val WIDGET_ART_CACHE_DIR = "widget_art"
+        internal const val MAX_DISK_CACHE_FILES = 15
         private const val KEY_TITLE = "title"
         private const val KEY_ARTIST = "artist"
         private const val KEY_ARTWORK_URL = "artwork_url"
@@ -303,5 +344,24 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
 
         private val artworkExecutor = Executors.newSingleThreadExecutor()
         private val artworkCache = LruCache<String, Bitmap>(6)
+
+        internal fun widgetArtCacheKey(url: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
+            val hex = StringBuilder(24)
+            for (i in 0 until 12) {
+                val b = digest[i].toInt() and 0xFF
+                hex.append("0123456789abcdef"[b ushr 4])
+                hex.append("0123456789abcdef"[b and 0x0F])
+            }
+            return hex.toString()
+        }
+
+        internal fun pruneWidgetArtCache(cacheDir: File, maxFiles: Int = MAX_DISK_CACHE_FILES) {
+            val files = cacheDir.listFiles { file -> file.isFile && !file.name.endsWith(".tmp") } ?: return
+            if (files.size <= maxFiles) return
+            files.sortedBy { it.lastModified() }
+                .take(files.size - maxFiles)
+                .forEach { stale -> runCatching { stale.delete() } }
+        }
     }
 }

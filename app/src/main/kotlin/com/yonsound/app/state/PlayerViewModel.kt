@@ -30,6 +30,7 @@ import com.yonsound.engine.api.SmartMix
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.api.YonsoundEngine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -72,7 +73,8 @@ internal class PlayerViewModel(
     proxyStore: ProxySettingsStore? = null,
     streamingStore: StreamingSettingsStore? = null,
     initialSessionDisplayName: String = "",
-    private val onPersistSessionDisplayName: (String) -> Unit = {}
+    private val onPersistSessionDisplayName: (String) -> Unit = {},
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
     val playback = engine.playbackState
     val flags = engine.flags
@@ -109,7 +111,8 @@ internal class PlayerViewModel(
         proxyStore = proxyStore,
         streamingStore = streamingStore,
         emitMessage = { _messages.emit(it) },
-        tryEmitMessage = { _messages.tryEmit(it) }
+        tryEmitMessage = { _messages.tryEmit(it) },
+        ioDispatcher = ioDispatcher
     )
 
     private val exploreController = ExploreCatalogController(
@@ -150,6 +153,7 @@ internal class PlayerViewModel(
 
     val activeAddToPlaylistId = libraryController.activeAddToPlaylistId
     val cacheSizeBytes = settingsController.cacheSizeBytes
+    val cacheBreakdown = settingsController.cacheBreakdown
     val searchSuggestions = searchController.searchSuggestions
     val topResult = searchController.topResult
     val localFuzzyTracks = searchController.localFuzzyTracks
@@ -166,6 +170,9 @@ internal class PlayerViewModel(
     val streamingSettings = settingsController.streamingSettings
     val streamingMetrics = settingsController.streamingMetrics
     val streamSourceHealth = settingsController.streamSourceHealth
+    val streamRouteOptions = settingsController.streamRouteOptions
+    val isProbingStreamRoutes = settingsController.isProbingStreamRoutes
+    private var discoverInitialized = false
     val query = searchController.query
     val searchTab = searchController.searchTab
     val results = searchController.results
@@ -243,9 +250,19 @@ internal class PlayerViewModel(
             }
         }
         refreshHomeRecommendations(force = false)
-        refreshDiscoverFeed(force = false)
+    }
+
+    fun ensureDiscoverLoaded() {
+        if (discoverInitialized) return
+        discoverInitialized = true
+        if (discoverFeed.value == DiscoverFeed() && !discoverLoading.value) {
+            exploreController.refreshDiscoverFeed(force = false)
+        }
         if (chartCatalog.isNotEmpty()) {
-            selectChart(chartCatalog.first().id, forceRefresh = false)
+            val firstId = chartCatalog.first().id
+            if (loadedCharts.value[firstId] == null && loadingChartId.value != firstId) {
+                exploreController.selectChart(firstId, forceRefresh = false)
+            }
         }
     }
 
@@ -349,8 +366,11 @@ internal class PlayerViewModel(
     fun updateProxySettings(settings: ProxySettings, onSaved: () -> Unit) =
         settingsController.updateProxySettings(settings, onSaved)
     fun refreshStreamingStatus() = settingsController.refreshStreamingStatus()
+    fun loadStreamRoutes(forceProbe: Boolean = false) = settingsController.loadStreamRoutes(forceProbe)
+    fun selectStreamRoute(clientId: String) = settingsController.selectStreamRoute(clientId)
     fun resetStreamingRoutes() = settingsController.resetStreamingRoutes()
     fun updateStreamingSettings(settings: StreamingSettings) = settingsController.updateStreamingSettings(settings)
+    fun setAudioCacheLimitMb(mb: Int) = settingsController.setAudioCacheLimitMb(mb)
     fun buildSafeDiagnosticsSummary(): String = settingsController.buildSafeDiagnosticsSummary()
 
     fun play(
@@ -461,7 +481,11 @@ internal class PlayerViewModel(
         _messages.tryEmit(message)
     }
 
-    fun onYtMusicCookieCaptured(cookieHeader: String) = libraryController.onYtMusicCookieCaptured(cookieHeader)
+    fun onYtMusicCookieCaptured(cookieHeader: String) {
+        _verificationPrompt.value = null
+        settingsController.invalidateRouteProbeFreshness()
+        libraryController.onYtMusicCookieCaptured(cookieHeader)
+    }
     fun syncYtMusic() = libraryController.syncYtMusic()
     fun signOutYtMusic() = libraryController.signOutYtMusic()
 

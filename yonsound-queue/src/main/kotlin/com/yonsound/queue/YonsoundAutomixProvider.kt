@@ -3,7 +3,7 @@ package com.yonsound.queue
 import kotlinx.coroutines.CancellationException
 
 /**
- * Parsed YouTube Music `next` watch-panel response (Metrolist pattern).
+ * Parsed YouTube Music `next` watch-panel response for YonSound's automix engine.
  */
 data class NextPanelResponse(
     val tracks: List<QueueTrack> = emptyList(),
@@ -15,10 +15,10 @@ data class NextPanelResponse(
 )
 
 /**
- * Abstract gateway for YouTube Music `next` calls, implemented in `:yonsound-engine` via
- * `InnerTubeNextClient` (keeps `:yonsound-queue` 100% pure Kotlin/JVM and testable).
+ * Abstract gateway for YonSound `next` watch-panel calls, implemented in `:yonsound-engine` via
+ * `YonsoundNextFeed` (keeps `:yonsound-queue` 100% pure Kotlin/JVM and testable).
  */
-interface MetrolistNextGateway {
+interface YonsoundNextGateway {
     suspend fun fetchNext(
         videoId: String?,
         playlistId: String?,
@@ -29,14 +29,13 @@ interface MetrolistNextGateway {
 }
 
 /**
- * Core Queue Provider adopting the Metrolist (`mostafaalagamy/Metrolist`) native YouTube Music
- * `next` (`RDAMVM<videoId>`) architecture:
- * - Uses native `continuation` tokens when available to paginate seamlessly through YT Music's graph.
+ * Core YonSound Queue Provider driving native YouTube Music `next` (`RDAMVM<videoId>`) radio graphs:
+ * - Uses native `continuation` tokens when available to paginate seamlessly through the song graph.
  * - Follows `automixPreviewVideoRenderer` (`automixPlaylistId`) for endless seamless chaining.
  * - Passes native `chipCloudRenderer` `params` directly to `next` when a mood chip is selected.
  */
-class MetrolistAutomixProvider(
-    private val gateway: MetrolistNextGateway,
+class YonsoundAutomixProvider(
+    private val gateway: YonsoundNextGateway,
     private val radioFallback: (suspend (String, QueueMoodMode) -> List<QueueTrack>)? = null
 ) : QueueProvider {
     override val id: String = PROVIDER_ID
@@ -143,7 +142,7 @@ class MetrolistAutomixProvider(
     }
 
     /**
-     * Metrolist pattern: when the initial `next` response only contains the seed track (<= 2 items)
+     * When the initial `next` response only contains the seed track (<= 2 non-anchor items)
      * plus an `automixPreviewVideoRenderer`, immediately expand the automix playlist once.
      */
     private suspend fun followAutomixIfSparse(
@@ -194,7 +193,7 @@ class MetrolistAutomixProvider(
     }
 
     companion object {
-        const val PROVIDER_ID = "metrolist_automix"
+        const val PROVIDER_ID = "yonsound_automix"
 
         /**
          * Native YouTube Music radio playlist prefixes by mood.

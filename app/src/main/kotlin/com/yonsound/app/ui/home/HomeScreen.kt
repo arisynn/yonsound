@@ -6,6 +6,7 @@
 package com.yonsound.app.ui.home
 
 import android.content.Context
+import com.yonsound.engine.core.withArtworkSize
 import android.content.Intent
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
@@ -484,7 +485,7 @@ internal fun ExploreArtistStatusStrip(
                             )
                             if (!artist.thumbnailUrl.isNullOrBlank()) {
                                 AsyncImage(
-                                    model = artist.thumbnailUrl,
+                                    model = artist.thumbnailUrl.withArtworkSize(180),
                                     contentDescription = artist.name,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()

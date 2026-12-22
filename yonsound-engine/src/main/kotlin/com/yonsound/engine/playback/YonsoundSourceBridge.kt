@@ -1,20 +1,25 @@
 package com.yonsound.engine.playback
 
+import android.content.Context
+import android.net.ConnectivityManager
 import android.os.Bundle
 import androidx.media3.session.SessionCommand
 import com.yonsound.engine.api.AudioQuality
 import com.yonsound.engine.api.OfflineDownloadEntry
 import com.yonsound.engine.api.OfflineDownloadStatus
 import com.yonsound.engine.api.ResolvedStream
-import com.yonsound.engine.session.YonsoundSession
+import com.yonsound.engine.catalog.YonsoundCatalogGateway
+import com.yonsound.engine.cipher.YonsoundPlayerCipher
+import com.yonsound.engine.core.YonsoundHttp
 import com.yonsound.engine.network.IdentityRotator
+import com.yonsound.engine.network.VisitorDataStore
+import com.yonsound.engine.session.YonsoundSession
 import com.yonsound.engine.streaming.LocalFallbackStreamSource
 import com.yonsound.engine.streaming.SecondaryInstanceStreamSource
 import com.yonsound.engine.streaming.StreamSourceChain
+import com.yonsound.engine.streaming.YonsoundStreamCache
+import com.yonsound.engine.streaming.YonsoundStreamCoordinator
 import com.yonsound.engine.streaming.YonsoundStreamResolver
-import com.yonsound.engine.network.VisitorDataStore
-import com.yonsound.engine.cipher.YonsoundPlayerCipher
-import com.yonsound.engine.catalog.YonsoundCatalogGateway
 import java.io.File
 
 /** Shares the source and active resolution state with the playback service. */
@@ -59,10 +64,24 @@ object YonsoundSourceBridge {
     @Volatile
     private var offlineDownloadSupplier: (String) -> OfflineDownloadEntry? = { null }
 
+    @Volatile
+    private var meteredNetworkSupplier: () -> Boolean = { false }
+
+    internal fun initializeContext(appContext: Context) {
+        val ctx = appContext.applicationContext
+        configureCacheDir(ctx.cacheDir)
+        YonsoundAudioCache.init(ctx)
+        val cm = runCatching { ctx.getSystemService(ConnectivityManager::class.java) }.getOrNull()
+        meteredNetworkSupplier = {
+            runCatching { cm?.activeNetwork != null && cm.isActiveNetworkMetered }.getOrDefault(false)
+        }
+    }
+
     internal fun configureCacheDir(cacheDir: File) {
         if (cipherCacheDir == null) {
             cipherCacheDir = File(cacheDir, "player-cipher")
         }
+        YonsoundHttp.configureCacheDir(cacheDir)
     }
 
     internal fun setLocalTrackUriResolver(resolver: (String) -> String?) {
@@ -100,20 +119,38 @@ object YonsoundSourceBridge {
         )
     }
 
+    internal val streamResolver: YonsoundStreamResolver by lazy {
+        YonsoundStreamResolver(
+            cipher = playerCipher,
+            visitorData = VisitorDataStore::get,
+            identities = identities,
+            onResponseCookies = ::absorbAccountCookies,
+            onAuthRejected = { accountRejectedSink() },
+            isMeteredNetwork = { meteredNetworkSupplier() }
+        )
+    }
+
+    internal val streamCoordinator: YonsoundStreamCoordinator by lazy {
+        YonsoundStreamCoordinator(
+            identities = identities,
+            cache = YonsoundStreamCache(),
+            sessionProvider = { sessionSupplier() },
+            onAccountCookies = ::absorbAccountCookies,
+            onAccountRejected = { accountRejectedSink() },
+            resolver = streamResolver,
+            sourceChain = streamSourceChain
+        )
+    }
+
     internal val provider by lazy {
         YonsoundCatalogGateway(
             identities = identities,
             sessionProvider = { sessionSupplier() },
             onAccountCookies = ::absorbAccountCookies,
             onAccountRejected = { accountRejectedSink() },
-            streamResolver = YonsoundStreamResolver(
-                cipher = playerCipher,
-                visitorData = VisitorDataStore::get,
-                identities = identities,
-                onResponseCookies = ::absorbAccountCookies,
-                onAuthRejected = { accountRejectedSink() }
-            ),
-            sourceChain = streamSourceChain
+            streamResolver = streamResolver,
+            sourceChain = streamSourceChain,
+            streamCoordinator = streamCoordinator
         )
     }
 

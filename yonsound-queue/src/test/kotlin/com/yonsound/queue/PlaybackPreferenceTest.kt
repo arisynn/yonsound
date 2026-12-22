@@ -26,7 +26,7 @@ class PlaybackPreferenceTest {
     }
 
     private fun engine(source: Catalog, clock: () -> Long = { now }) = DefaultQueueRecommendationEngine(
-        listOf(source), reranker = NavidromeTasteReranker(zoneId = ZoneOffset.UTC), clockMs = clock
+        listOf(source), reranker = YonsoundTasteReranker(zoneId = ZoneOffset.UTC), clockMs = clock
     )
 
     @Test
@@ -133,7 +133,7 @@ class PlaybackPreferenceTest {
 
     @Test
     fun ignoresDuplicateFlushFutureHistoryAndUnlabelledInterruptions() {
-        val ranker = NavidromeTasteReranker(zoneId = ZoneOffset.UTC)
+        val ranker = YonsoundTasteReranker(zoneId = ZoneOffset.UTC)
         val candidate = track("new", "Alpha")
         fun score(vararg history: ListeningSignal): Double = ranker.scoreCandidates(
             listOf(candidate), QueueContext(seed, tasteProfile = UserTasteProfile(listeningSignals = history.toList())), now

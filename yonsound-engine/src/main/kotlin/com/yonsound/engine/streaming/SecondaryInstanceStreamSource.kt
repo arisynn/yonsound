@@ -14,14 +14,19 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Adapter sumber sekunder opsional (Fase 3) untuk instance milik sendiri:
+ * Adapter sumber sekunder opsional (BYO / self-hosted) untuk instance milik sendiri:
  *  - **Piped** (`GET /streams/{videoId}`)
  *  - **Invidious** (`GET /api/v1/videos/{videoId}`)
- *  - **Cobalt** (`POST /` dengan JSON `url` + `downloadMode=audio`)
+ *  - **Cobalt** (`POST /` dengan JSON `url` + `downloadMode=audio` + opsional `Authorization: Api-Key`)
  *
- * Mendukung multi-URL sekaligus; aktif hanya bila [YouTubeClientConfig.secondarySourceUrls] diisi.
+ * Fitur ketahanan:
+ *  - Circuit breaker terpisah **per `baseUrl`** sehingga satu instance mati tidak memblokir instance lain.
+ *  - Cache tipe protokol (`PIPED` / `INVIDIOUS` / `COBALT`) per `baseUrl` untuk menghindari 2/3 request sia-sia.
+ *  - Pemeriksaan `allowsMimeType` + deteksi MIME/ekstensi pada respons Cobalt.
  */
 internal class SecondaryInstanceStreamSource(
     private val client: OkHttpClient = YonsoundHttp.defaultClient(),
@@ -29,10 +34,13 @@ internal class SecondaryInstanceStreamSource(
     private val allowsMimeType: (String) -> Boolean = { true },
     private val circuitBreaker: ClientCircuitBreaker = ClientCircuitBreaker(clockMs = clockMs),
     private val jsonFetcher: ((String) -> JSONObject)? = null,
-    private val cobaltFetcher: ((baseUrl: String, videoUrl: String) -> JSONObject)? = null
+    private val cobaltFetcher: ((baseUrl: String, videoUrl: String) -> JSONObject)? = null,
+    private val cobaltApiKeys: Map<String, String> = emptyMap()
 ) : StreamSource {
 
     override val id: String = SOURCE_ID
+
+    private val protocolCache = ConcurrentHashMap<String, SecondaryProtocol>()
 
     override fun isEnabled(config: YouTubeClientConfig): Boolean =
         config.secondarySourceUrls.isNotEmpty()
@@ -46,80 +54,126 @@ internal class SecondaryInstanceStreamSource(
         val urls = config.secondarySourceUrls
         if (urls.isEmpty()) return null
         val videoId = YonsoundStreamCoordinator.extractVideoId(trackId) ?: return null
-        if (!circuitBreaker.allowAttempt(id)) {
-            YonsoundDiagnostics.recordCircuitSkip(id)
-            return null
-        }
-
         val watchUrl = "https://www.youtube.com/watch?v=$videoId"
-        var lastError: Throwable? = null
 
-        for (baseUrl in urls) {
+        for (rawUrl in urls) {
             if (clockMs() >= deadlineMs) break
-            val start = clockMs()
+            val parsedEntry = parseInstanceEntry(rawUrl)
+            val baseUrl = parsedEntry.baseUrl
+            val breakerKey = circuitKey(baseUrl)
 
-            // 1. Coba Piped & Invidious (GET)
-            val getEndpoints = listOf(
-                "$baseUrl/streams/$videoId" to FormatStyle.PIPED,
-                "$baseUrl/api/v1/videos/$videoId" to FormatStyle.INVIDIOUS
-            )
-            for ((endpoint, style) in getEndpoints) {
+            if (!circuitBreaker.allowAttempt(breakerKey)) {
+                YonsoundDiagnostics.recordCircuitSkip(id)
+                continue
+            }
+
+            val start = clockMs()
+            val cachedProtocol = protocolCache[baseUrl]
+            val order = if (cachedProtocol != null) {
+                listOf(cachedProtocol) + SecondaryProtocol.entries.filterNot { it == cachedProtocol }
+            } else {
+                SecondaryProtocol.entries
+            }
+
+            var instanceError: Throwable? = null
+            for (protocol in order) {
                 if (clockMs() >= deadlineMs) break
                 try {
-                    val root = jsonFetcher?.invoke(endpoint) ?: fetchGetJson(endpoint)
-                    val parsed = parseResponse(root, videoId, quality, style, clockMs(), allowsMimeType)
-                    if (parsed != null) {
-                        circuitBreaker.recordSuccess(id)
+                    val resolved = when (protocol) {
+                        SecondaryProtocol.PIPED -> {
+                            val endpoint = "$baseUrl/streams/$videoId"
+                            val root = jsonFetcher?.invoke(endpoint) ?: fetchGetJson(endpoint)
+                            parseResponse(root, videoId, quality, FormatStyle.PIPED, clockMs(), allowsMimeType)
+                        }
+                        SecondaryProtocol.INVIDIOUS -> {
+                            val endpoint = "$baseUrl/api/v1/videos/$videoId"
+                            val root = jsonFetcher?.invoke(endpoint) ?: fetchGetJson(endpoint)
+                            parseResponse(root, videoId, quality, FormatStyle.INVIDIOUS, clockMs(), allowsMimeType)
+                        }
+                        SecondaryProtocol.COBALT -> {
+                            val apiKey = parsedEntry.apiKey ?: lookupApiKey(baseUrl)
+                            val (root, contentTypeHint) = if (cobaltFetcher != null) {
+                                cobaltFetcher.invoke(baseUrl, watchUrl) to null
+                            } else {
+                                fetchCobaltJson(baseUrl, watchUrl, apiKey)
+                            }
+                            parseCobaltResponse(
+                                root = root,
+                                trackId = videoId,
+                                nowMs = clockMs(),
+                                allowsMimeType = allowsMimeType,
+                                contentTypeHint = contentTypeHint
+                            )
+                        }
+                    }
+                    if (resolved != null) {
+                        protocolCache[baseUrl] = protocol
+                        circuitBreaker.recordSuccess(breakerKey)
                         YonsoundDiagnostics.recordSuccess(id, (clockMs() - start).coerceAtLeast(0L))
-                        return parsed
+                        return resolved
                     }
                 } catch (error: Exception) {
-                    circuitBreaker.rethrowCancellation(id, error)
-                    lastError = error
+                    circuitBreaker.rethrowCancellation(breakerKey, error)
+                    instanceError = error
+                    if (protocol == cachedProtocol) {
+                        protocolCache.remove(baseUrl, protocol)
+                    }
                     YonsoundDiagnostics.failure(DiagnosticOperation.RESOLVE_AUDIO, error, id)
                 }
             }
 
-            // 2. Coba Cobalt API (POST /)
-            if (clockMs() < deadlineMs) {
-                try {
-                    val root = cobaltFetcher?.invoke(baseUrl, watchUrl) ?: fetchCobaltJson(baseUrl, watchUrl)
-                    val parsed = parseCobaltResponse(root, videoId, clockMs())
-                    if (parsed != null) {
-                        circuitBreaker.recordSuccess(id)
-                        YonsoundDiagnostics.recordSuccess(id, (clockMs() - start).coerceAtLeast(0L))
-                        return parsed
-                    }
-                } catch (error: Exception) {
-                    circuitBreaker.rethrowCancellation(id, error)
-                    lastError = error
-                    YonsoundDiagnostics.failure(DiagnosticOperation.RESOLVE_AUDIO, error, id)
-                }
+            if (instanceError != null) {
+                circuitBreaker.recordFailure(breakerKey)
+            } else {
+                circuitBreaker.releaseProbe(breakerKey)
             }
         }
 
-        if (lastError != null) {
-            circuitBreaker.recordFailure(id)
-        } else {
-            circuitBreaker.releaseProbe(id)
-        }
         return null
     }
 
+    internal fun cachedProtocolFor(baseUrl: String): SecondaryProtocol? =
+        protocolCache[parseInstanceEntry(baseUrl).baseUrl]
+
+    internal fun isCircuitOpenFor(baseUrl: String): Boolean =
+        circuitBreaker.isOpen(circuitKey(parseInstanceEntry(baseUrl).baseUrl))
+
     internal fun reset() {
         circuitBreaker.reset()
+        protocolCache.clear()
     }
 
     override fun health(config: YouTubeClientConfig): StreamSourceHealth {
-        val (ok, fail) = circuitBreaker.totals(id)
+        val urls = config.secondarySourceUrls
+        if (urls.isEmpty()) {
+            return StreamSourceHealth(sourceId = id, enabled = false)
+        }
+        var totalOk = 0L
+        var totalFail = 0L
+        var maxConsecutive = 0
+        var allOpen = true
+        for (rawUrl in urls) {
+            val key = circuitKey(parseInstanceEntry(rawUrl).baseUrl)
+            val (ok, fail) = circuitBreaker.totals(key)
+            totalOk += ok
+            totalFail += fail
+            maxConsecutive = maxOf(maxConsecutive, circuitBreaker.consecutiveFailures(key))
+            if (!circuitBreaker.isOpen(key)) allOpen = false
+        }
         return StreamSourceHealth(
             sourceId = id,
-            enabled = isEnabled(config),
-            circuitOpen = circuitBreaker.isOpen(id),
-            consecutiveFailures = circuitBreaker.consecutiveFailures(id),
-            successCount = ok,
-            failureCount = fail
+            enabled = true,
+            circuitOpen = allOpen,
+            consecutiveFailures = maxConsecutive,
+            successCount = totalOk,
+            failureCount = totalFail
         )
+    }
+
+    private fun lookupApiKey(baseUrl: String): String? {
+        cobaltApiKeys[baseUrl]?.takeIf { it.isNotBlank() }?.let { return it }
+        val host = baseUrl.toHttpUrlOrNull()?.host ?: return null
+        return cobaltApiKeys[host]?.takeIf { it.isNotBlank() }
     }
 
     private fun fetchGetJson(url: String): JSONObject {
@@ -135,24 +189,38 @@ internal class SecondaryInstanceStreamSource(
         }
     }
 
-    private fun fetchCobaltJson(baseUrl: String, watchUrl: String): JSONObject {
+    private fun fetchCobaltJson(baseUrl: String, watchUrl: String, apiKey: String?): Pair<JSONObject, String?> {
         val payload = JSONObject()
             .put("url", watchUrl)
             .put("downloadMode", "audio")
             .put("audioFormat", "opus")
-        val request = Request.Builder()
+        val builder = Request.Builder()
             .url("$baseUrl/")
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
             .header("User-Agent", YonsoundHttp.USER_AGENT)
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .build()
-        client.newCall(request).execute().use { response ->
+        apiKey?.takeIf { it.isNotBlank() }?.let { key ->
+            builder.header("Authorization", "Api-Key $key")
+        }
+        client.newCall(builder.build()).execute().use { response ->
             YonsoundDiagnostics.checkHttp(response)
             if (!response.isSuccessful) throw YonsoundHttpException("cobalt", response.code)
-            return JSONObject(response.body?.string().orEmpty())
+            val body = response.body?.string().orEmpty()
+            val headerMime = response.header("X-Audio-Mime") ?: response.header("Content-Type")
+                ?.substringBefore(";")
+                ?.trim()
+                ?.takeIf { it.startsWith("audio/", ignoreCase = true) }
+            return JSONObject(body) to headerMime
         }
     }
+
+    private data class ParsedInstance(
+        val baseUrl: String,
+        val apiKey: String?
+    )
+
+    internal enum class SecondaryProtocol { PIPED, INVIDIOUS, COBALT }
 
     private enum class FormatStyle { PIPED, INVIDIOUS }
 
@@ -160,20 +228,79 @@ internal class SecondaryInstanceStreamSource(
         const val SOURCE_ID = "SECONDARY_INSTANCE"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
+        internal fun circuitKey(baseUrl: String): String = "$SOURCE_ID::$baseUrl"
+
+        private fun parseInstanceEntry(rawUrl: String): ParsedInstance {
+            val trimmed = rawUrl.trim()
+            val parsed = trimmed.toHttpUrlOrNull() ?: return ParsedInstance(trimmed.trimEnd('/'), null)
+            var apiKey: String? = null
+            val fragment = parsed.fragment
+            if (!fragment.isNullOrBlank()) {
+                val match = Regex("""(?:^|&)apikey=([^&]+)""", RegexOption.IGNORE_CASE).find(fragment)
+                if (match != null) apiKey = match.groupValues[1].trim().takeIf { it.isNotEmpty() }
+            }
+            if (apiKey == null) {
+                apiKey = parsed.queryParameter("apiKey")
+                    ?: parsed.queryParameter("apikey")
+                    ?: parsed.queryParameter("key")
+            }
+            val cleanBuilder = parsed.newBuilder()
+                .fragment(null)
+                .removeAllQueryParameters("apiKey")
+                .removeAllQueryParameters("apikey")
+                .removeAllQueryParameters("key")
+            val cleanBase = cleanBuilder.build().toString().trimEnd('/')
+            return ParsedInstance(cleanBase, apiKey?.takeIf { it.isNotBlank() })
+        }
+
+        internal fun detectCobaltMimeType(
+            root: JSONObject,
+            url: String,
+            contentTypeHint: String? = null
+        ): String {
+            contentTypeHint?.substringBefore(";")?.trim()
+                ?.takeIf { it.startsWith("audio/", ignoreCase = true) }
+                ?.let { return it.lowercase(Locale.ROOT) }
+            val explicitMime = root.optString("mimeType").ifBlank { root.optString("contentType") }
+                .substringBefore(";")
+                .trim()
+            if (explicitMime.startsWith("audio/", ignoreCase = true)) {
+                return explicitMime.lowercase(Locale.ROOT)
+            }
+            val probe = root.optString("filename").ifBlank { url.substringBefore("?").substringBefore("#") }
+                .lowercase(Locale.ROOT)
+            return when {
+                probe.endsWith(".m4a") || probe.endsWith(".mp4") || probe.endsWith(".aac") -> "audio/mp4"
+                probe.endsWith(".mp3") -> "audio/mpeg"
+                probe.endsWith(".ogg") || probe.endsWith(".opus") -> "audio/ogg"
+                probe.endsWith(".flac") -> "audio/flac"
+                probe.endsWith(".wav") -> "audio/wav"
+                probe.endsWith(".webm") -> "audio/webm"
+                else -> "audio/webm"
+            }
+        }
+
         internal fun parseCobaltResponse(
             root: JSONObject,
             trackId: String,
-            nowMs: Long
+            nowMs: Long,
+            allowsMimeType: (String) -> Boolean = { true },
+            contentTypeHint: String? = null
         ): ResolvedStream? {
-            val status = root.optString("status").lowercase()
+            val status = root.optString("status").lowercase(Locale.ROOT)
             if (status.isNotEmpty() && status !in setOf("tunnel", "redirect", "stream")) return null
             val url = root.optString("url").takeIf { it.toHttpUrlOrNull()?.isHttps == true } ?: return null
             val parsedUrl = url.toHttpUrlOrNull() ?: return null
+            val mimeType = detectCobaltMimeType(root, url, contentTypeHint)
+            if (!allowsMimeType(mimeType)) return null
+            val bitrateKbps = root.optInt("bitrateKbps", 0).takeIf { it > 0 }
+                ?: root.optInt("bitrate", 0).takeIf { it > 0 }?.let { if (it > 1000) it / 1000 else it }
+                ?: 128
             return ResolvedStream(
                 trackId = trackId,
                 url = url,
-                mimeType = "audio/webm",
-                bitrateKbps = 128,
+                mimeType = mimeType,
+                bitrateKbps = bitrateKbps,
                 expiresAtEpochMs = YonsoundStreamCoordinator.streamExpiryMs(
                     parsedUrl.queryParameter("expire"),
                     nowMs

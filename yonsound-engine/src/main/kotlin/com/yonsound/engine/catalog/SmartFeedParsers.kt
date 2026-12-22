@@ -8,7 +8,7 @@ import com.yonsound.engine.api.SearchTopResult
 import com.yonsound.engine.api.SmartMix
 import com.yonsound.engine.api.TopResultType
 import com.yonsound.engine.api.TrackItem
-import com.yonsound.engine.catalog.InnerTubeJsonHelpers.extractBestThumbnail
+import com.yonsound.engine.catalog.YonsoundJsonHelpers.extractBestThumbnail
 import com.yonsound.engine.radio.RadioFilter
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
@@ -16,7 +16,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * Pure-JVM InnerTube JSON response parsers for [YonsoundSmartFeed]:
+ * Pure-JVM YonSound catalog JSON response parsers for [YonsoundSmartFeed]:
  * search suggestions, top result card, rich home shelves, moods/genres chips,
  * filtered search tracks/artists/albums, and continuation tokens.
  *

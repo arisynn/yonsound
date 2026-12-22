@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Yonsound Beta</string>
+    <string name="app_name">YonSound Beta</string>
     <string name="widget_description">Pemutar vinyl minimalis YonSound Beta</string>
 </resources>

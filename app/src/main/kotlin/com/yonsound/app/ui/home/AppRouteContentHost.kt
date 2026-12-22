@@ -28,8 +28,10 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import coil.imageLoader
+import com.yonsound.app.YonsoundApplication
 import com.yonsound.app.state.AlbumCatalogState
 import com.yonsound.app.state.ArtistCatalogState
+import com.yonsound.app.state.CacheBreakdown
 import com.yonsound.app.state.CatalogState
 import com.yonsound.app.state.PlayerViewModel
 import com.yonsound.app.state.SearchTab
@@ -113,8 +115,10 @@ internal fun AppRouteContentHost(
     streamingSettings: StreamingSettings,
     streamingMetrics: EngineMetricsSnapshot,
     streamSourceHealth: List<StreamSourceHealth>,
+    isRefreshingRoutes: Boolean = false,
     offlineDownloads: OfflineDownloadState,
     cacheSizeBytes: Long,
+    cacheBreakdown: CacheBreakdown = CacheBreakdown(otherBytes = cacheSizeBytes),
     openRewindStory: () -> Unit,
     onLaunchImportPlaylistFile: () -> Unit,
     onLaunchExportBackup: () -> Unit,
@@ -285,6 +289,9 @@ internal fun AppRouteContentHost(
                 }
 
                 YonsoundRouteKey.Search -> tabState.SaveableStateProvider("Search") {
+                    LaunchedEffect(Unit) {
+                        viewModel.ensureDiscoverLoaded()
+                    }
                     SearchDiscoverScreen(
                         query = query,
                         searchTab = searchTab,
@@ -373,6 +380,7 @@ internal fun AppRouteContentHost(
                         streamingSettings = streamingSettings,
                         streamingMetrics = streamingMetrics,
                         streamSourceHealth = streamSourceHealth,
+                        isRefreshingRoutes = isRefreshingRoutes,
                         onRefreshStreamingRoutes = viewModel::resetStreamingRoutes,
                         onUpdateStreamingSettings = viewModel::updateStreamingSettings,
                         onBuildDiagnosticsText = viewModel::buildSafeDiagnosticsSummary,
@@ -382,6 +390,9 @@ internal fun AppRouteContentHost(
                         onSignOutYtMusic = viewModel::signOutYtMusic,
                         offlineDownloadState = offlineDownloads,
                         cacheSizeBytes = cacheSizeBytes,
+                        cacheBreakdown = cacheBreakdown,
+                        audioCacheLimitMb = streamingSettings.audioCacheLimitMb,
+                        onSetAudioCacheLimitMb = viewModel::setAudioCacheLimitMb,
                         onSetDownloadQuality = viewModel::setDownloadQuality,
                         onSetDownloadWifiOnly = viewModel::setDownloadWifiOnly,
                         sessionDisplayName = sessionDisplayName,
@@ -395,7 +406,7 @@ internal fun AppRouteContentHost(
                         onAutoplayChange = viewModel::setAutoplayEnabled,
                         onClearCache = {
                             viewModel.clearTemporaryCache(appContext.cacheDir) {
-                                appContext.imageLoader.memoryCache?.clear()
+                                YonsoundApplication.clearCoilImageCaches(appContext)
                             }
                         },
                         onDeleteAllDownloads = viewModel::deleteAllDownloads,

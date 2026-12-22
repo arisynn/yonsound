@@ -208,6 +208,8 @@ import com.yonsound.engine.api.PlaybackStatus
 import com.yonsound.engine.api.QueueMoodChip
 import com.yonsound.engine.api.RadioMood
 import com.yonsound.engine.api.RepeatMode
+import com.yonsound.engine.api.StreamRouteOption
+import com.yonsound.engine.api.StreamRouteStatus
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.lyrics.LyricsClient
 import com.yonsound.engine.lyrics.TrackLyrics
@@ -352,19 +354,26 @@ internal fun formatYonsoundStreamLabel(
     if (normalized.isEmpty()) return fallbackStreamingLabel
     return when (normalized) {
         "VISIONOS" -> "YonSound OS"
+        "IOS_PRODUCER" -> "YonSound Studio"
+        "TV_SAMSUNG", "TV_ANON", "TVHTML5", "TV" -> "YonSound TV"
+        "TV_AUTH" -> "YonSound TV (Akun)"
+        "WEB_REMIX_AUTH" -> "YonSound Music (Akun)"
         "ANDROID_VR" -> "YonSound VR"
         "ANDROID_KIDS" -> "YonSound Kids"
         "IOS_KIDS" -> "YonSound Kids iOS"
-        "TV_AUTH", "TV_ANON", "TVHTML5", "TV" -> "YonSound TV"
         "IOS", "IOS_MUSIC" -> "YonSound iOS"
         "WEB_EMBEDDED", "WEB_EMBEDDED_PLAYER" -> "YonSound Embed"
         "MWEB" -> "YonSound Mobile"
         "WEB_REMIX", "WEB" -> "YonSound Web"
-        "LOCAL" -> "YonSound Lokal"
-        "OFFLINE" -> "YonSound Offline"
+        "LOCAL", "LOCAL_FALLBACK" -> "YonSound Lokal"
+        "OFFLINE_DOWNLOAD", "OFFLINE" -> "YonSound Offline"
         "FALLBACK", "SECONDARY", "BACKUP" -> "YonSound Cadangan"
         else -> when {
+            normalized.startsWith("SECONDARY") -> "YonSound Cadangan"
             normalized.contains("VISION") -> "YonSound OS"
+            normalized.contains("PRODUCER") -> "YonSound Studio"
+            normalized.contains("REMIX_AUTH") -> "YonSound Music (Akun)"
+            normalized.contains("TV_AUTH") -> "YonSound TV (Akun)"
             normalized.contains("VR") -> "YonSound VR"
             normalized.contains("IOS") && normalized.contains("KID") -> "YonSound Kids iOS"
             normalized.contains("KID") -> "YonSound Kids"
@@ -397,10 +406,15 @@ internal fun TrackInfoSheet(
     streamSource: String? = null,
     usedProxy: Boolean? = null,
     onRefreshStream: (() -> Unit)? = null,
-    onShareTrack: (() -> Unit)? = null
+    onShareTrack: (() -> Unit)? = null,
+    streamRouteOptions: List<StreamRouteOption> = emptyList(),
+    isProbingStreamRoutes: Boolean = false,
+    onLoadStreamRoutes: ((Boolean) -> Unit)? = null,
+    onSelectStreamRoute: ((String) -> Unit)? = null
 ) {
     val strings = LocalYonsoundStrings.current
     var artistPickerChoices by remember { mutableStateOf<List<String>?>(null) }
+    var showRoutePicker by remember { mutableStateOf(false) }
 
     fun handleArtistTap() {
         val cb = onOpenArtist ?: return
@@ -560,9 +574,10 @@ internal fun TrackInfoSheet(
                         } else null
                         TrackInfoRowAction.STREAM_SOURCE, TrackInfoRowAction.NONE -> null
                     }
+                    val hasRoutePicker = onSelectStreamRoute != null && onLoadStreamRoutes != null
                     val showSwitchRoute = row.action == TrackInfoRowAction.STREAM_SOURCE &&
                         !isLocal &&
-                        onRefreshStream != null
+                        (hasRoutePicker || onRefreshStream != null)
                     val rowContent: @Composable () -> Unit = {
                         Row(
                             modifier = Modifier
@@ -596,7 +611,13 @@ internal fun TrackInfoSheet(
                                 )
                                 if (showSwitchRoute) {
                                     PastelClickableSurface(
-                                        onClick = { onRefreshStream?.invoke() },
+                                        onClick = {
+                                            if (hasRoutePicker) {
+                                                showRoutePicker = true
+                                            } else {
+                                                onRefreshStream?.invoke()
+                                            }
+                                        },
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f),
                                         contentColor = MaterialTheme.colorScheme.primary,
@@ -723,6 +744,333 @@ internal fun TrackInfoSheet(
                 onOpenArtist?.invoke(chosen)
             },
             onDismiss = { artistPickerChoices = null }
+        )
+    }
+
+    if (showRoutePicker && onSelectStreamRoute != null && onLoadStreamRoutes != null) {
+        StreamRoutePickerDialog(
+            routes = streamRouteOptions,
+            isProbing = isProbingStreamRoutes,
+            onAutoLoad = { onLoadStreamRoutes(false) },
+            onRefresh = { onLoadStreamRoutes(true) },
+            onSelectRoute = { clientId ->
+                showRoutePicker = false
+                onSelectStreamRoute(clientId)
+            },
+            onDismiss = { showRoutePicker = false }
+        )
+    }
+}
+
+/**
+ * Liquid glass Stream Route Picker dialog with live 🟢/🟡/🔴 status indicators,
+ * Active route badge, optional latency & hints, and real live route probing.
+ */
+@Composable
+internal fun StreamRoutePickerDialog(
+    routes: List<StreamRouteOption>,
+    isProbing: Boolean,
+    onAutoLoad: () -> Unit,
+    onRefresh: () -> Unit,
+    onSelectRoute: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalYonsoundStrings.current
+    val palette = rememberGlassPalette()
+    val healthyGreen = Color(0xFF34A853)
+    val recoveringAmber = Color(0xFFE09F3E)
+    val unavailableRed = MaterialTheme.colorScheme.error
+
+    LaunchedEffect(Unit) {
+        onAutoLoad()
+    }
+
+    YonsoundGlassDialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = strings.t("Pilih Jalur Stream", "Choose Stream Route"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = strings.t(
+                            "Ketuk jalur untuk berpindah tanpa mengulang dari awal",
+                            "Tap a route to switch without restarting from 0:00"
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                PastelClickableSurface(
+                    onClick = onRefresh,
+                    enabled = !isProbing,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
+                    pressedScale = 0.93f,
+                    hapticOnTap = true
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (isProbing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 1.6.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = YonsoundIcons.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        Text(
+                            text = strings.t("Segarkan", "Refresh"),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .liquidGlass(shape = RoundedCornerShape(18.dp), borderWidth = 0.9.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                if (routes.isEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                    ) {
+                        if (isProbing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = strings.t("Memeriksa ketersediaan jalur…", "Checking route health…"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                text = strings.t(
+                                    "Belum ada data jalur. Ketuk Segarkan untuk mengecek.",
+                                    "No routes available yet. Tap Refresh to probe."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    routes.forEachIndexed { idx, option ->
+                        val needsSignIn = option.requiresAuth && !option.isAuthAvailable
+                        val canSelect = !needsSignIn
+                        val dotColor = when (option.status) {
+                            StreamRouteStatus.HEALTHY -> healthyGreen
+                            StreamRouteStatus.RECOVERING -> recoveringAmber
+                            StreamRouteStatus.UNAVAILABLE -> unavailableRed
+                        }
+                        val displayTitle = option.displayName.takeIf { it.isNotBlank() }
+                            ?: formatYonsoundStreamLabel(option.clientId, isLocal = false)
+                        val defaultStatusHint = when {
+                            needsSignIn -> strings.t("Perlu login", "Sign in required")
+                            option.isActive -> strings.t("Sedang dipakai", "Currently playing")
+                            option.status == StreamRouteStatus.HEALTHY -> strings.t("Siap", "Ready")
+                            option.status == StreamRouteStatus.RECOVERING -> strings.t("Pemulihan", "Recovering")
+                            else -> strings.t("Tidak tersedia", "Unavailable")
+                        }
+                        val subtitleText = buildString {
+                            val hint = option.detailHint?.takeIf { it.isNotBlank() } ?: defaultStatusHint
+                            append(hint)
+                            option.latencyMs?.takeIf { it > 0L }?.let { ms ->
+                                append(" · ~")
+                                append(ms)
+                                append(" ms")
+                            }
+                        }
+
+                        val rowModifier = Modifier.fillMaxWidth()
+                        val rowContent: @Composable () -> Unit = {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor.copy(alpha = if (canSelect) 1f else 0.65f))
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = displayTitle,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (option.isActive) FontWeight.Bold else FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(
+                                                alpha = if (canSelect) 1f else 0.55f
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (option.isActive) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                                                    .border(
+                                                        width = 0.75.dp,
+                                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                                        shape = CircleShape
+                                                    )
+                                                    .padding(horizontal = 7.dp, vertical = 1.dp)
+                                            ) {
+                                                Text(
+                                                    text = strings.t("Aktif", "Active"),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = subtitleText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                            alpha = if (canSelect) 0.9f else 0.6f
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (canSelect) {
+                                    Icon(
+                                        imageVector = if (option.isActive) {
+                                            YonsoundIcons.CheckSolid
+                                        } else {
+                                            YonsoundIcons.ChevronRight
+                                        },
+                                        contentDescription = null,
+                                        tint = if (option.isActive) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                        },
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (canSelect) {
+                            PastelClickableSurface(
+                                onClick = { onSelectRoute(option.clientId) },
+                                shape = RoundedCornerShape(0.dp),
+                                color = if (option.isActive) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                pressedScale = 0.99f,
+                                hapticOnTap = true,
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = rowModifier
+                            ) {
+                                rowContent()
+                            }
+                        } else {
+                            Box(modifier = rowModifier) {
+                                rowContent()
+                            }
+                        }
+
+                        if (idx < routes.lastIndex) {
+                            HorizontalDivider(
+                                color = palette.borderColor.copy(alpha = 0.50f),
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    RouteLegendDot(color = healthyGreen, label = strings.t("Siap", "Ready"))
+                    RouteLegendDot(color = recoveringAmber, label = strings.t("Jeda", "Wait"))
+                    RouteLegendDot(color = unavailableRed, label = strings.t("Gagal", "Down"))
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(strings.close, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteLegendDot(color: Color, label: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yonsound.app.BuildConfig
 import com.yonsound.app.R
+import com.yonsound.app.state.CacheBreakdown
 import com.yonsound.app.ui.components.SegmentedOptionBar
 import com.yonsound.app.ui.components.honestBitrateLabel
 import com.yonsound.app.ui.theme.AnimatedDualStateIcon
@@ -101,6 +102,9 @@ internal fun DownloadsAndStorageSettingsCard(
     onSetDownloadWifiOnly: (Boolean) -> Unit,
     onClearCache: () -> Unit,
     onRequestDeleteAllDownloads: () -> Unit,
+    cacheBreakdown: CacheBreakdown = CacheBreakdown(otherBytes = cacheSizeBytes),
+    audioCacheLimitMb: Int = DEFAULT_AUDIO_CACHE_LIMIT_MB,
+    onSetAudioCacheLimitMb: (Int) -> Unit = {},
     embeddedInGroup: Boolean = false
 ) {
     val strings = LocalYonsoundStrings.current
@@ -242,7 +246,10 @@ internal fun DownloadsAndStorageSettingsCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = strings.t("Sampul, lirik & cache sementara", "Artwork, lyrics & temp cache"),
+                            text = strings.t(
+                                "Audio ${formatStorageSize(cacheBreakdown.audioBytes)} · Sampul ${formatStorageSize(cacheBreakdown.artworkBytes)} · Lainnya ${formatStorageSize(cacheBreakdown.otherBytes)}",
+                                "Audio ${formatStorageSize(cacheBreakdown.audioBytes)} · Art ${formatStorageSize(cacheBreakdown.artworkBytes)} · Other ${formatStorageSize(cacheBreakdown.otherBytes)}"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -254,6 +261,46 @@ internal fun DownloadsAndStorageSettingsCard(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.t("Batas Cache Audio", "Audio Cache Limit"),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (audioCacheLimitMb <= 0) {
+                                strings.t("Mati", "Off")
+                            } else {
+                                "$audioCacheLimitMb MB"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    SegmentedOptionBar(
+                        options = listOf(
+                            0 to strings.t("Mati", "Off"),
+                            50 to "50 MB",
+                            150 to "150 MB",
+                            300 to "300 MB"
+                        ),
+                        selected = sanitizeAudioCacheLimitMb(audioCacheLimitMb),
+                        onSelect = onSetAudioCacheLimitMb
                     )
                 }
 

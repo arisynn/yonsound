@@ -10,8 +10,8 @@ import com.yonsound.engine.session.YonsoundAuthSigner
 import com.yonsound.engine.session.YonsoundSession
 import com.yonsound.engine.core.YonsoundHttp
 import com.yonsound.engine.core.withHighResolutionArtwork
-import com.yonsound.queue.MetrolistAutomixProvider
-import com.yonsound.queue.MetrolistNextGateway
+import com.yonsound.queue.YonsoundAutomixProvider
+import com.yonsound.queue.YonsoundNextGateway
 import com.yonsound.queue.NextPanelResponse
 import com.yonsound.queue.QueueMoodOption
 import com.yonsound.queue.QueueTrack
@@ -26,7 +26,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * Metrolist-pattern YouTube Music InnerTube (`WEB_REMIX`) `next` client.
+ * YonSound YouTube Music (`WEB_REMIX`) `next` watch-panel client.
  *
  * Fetches watch-panel recommendations (`playlistPanelRenderer`), native `automixPreviewVideoRenderer`
  * chaining IDs, official `continuation` tokens (`nextRadioContinuationData` / `nextContinuationData`),
@@ -37,7 +37,7 @@ internal class YonsoundNextFeed(
     private val sessionProvider: () -> YonsoundSession? = { null },
     private val onResponseCookies: (YonsoundSession, List<String>) -> Unit = { _, _ -> },
     private val visitorDataSupplier: () -> String? = { runCatching { VisitorDataStore.get() }.getOrNull() }
-) : MetrolistNextGateway {
+) : YonsoundNextGateway {
 
     override suspend fun fetchNext(
         videoId: String?,
@@ -248,7 +248,7 @@ internal class YonsoundNextFeed(
                 thumbnailUrl = thumb,
                 isExplicit = explicit,
                 isOfficialUpload = officialMusic,
-                sourceProvider = MetrolistAutomixProvider.PROVIDER_ID
+                sourceProvider = YonsoundAutomixProvider.PROVIDER_ID
             )
         }
 

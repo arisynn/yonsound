@@ -31,16 +31,16 @@ enum class QueueTimeSlot {
 }
 
 /**
- * 100% local post-ranking & smart-rules layer inspired by Navidrome + Feishin.
+ * 100% local YonSound post-ranking & smart-rules layer.
  *
- * Applies lightweight local personalization on top of Metrolist/ListenBrainz candidates:
+ * Applies lightweight on-device personalization on top of YonSound automix and discovery candidates:
  * - Explicit skip preference (short-lived) and dismissal exclusion (undoable)
  * - Completion rate (> 75%), Liked tracks, Liked artists, and Playlist Co-Occurrence boost
  * - Smart Cooldown ("not played in last N days" soft penalty)
  * - Artist Spacing (enforces >= 3 tracks gap between same artist when pool permits)
  * - Time-of-day preferences and directed artist transitions between consecutive listens
  */
-class NavidromeTasteReranker(
+class YonsoundTasteReranker(
     private val config: RerankConfig = RerankConfig(),
     private val zoneId: ZoneId = ZoneId.systemDefault()
 ) {
@@ -80,7 +80,7 @@ class NavidromeTasteReranker(
 
     /**
      * Produces individual scored tracks with human-readable scoring reasons (used by
-     * [TroiRecommendationPipeline] and unit tests).
+     * [YonsoundRecommendationPipeline] and unit tests).
      */
     fun scoreCandidates(
         candidates: List<QueueTrack>,
@@ -144,7 +144,7 @@ class NavidromeTasteReranker(
             val reasons = mutableListOf<String>()
             val aKey = QueueSafetyFilter.artistKey(track)
 
-            // 1. Preserve provider ordering smoothly (Metrolist neural order)
+            // 1. Preserve provider ordering smoothly (primary catalog order)
             var score = (1.0 - (index.toDouble() / (size + 4.0))).coerceAtLeast(0.1) * 28.0
             if (track.isOfficialUpload) score += 3.0
 

@@ -11,7 +11,54 @@ private val musicArtworkHosts = setOf(
     "yt3.googleusercontent.com"
 )
 private val musicArtworkSize = Regex("=w([0-9]+)-h([0-9]+)(?=-|$)")
+private val ytimgThumbnailFiles = setOf(
+    "default.jpg",
+    "mqdefault.jpg",
+    "hqdefault.jpg",
+    "sddefault.jpg",
+    "maxresdefault.jpg"
+)
 private const val ARTWORK_SIZE_PX = 768
+
+/**
+ * Resize supported catalog CDN artwork URLs to a target long-edge dimension [px], supporting both
+ * upscaling and downscaling while preserving aspect ratio. Signed, non-HTTPS, unknown, or local
+ * URLs are returned unchanged.
+ */
+fun String?.withArtworkSize(px: Int): String? {
+    val artwork = this ?: return null
+    if (px <= 0) return artwork
+    val url = artwork.toHttpUrlOrNull() ?: return artwork
+    if (!url.isHttps || url.query != null || url.username.isNotEmpty() || url.password.isNotEmpty()) {
+        return artwork
+    }
+
+    if (url.host in musicArtworkHosts) {
+        val path = url.encodedPath
+        val size = musicArtworkSize.find(path) ?: return artwork
+        val width = size.groupValues[1].toIntOrNull() ?: return artwork
+        val height = size.groupValues[2].toIntOrNull() ?: return artwork
+        val longEdge = maxOf(width, height)
+        if (minOf(width, height) < 1 || longEdge > 16_384) return artwork
+        val target = px.coerceIn(64, 1200)
+        if (longEdge == target) return artwork
+        val newWidth = (width * target / longEdge).coerceAtLeast(1)
+        val newHeight = (height * target / longEdge).coerceAtLeast(1)
+        val resized = path.replaceRange(size.range, "=w${newWidth}-h${newHeight}")
+        return url.newBuilder().encodedPath(resized).build().toString()
+    }
+
+    if (url.host == "i.ytimg.com" || url.host == "img.youtube.com") {
+        val segments = url.pathSegments
+        if (segments.size == 3 && segments[0] == "vi" && segments[2] in ytimgThumbnailFiles) {
+            val targetFile = if (px <= 240) "mqdefault.jpg" else "hqdefault.jpg"
+            if (segments[2] == targetFile) return artwork
+            return url.newBuilder().setPathSegment(2, targetFile).build().toString()
+        }
+    }
+
+    return artwork
+}
 
 /** Keep the original cover and aspect ratio while requesting a larger CDN rendition. */
 internal fun String?.withHighResolutionArtwork(): String? {

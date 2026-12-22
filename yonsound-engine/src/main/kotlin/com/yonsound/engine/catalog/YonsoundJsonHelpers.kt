@@ -7,11 +7,11 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * Low-level pure-JVM InnerTube JSON traversal & metadata helpers shared by catalog parsers.
+ * Low-level pure-JVM YonSound JSON traversal & metadata helpers shared by catalog parsers.
  *
  * Invariant: Pure JVM (compiled directly by both Android and `desktop` modules).
  */
-internal object InnerTubeJsonHelpers {
+internal object YonsoundJsonHelpers {
     val SUPPORTED_CHART_REGIONS = listOf(
         "ZZ", "ID", "US", "GB", "KR", "JP", "PH", "TH", "MY", "IN", "AU", "BR", "DE", "FR"
     )

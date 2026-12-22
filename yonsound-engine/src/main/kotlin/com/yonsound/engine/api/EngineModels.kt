@@ -216,7 +216,7 @@ data class ResolvedStream(
     val mimeType: String,
     val bitrateKbps: Int,
     val expiresAtEpochMs: Long,
-    val sourceClient: String = "INNERTUBE",
+    val sourceClient: String = "YONSOUND",
     val requestHeaders: Map<String, String> = emptyMap(),
     /** Identitas sesi (visitor ID + proxy) yang me-resolve stream ini; null = koneksi langsung. */
     val identityId: String? = null
@@ -286,7 +286,7 @@ data class HomeRecommendations(
 )
 
 /**
- * Current YouTube Music InnerTube WebView authentication & sync state.
+ * Current YouTube Music WebView authentication & sync state.
  */
 data class AuthState(
     val isSignedIn: Boolean = false,
@@ -370,7 +370,22 @@ data class RewindSummary(
 }
 
 /** Request profiles owned by the engine. Each profile keeps its own defaults. */
-enum class YouTubeClient { VISIONOS, ANDROID_VR, ANDROID_KIDS, IOS_KIDS, IOS, WEB_EMBEDDED, MWEB, TV_AUTH, WEB_REMIX, WEB, TV_ANON }
+enum class YouTubeClient {
+    VISIONOS,
+    IOS_PRODUCER,
+    TV_SAMSUNG,
+    ANDROID_VR,
+    ANDROID_KIDS,
+    IOS_KIDS,
+    IOS,
+    WEB_EMBEDDED,
+    MWEB,
+    TV_AUTH,
+    WEB_REMIX_AUTH,
+    WEB_REMIX,
+    WEB,
+    TV_ANON
+}
 
 data class YouTubeClientOverride(
     val clientVersion: String? = null,
@@ -529,6 +544,26 @@ data class EngineMetricsSnapshot(
     val parserDropCount: Long = 0L
 )
 
+enum class StreamRouteStatus { HEALTHY, RECOVERING, UNAVAILABLE }
+
+data class StreamRouteOption(
+    val clientId: String,
+    val displayName: String,
+    val status: StreamRouteStatus,
+    val isActive: Boolean = false,
+    val requiresAuth: Boolean = false,
+    val isAuthAvailable: Boolean = true,
+    val latencyMs: Long? = null,
+    val detailHint: String? = null
+)
+
+data class AudioCacheStats(
+    val audioCacheBytes: Long = 0L,
+    val maxAudioCacheBytes: Long = 150L * 1024L * 1024L,
+    val effectiveMaxAudioCacheBytes: Long = 150L * 1024L * 1024L,
+    val httpCacheBytes: Long = 0L
+)
+
 /**
  * Pure-Kotlin mapper turning internal stream source identifiers into branded YonSound labels.
  * Never exposes raw internal client names (such as VISIONOS, ANDROID_VR, or TVHTML5) to users.
@@ -539,13 +574,17 @@ object YonsoundStreamLabels {
         if (key.isEmpty()) return "YonSound Stream"
         return when {
             key == "VISIONOS" -> "YonSound OS"
-            key == "ANDROID_VR" -> "YonSound VR"
+            key == "IOS_PRODUCER" -> "YonSound Studio"
+            key == "TV_SAMSUNG" -> "YonSound TV"
+            key == "TV_AUTH" -> "YonSound TV (Akun)"
+            key == "WEB_REMIX_AUTH" -> "YonSound Music (Akun)"
             key == "ANDROID_KIDS" -> "YonSound Kids"
             key == "IOS_KIDS" -> "YonSound Kids iOS"
-            key == "TV_ANON" || key == "TV_AUTH" -> "YonSound TV"
-            key == "IOS" -> "YonSound iOS"
             key == "WEB_EMBEDDED" -> "YonSound Embed"
             key == "MWEB" -> "YonSound Mobile"
+            key == "ANDROID_VR" -> "YonSound VR"
+            key == "IOS" -> "YonSound iOS"
+            key == "TV_ANON" -> "YonSound TV"
             key == "LOCAL" || key == "LOCAL_FALLBACK" -> "YonSound Lokal"
             key == "OFFLINE_DOWNLOAD" -> "YonSound Offline"
             key.startsWith("SECONDARY") -> "YonSound Cadangan"

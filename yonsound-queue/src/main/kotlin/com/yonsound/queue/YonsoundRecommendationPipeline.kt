@@ -28,12 +28,12 @@ fun interface CandidatePacer {
 }
 
 /**
- * Reusable modular patch pipeline inspired by ListenBrainz Troi (`troi-recommendation-playground`):
+ * Reusable modular YonSound recommendation pipeline:
  * `Collect -> Filter -> Score -> Pace/Interleave`.
  *
  * Usable for both live queue refills and Daily / Weekly Exploration smart mixes.
  */
-class TroiRecommendationPipeline(
+class YonsoundRecommendationPipeline(
     private val collectors: List<CandidateCollector>,
     private val filters: List<CandidateFilter>,
     private val scorer: CandidateScorer,
@@ -72,9 +72,9 @@ class TroiRecommendationPipeline(
          */
         fun forProviders(
             providers: List<QueueProvider>,
-            reranker: NavidromeTasteReranker = NavidromeTasteReranker(),
+            reranker: YonsoundTasteReranker = YonsoundTasteReranker(),
             clockMs: () -> Long = { System.currentTimeMillis() }
-        ): TroiRecommendationPipeline {
+        ): YonsoundRecommendationPipeline {
             val collectors = providers
                 .sortedByDescending { it.priority }
                 .map { provider ->
@@ -101,7 +101,7 @@ class TroiRecommendationPipeline(
                 reranker.applyArtistSpacing(scored.map { it.track }, ctx)
             }
 
-            return TroiRecommendationPipeline(
+            return YonsoundRecommendationPipeline(
                 collectors = collectors,
                 filters = listOf(safetyFilter),
                 scorer = scorer,
@@ -115,12 +115,12 @@ class TroiRecommendationPipeline(
          */
         fun forExplorationMix(
             collectors: List<CandidateCollector>,
-            reranker: NavidromeTasteReranker = NavidromeTasteReranker(),
+            reranker: YonsoundTasteReranker = YonsoundTasteReranker(),
             familiarRatio: Int = 1,
             freshRatio: Int = 2,
             minArtistSpacing: Int = 3,
             clockMs: () -> Long = { System.currentTimeMillis() }
-        ): TroiRecommendationPipeline {
+        ): YonsoundRecommendationPipeline {
             val safetyFilter = CandidateFilter { tracks, ctx ->
                 QueueSafetyFilter.filterCandidates(
                     seed = ctx.seedTrack,
@@ -158,7 +158,7 @@ class TroiRecommendationPipeline(
                 reranker.applyArtistSpacing(interleaved, ctx, minGap = minArtistSpacing)
             }
 
-            return TroiRecommendationPipeline(
+            return YonsoundRecommendationPipeline(
                 collectors = collectors,
                 filters = listOf(safetyFilter),
                 scorer = scorer,

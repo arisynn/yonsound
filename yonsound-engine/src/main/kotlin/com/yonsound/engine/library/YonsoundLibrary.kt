@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 internal class YonsoundLibrary(
     private val libraryStore: LocalLibraryStore,
     private val sourceProvider: MusicSourceProvider,
-    private val innerTubeClient: YonsoundCatalogClient,
+    private val catalogClient: YonsoundCatalogClient,
     private val historyStore: ListeningHistoryStore = ListeningHistoryStore()
 ) {
     val state = libraryStore.state
@@ -60,7 +60,7 @@ internal class YonsoundLibrary(
             if (playlist.source == PlaylistSource.YOUTUBE_MUSIC && playlist.remoteId != null) {
                 session?.let {
                     runCatching {
-                        innerTubeClient.addTrackToRemotePlaylist(session, playlist.remoteId, track.id)
+                        catalogClient.addTrackToRemotePlaylist(session, playlist.remoteId, track.id)
                     }.onFailure {
                         if (it is CancellationException) throw it
                         YonsoundDiagnostics.failure(DiagnosticOperation.LIBRARY_SYNC, it, "WEB_REMIX")
@@ -258,7 +258,7 @@ internal class YonsoundLibrary(
     }
 
     suspend fun syncRemotePlaylists(session: YonsoundSession): Int {
-        val rawPlaylists = innerTubeClient.fetchLibraryPlaylists(session)
+        val rawPlaylists = catalogClient.fetchLibraryPlaylists(session)
         val (likedPlaylists, regularPlaylists) = rawPlaylists.partition { pl ->
             YonsoundCatalogClient.isLikedMusicPlaylist(pl.remoteId ?: pl.id, pl.title)
         }
@@ -268,7 +268,7 @@ internal class YonsoundLibrary(
         val remoteLikedTracks = mutableListOf<TrackItem>()
         val seenLiked = HashSet<String>()
         for (likedId in likedBrowseIds) {
-            val tracks = runCatching { innerTubeClient.fetchPlaylistTracks(session, likedId) }
+            val tracks = runCatching { catalogClient.fetchPlaylistTracks(session, likedId) }
                 .getOrElse {
                     if (it is CancellationException) throw it
                     YonsoundDiagnostics.failure(DiagnosticOperation.LIBRARY_SYNC, it, "WEB_REMIX")
@@ -285,7 +285,7 @@ internal class YonsoundLibrary(
 
         val populated = regularPlaylists.map { pl ->
             val remoteId = pl.remoteId ?: return@map pl
-            val tracks = runCatching { innerTubeClient.fetchPlaylistTracks(session, remoteId) }
+            val tracks = runCatching { catalogClient.fetchPlaylistTracks(session, remoteId) }
                 .getOrElse {
                     if (it is CancellationException) throw it
                     YonsoundDiagnostics.failure(DiagnosticOperation.LIBRARY_SYNC, it, "WEB_REMIX")

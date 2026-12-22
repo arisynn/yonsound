@@ -4,9 +4,13 @@ import com.yonsound.app.state.PlayerViewModel
 import com.yonsound.app.state.SearchController
 import com.yonsound.app.state.SearchTab
 import com.yonsound.app.state.artistCreditMatches
+import com.yonsound.app.ui.components.brandStreamRouteName
 import com.yonsound.app.ui.home.buildExploreArtists
 import com.yonsound.app.ui.home.extractPrimaryArtistName
+import com.yonsound.app.ui.player.formatYonsoundStreamLabel as formatTrackInfoStreamLabel
 import com.yonsound.app.ui.player.updateContiguousLyricSelection
+import com.yonsound.app.ui.settings.buildSanitizedDeviceWebViewUserAgent
+import com.yonsound.app.ui.settings.formatYonsoundStreamLabel as formatSettingsStreamLabel
 import com.yonsound.app.ui.theme.FontPreference
 import com.yonsound.app.ui.theme.YonsoundSansFontFamily
 import com.yonsound.app.ui.theme.yonsoundTypographyFor
@@ -21,6 +25,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.yonsound.engine.api.AlbumItem
 import com.yonsound.engine.api.ArtistItem
 import com.yonsound.engine.api.ArtistProfile
+import com.yonsound.engine.api.AudioCacheStats
 import com.yonsound.engine.api.AudioQuality
 import com.yonsound.engine.api.AuthState
 import com.yonsound.engine.api.DiscoverFeed
@@ -40,8 +45,13 @@ import com.yonsound.engine.api.RepeatMode
 import com.yonsound.engine.api.RewindArtistStat
 import com.yonsound.engine.api.RewindPeriod
 import com.yonsound.engine.api.RewindSummary
+import com.yonsound.engine.api.StreamRouteOption
+import com.yonsound.engine.api.StreamRouteStatus
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.api.YonsoundEngine
+import java.io.File
+import kotlin.io.path.createTempDirectory
+import org.junit.Assert.assertFalse
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -111,14 +121,14 @@ class PlayerViewModelTest {
                 store, viewModelFactory { initializer { PlayerViewModel(engine) } }
             )[PlayerViewModel::class]
             viewModel.changeQuery("awal")
-            advanceTimeBy(400)
+            advanceTimeBy(550)
             viewModel.changeQuery("lama")
-            advanceTimeBy(400)
+            advanceTimeBy(550)
             viewModel.changeQuery("baru")
             assertTrue(viewModel.results.value.loading)
             // A prior result under the new query could be tapped and played by mistake.
             assertTrue(viewModel.results.value.tracks.isEmpty())
-            advanceTimeBy(400)
+            advanceTimeBy(550)
             runCurrent()
             assertEquals(listOf("awal", "lama", "baru"), engine.requested)
             assertEquals(listOf("baru"), viewModel.results.value.tracks.map { it.title })
@@ -133,19 +143,33 @@ class PlayerViewModelTest {
     @Test
     fun filteredSearchStartsOnlyOneProviderAndReusesCompletedSections() = runTest {
         val engine = FakeEngine()
-        val controller = SearchController(engine, this) {}
+        val controller = SearchController(engine, this, {})
         controller.changeQuery("A")
         controller.changeQuery("AB")
         controller.selectSearchTab(SearchTab.SONGS)
         advanceTimeBy(600)
         assertEquals(listOf("AB"), engine.requested)
         assertEquals(0, engine.artistCalls + engine.albumCalls)
+        // Switching to ALL does not fan out artists/albums eagerly
         controller.selectSearchTab(SearchTab.ALL)
+        runCurrent()
+        assertEquals(0, engine.artistCalls)
+        assertEquals(0, engine.albumCalls)
+        // Lazily loads ARTISTS only when user opens Artists tab
+        controller.selectSearchTab(SearchTab.ARTISTS)
+        runCurrent()
+        assertEquals(1, engine.artistCalls)
+        assertEquals(0, engine.albumCalls)
+        // Lazily loads ALBUMS only when user opens Albums tab
+        controller.selectSearchTab(SearchTab.ALBUMS)
         runCurrent()
         assertEquals(1, engine.artistCalls)
         assertEquals(1, engine.albumCalls)
-        controller.selectSearchTab(SearchTab.ARTISTS)
+        // Re-visiting tabs and re-typing cached query hits RAM cache with 0 network calls
         controller.selectSearchTab(SearchTab.ALL)
+        controller.changeQuery("")
+        controller.changeQuery("AB")
+        advanceTimeBy(600)
         runCurrent()
         assertEquals(1, engine.requested.size)
         assertEquals(1, engine.artistCalls)
@@ -156,9 +180,9 @@ class PlayerViewModelTest {
     @Test
     fun clearingCancelsPendingSearchAndSuggestionsEvenIfOldProviderReturnsLate() = runTest {
         val engine = FakeEngine()
-        val controller = SearchController(engine, this) {}
+        val controller = SearchController(engine, this, {})
         controller.changeQuery("lama")
-        advanceTimeBy(390)
+        advanceTimeBy(550)
         controller.submitSearch("   ")
         advanceTimeBy(1_000)
         assertTrue(controller.results.value.tracks.isEmpty())
@@ -172,11 +196,16 @@ class PlayerViewModelTest {
     @Test
     fun failedArtistRetryDoesNotRestartSuccessfulSongAndAlbumCalls() = runTest {
         val engine = FakeEngine().apply { artistSearchResult = Result.failure(IllegalStateException("offline")) }
-        val controller = SearchController(engine, this) {}
+        val controller = SearchController(engine, this, {})
         controller.submitSearch("rain")
         runCurrent()
-        assertTrue(controller.results.value.artistSearchFailed)
         assertEquals("rain", controller.results.value.tracks.single().id)
+        controller.selectSearchTab(SearchTab.ALBUMS)
+        runCurrent()
+        assertEquals(1, engine.albumCalls)
+        controller.selectSearchTab(SearchTab.ARTISTS)
+        runCurrent()
+        assertTrue(controller.results.value.artistSearchFailed)
         engine.artistSearchResult = Result.success(listOf(ArtistItem("one", "Rain"), ArtistItem("one", "Rain")))
         controller.retrySearch()
         runCurrent()
@@ -190,8 +219,11 @@ class PlayerViewModelTest {
     @Test
     fun switchingFilterStopsAnInFlightSectionWithoutWaitingForIt() = runTest {
         val engine = FakeEngine()
-        val controller = SearchController(engine, this) {}
+        val controller = SearchController(engine, this, {})
         controller.submitSearch("slow")
+        runCurrent()
+        assertEquals("slow", controller.results.value.tracks.single().id)
+        controller.selectSearchTab(SearchTab.ARTISTS)
         runCurrent()
         assertTrue(controller.results.value.loading)
         controller.selectSearchTab(SearchTab.SONGS)
@@ -363,6 +395,35 @@ class PlayerViewModelTest {
         var artistCalls = 0
         var albumCalls = 0
         var artistCancelled = false
+        var availableRoutes: List<StreamRouteOption> = emptyList()
+        var probedRoutes: List<StreamRouteOption> = emptyList()
+        var probeCount = 0
+        var resetRoutesCount = 0
+        val selectedRoutes = mutableListOf<String>()
+        var lastAudioCacheLimitBytes: Long? = null
+        var cacheStats = AudioCacheStats()
+        var clearEngineCachesCount = 0
+
+        override fun getAvailableStreamRoutes(trackId: String?): List<StreamRouteOption> = availableRoutes
+        override suspend fun probeAndRefreshStreamRoutes(trackId: String?): List<StreamRouteOption> {
+            probeCount++
+            if (probedRoutes.isNotEmpty()) availableRoutes = probedRoutes
+            return availableRoutes
+        }
+        override fun selectStreamRoute(clientId: String) {
+            selectedRoutes += clientId
+        }
+        override fun resetStreamingRoutes() {
+            resetRoutesCount++
+        }
+        override fun setAudioCacheLimitBytes(maxBytes: Long) {
+            lastAudioCacheLimitBytes = maxBytes
+        }
+        override fun getEngineCacheStats(): AudioCacheStats = cacheStats
+        override suspend fun clearEngineCaches() {
+            clearEngineCachesCount++
+            cacheStats = AudioCacheStats()
+        }
 
         override suspend fun searchArtists(query: String, limit: Int): Result<List<ArtistItem>> {
             artistCalls++
@@ -667,6 +728,12 @@ class PlayerViewModelTest {
             )[PlayerViewModel::class]
 
             runCurrent()
+            // Discover feed is lazily deferred until the user opens Search/Explore
+            assertTrue(viewModel.discoverFeed.value.hotArtists.isEmpty())
+            assertTrue(viewModel.discoverFeed.value.hotSongs.isEmpty())
+
+            viewModel.ensureDiscoverLoaded()
+            runCurrent()
             assertEquals(listOf("Kunto Aji"), viewModel.discoverFeed.value.hotArtists.map { it.name })
             assertEquals(listOf("Rehat"), viewModel.discoverFeed.value.hotSongs.map { it.title })
 
@@ -717,5 +784,149 @@ class PlayerViewModelTest {
             store.clear()
             Dispatchers.resetMain()
         }
+    }
+
+    @Test
+    fun brandedStreamLabelsMapAllV120RoutesCleanly() {
+        val cases = listOf(
+            "VISIONOS" to "YonSound OS",
+            "IOS_PRODUCER" to "YonSound Studio",
+            "TV_SAMSUNG" to "YonSound TV",
+            "TV_AUTH" to "YonSound TV (Akun)",
+            "WEB_REMIX_AUTH" to "YonSound Music (Akun)",
+            "ANDROID_KIDS" to "YonSound Kids",
+            "IOS_KIDS" to "YonSound Kids iOS",
+            "WEB_EMBEDDED" to "YonSound Embed",
+            "MWEB" to "YonSound Mobile",
+            "LOCAL" to "YonSound Lokal",
+            "LOCAL_FALLBACK" to "YonSound Lokal",
+            "OFFLINE_DOWNLOAD" to "YonSound Offline",
+            "SECONDARY_PIPED" to "YonSound Cadangan"
+        )
+        for ((raw, expected) in cases) {
+            assertEquals("Settings label mismatch for $raw", expected, formatSettingsStreamLabel(raw))
+            assertEquals("TrackInfo label mismatch for $raw", expected, formatTrackInfoStreamLabel(raw, isLocal = false))
+            assertEquals("Diagnostic label mismatch for $raw", expected, brandStreamRouteName(raw))
+        }
+    }
+
+    @Test
+    fun routePickerLoadsProbesSelectsAndRealRefreshesRoutes() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val initial = listOf(
+                StreamRouteOption("VISIONOS", "YonSound OS", StreamRouteStatus.HEALTHY, isActive = true),
+                StreamRouteOption("IOS_PRODUCER", "YonSound Studio", StreamRouteStatus.RECOVERING)
+            )
+            val refreshed = listOf(
+                StreamRouteOption("VISIONOS", "YonSound OS", StreamRouteStatus.HEALTHY, isActive = true, latencyMs = 110L),
+                StreamRouteOption("IOS_PRODUCER", "YonSound Studio", StreamRouteStatus.HEALTHY, latencyMs = 145L),
+                StreamRouteOption("TV_AUTH", "YonSound TV (Akun)", StreamRouteStatus.RECOVERING, requiresAuth = true, isAuthAvailable = false)
+            )
+            val engine = FakeEngine().apply {
+                availableRoutes = initial
+                probedRoutes = refreshed
+            }
+            val viewModel = ViewModelProvider.create(
+                store, viewModelFactory { initializer { PlayerViewModel(engine) } }
+            )[PlayerViewModel::class]
+
+            viewModel.loadStreamRoutes(forceProbe = false)
+            runCurrent()
+            assertEquals(1, engine.probeCount)
+            assertEquals(3, viewModel.streamRouteOptions.value.size)
+
+            // Calling again within freshness window does not re-probe
+            viewModel.loadStreamRoutes(forceProbe = false)
+            runCurrent()
+            assertEquals(1, engine.probeCount)
+
+            // Manual selection delegates to engine
+            viewModel.selectStreamRoute("IOS_PRODUCER")
+            assertEquals(listOf("IOS_PRODUCER"), engine.selectedRoutes)
+
+            // Reset routes triggers real live probe
+            viewModel.resetStreamingRoutes()
+            runCurrent()
+            assertEquals(1, engine.resetRoutesCount)
+            assertEquals(2, engine.probeCount)
+        } finally {
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun safeCacheClearUsesEngineApisAndPreservesAudioStreamAndCipherDirs() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(testDispatcher)
+        val store = ViewModelStore()
+        val tempCacheDir = createTempDirectory(prefix = "yonsound_cache_test_").toFile()
+        try {
+            val audioFile = File(tempCacheDir, "audio_stream/cached_content_index.exi").apply {
+                parentFile?.mkdirs()
+                writeBytes(ByteArray(4096))
+            }
+            val cipherFile = File(tempCacheDir, "player-cipher/base.js").apply {
+                parentFile?.mkdirs()
+                writeBytes(ByteArray(2048))
+            }
+            val coilArtFile = File(tempCacheDir, "coil_art/thumb.0").apply {
+                parentFile?.mkdirs()
+                writeBytes(ByteArray(3072))
+            }
+            val widgetArtFile = File(tempCacheDir, "widget_art/art1.png").apply {
+                parentFile?.mkdirs()
+                writeBytes(ByteArray(1024))
+            }
+            val engine = FakeEngine().apply {
+                cacheStats = AudioCacheStats(audioCacheBytes = 8192L, httpCacheBytes = 512L)
+            }
+            val viewModel = ViewModelProvider.create(
+                store, viewModelFactory { initializer { PlayerViewModel(engine, ioDispatcher = testDispatcher) } }
+            )[PlayerViewModel::class]
+
+            viewModel.setAudioCacheLimitMb(300)
+            runCurrent()
+            assertEquals(300L * 1024L * 1024L, engine.lastAudioCacheLimitBytes)
+
+            viewModel.refreshCacheSize(tempCacheDir)
+            runCurrent()
+            assertEquals(8192L, viewModel.cacheBreakdown.value.audioBytes)
+            assertEquals(4096L, viewModel.cacheBreakdown.value.artworkBytes)
+            assertEquals(512L, viewModel.cacheBreakdown.value.otherBytes)
+
+            var imageClearCalled = false
+            viewModel.clearTemporaryCache(tempCacheDir) {
+                imageClearCalled = true
+                coilArtFile.delete()
+            }
+            runCurrent()
+            assertEquals(1, engine.clearEngineCachesCount)
+            assertTrue(imageClearCalled)
+            assertFalse(widgetArtFile.exists())
+            assertFalse(coilArtFile.exists())
+            // Critical anti-crash invariant: audio_stream/ and player-cipher/ are NEVER raw-deleted
+            assertTrue(audioFile.exists())
+            assertTrue(cipherFile.exists())
+        } finally {
+            tempCacheDir.deleteRecursively()
+            store.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun sanitizedWebViewUserAgentStripsMarkersAndPreservesRealDeviceModel() {
+        val samsungUa =
+            "Mozilla/5.0 (Linux; Android 15; SM-S928B Build/AP3A.240905.015; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.135 Mobile Safari/537.36"
+        val sanitized = buildSanitizedDeviceWebViewUserAgent(samsungUa)
+        assertTrue(sanitized.contains("Android 15"))
+        assertTrue(sanitized.contains("SM-S928B"))
+        assertTrue(sanitized.contains("Chrome/131.0.6778.135"))
+        assertFalse(sanitized.contains("; wv"))
+        assertFalse(sanitized.contains("Version/4.0"))
+        assertFalse(sanitized.contains("Pixel 8"))
     }
 }

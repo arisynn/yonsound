@@ -32,7 +32,7 @@ class YtMusicAuthAndLibraryTest {
     }
 
     @Test
-    fun parsesInnerTubeLibraryPlaylistsAndTracks() {
+    fun parsesCatalogLibraryPlaylistsAndTracks() {
         val libraryJson = JSONObject(
             """
             {

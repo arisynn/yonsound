@@ -20,7 +20,7 @@ data class QueueTrack(
 )
 
 /**
- * Native mood / tuner filter chip exposed by YouTube Music `chipCloudRenderer` (Metrolist pattern).
+ * Native mood / tuner filter chip exposed by YouTube Music `chipCloudRenderer`.
  */
 data class QueueMoodOption(
     val id: String,
@@ -63,7 +63,7 @@ data class ListeningSignal(
 )
 
 /**
- * 100% local user taste profile inspired by Navidrome/Feishin smart rules & affinity signals.
+ * 100% local YonSound user taste profile with smart rules & affinity signals.
  */
 data class UserTasteProfile(
     val likedTrackIds: Set<String> = emptySet(),
@@ -129,7 +129,7 @@ data class QueueBatch(
 )
 
 /**
- * Pluggable candidate source (Music Assistant pattern).
+ * Pluggable YonSound candidate source.
  * Providers with higher [priority] are queried first and treated as primary sources.
  */
 interface QueueProvider {

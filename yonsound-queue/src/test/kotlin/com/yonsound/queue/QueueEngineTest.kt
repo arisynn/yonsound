@@ -83,16 +83,16 @@ class QueueEngineTest {
     }
 
     // -------------------------------------------------------------------------
-    // 2. MetrolistAutomixProvider tests
+    // 2. YonsoundAutomixProvider tests
     // -------------------------------------------------------------------------
 
     @Test
-    fun `MetrolistAutomixProvider supports RDAMVM initial fetch continuation automix chaining and mood chips`() = runTest {
+    fun `YonsoundAutomixProvider supports RDAMVM initial fetch continuation automix chaining and mood chips`() = runTest {
         val calls = mutableListOf<String>()
         val chipChill = QueueMoodOption(id = "chip_chill", label = "Chill", params = "PARAM_CHILL")
         val chipDiscover = QueueMoodOption(id = "chip_discover", label = "Discover", params = "PARAM_DISCOVER")
 
-        val gateway = object : MetrolistNextGateway {
+        val gateway = object : YonsoundNextGateway {
             override suspend fun fetchNext(
                 videoId: String?,
                 playlistId: String?,
@@ -142,7 +142,7 @@ class QueueEngineTest {
             }
         }
 
-        val provider = MetrolistAutomixProvider(gateway)
+        val provider = YonsoundAutomixProvider(gateway)
         val seed = track("seed1", "Seed", "Seed Artist")
 
         // 1. Initial fetch -> RDAMVMseed1
@@ -190,20 +190,20 @@ class QueueEngineTest {
         assertTrue(calls.last().contains("t=null"))
 
         // 5. Mood modes use live RDAT* prefixes instead of deprecated AUTOMIX_SETTING_* tuner values
-        assertEquals(listOf("RDATmXv", "RDAMVM", "RD"), MetrolistAutomixProvider.playlistPrefixesFor(QueueMoodMode.CHILL))
-        assertEquals(listOf("RDATmYv", "RDAMVM", "RD"), MetrolistAutomixProvider.playlistPrefixesFor(QueueMoodMode.UPBEAT))
-        assertEquals(listOf("RDATiXv", "RDAMVM", "RD"), MetrolistAutomixProvider.playlistPrefixesFor(QueueMoodMode.DISCOVERY))
-        assertEquals(listOf("RDATpYv", "RDAMVM", "RD"), MetrolistAutomixProvider.playlistPrefixesFor(QueueMoodMode.TASTE_MIX))
-        assertEquals(listOf("RDAMVM", "RD"), MetrolistAutomixProvider.playlistPrefixesFor(QueueMoodMode.MATCH))
+        assertEquals(listOf("RDATmXv", "RDAMVM", "RD"), YonsoundAutomixProvider.playlistPrefixesFor(QueueMoodMode.CHILL))
+        assertEquals(listOf("RDATmYv", "RDAMVM", "RD"), YonsoundAutomixProvider.playlistPrefixesFor(QueueMoodMode.UPBEAT))
+        assertEquals(listOf("RDATiXv", "RDAMVM", "RD"), YonsoundAutomixProvider.playlistPrefixesFor(QueueMoodMode.DISCOVERY))
+        assertEquals(listOf("RDATpYv", "RDAMVM", "RD"), YonsoundAutomixProvider.playlistPrefixesFor(QueueMoodMode.TASTE_MIX))
+        assertEquals(listOf("RDAMVM", "RD"), YonsoundAutomixProvider.playlistPrefixesFor(QueueMoodMode.MATCH))
     }
 
     // -------------------------------------------------------------------------
-    // 3. NavidromeTasteReranker tests
+    // 3. YonsoundTasteReranker tests
     // -------------------------------------------------------------------------
 
     @Test
-    fun `NavidromeTasteReranker boosts liked artists completion co-occurrence and penalizes skips dismisses`() {
-        val reranker = NavidromeTasteReranker(zoneId = ZoneOffset.UTC)
+    fun `YonsoundTasteReranker boosts liked artists completion co-occurrence and penalizes skips dismisses`() {
+        val reranker = YonsoundTasteReranker(zoneId = ZoneOffset.UTC)
         val seed = track("seed", "Nothing", "Bruno Major")
 
         val tDismissed = track("dismissed", "Dismissed Song", "Artist X")
@@ -247,8 +247,8 @@ class QueueEngineTest {
     }
 
     @Test
-    fun `NavidromeTasteReranker enforces minimum 3 tracks gap between same artist when pool permits`() {
-        val reranker = NavidromeTasteReranker(RerankConfig(minArtistSpacing = 3), ZoneOffset.UTC)
+    fun `YonsoundTasteReranker enforces minimum 3 tracks gap between same artist when pool permits`() {
+        val reranker = YonsoundTasteReranker(RerankConfig(minArtistSpacing = 3), ZoneOffset.UTC)
         val seed = track("seed", "Seed", "Seed Artist")
         val candidates = listOf(
             track("a1", "Song A1", "Artist A"),
@@ -270,8 +270,8 @@ class QueueEngineTest {
     }
 
     @Test
-    fun `NavidromeTasteReranker applies time-of-day boost for matching listening slot`() {
-        val reranker = NavidromeTasteReranker(zoneId = ZoneOffset.UTC)
+    fun `YonsoundTasteReranker applies time-of-day boost for matching listening slot`() {
+        val reranker = YonsoundTasteReranker(zoneId = ZoneOffset.UTC)
         val seed = track("seed", "Seed", "Seed Artist")
 
         // Morning (07:00 UTC) and Night (22:00 UTC) timestamps 10 days ago (outside 3-day cooldown)
@@ -412,11 +412,11 @@ class QueueEngineTest {
     }
 
     // -------------------------------------------------------------------------
-    // 6. TroiRecommendationPipeline tests
+    // 6. YonsoundRecommendationPipeline tests
     // -------------------------------------------------------------------------
 
     @Test
-    fun `TroiRecommendationPipeline exploration mix interleaves familiar and fresh tracks cleanly`() = runTest {
+    fun `YonsoundRecommendationPipeline exploration mix interleaves familiar and fresh tracks cleanly`() = runTest {
         val seed = track("seed", "Seed", "Seed Artist")
         val pool = listOf(
             track("fav1", "Fav 1", "Fav Artist 1"),
@@ -427,7 +427,7 @@ class QueueEngineTest {
             track("fresh4", "Fresh 4", "New Artist 4"),
             track("kids_junk", "Lihat Kebunku", "Lagu Anak")
         )
-        val pipeline = TroiRecommendationPipeline.forExplorationMix(
+        val pipeline = YonsoundRecommendationPipeline.forExplorationMix(
             collectors = listOf(CandidateCollector { pool }),
             familiarRatio = 1,
             freshRatio = 2,
@@ -519,7 +519,7 @@ class QueueEngineTest {
         val saved = track("saved", "Saved song", "Playlist artist")
         val context = QueueContext(seedTrack = seed, currentTrack = seed)
         val candidates = listOf(unrelated, relevant)
-        val reranker = NavidromeTasteReranker(zoneId = ZoneOffset.UTC)
+        val reranker = YonsoundTasteReranker(zoneId = ZoneOffset.UTC)
         val baseline = reranker.scoreCandidates(candidates, context, nowMs = 0L).associateBy { it.track.id }
         val withPlaylist = reranker.scoreCandidates(
             candidates, context.copy(playlistContextTracks = listOf(saved)), nowMs = 0L
@@ -529,6 +529,82 @@ class QueueEngineTest {
         assertTrue(withPlaylist.getValue(relevant.id).score > withPlaylist.getValue(unrelated.id).score)
         assertTrue("playlist_context_artist" in withPlaylist.getValue(relevant.id).reasons)
         assertFalse("playlist_context_artist" in withPlaylist.getValue(unrelated.id).reasons)
+    }
+
+    @Test
+    fun `DefaultQueueRecommendationEngine runs secondary providers and playlist seeds lazily only when primary is below desiredCount`() = runTest {
+        val primarySeeds = mutableListOf<String>()
+        var primaryPoolSize = 4
+        var secondarySupportsCalls = 0
+        var secondaryFetchCalls = 0
+
+        val primary = object : QueueProvider {
+            override val id: String = YonsoundAutomixProvider.PROVIDER_ID
+            override val priority: Int = 100
+            override fun supports(context: QueueContext): Boolean = true
+            override suspend fun fetch(context: QueueContext): QueueBatch {
+                primarySeeds += context.seedTrack.id
+                val tracks = if (context.seedTrack.id == "pl_3") {
+                    (1..primaryPoolSize).map { i -> track("prim_$i", "Primary $i", "Primary Artist $i") }
+                } else {
+                    listOf(track("extra_${context.seedTrack.id}", "Extra ${context.seedTrack.id}", "Extra Artist ${context.seedTrack.id}"))
+                }
+                return QueueBatch(tracks = tracks)
+            }
+        }
+        val secondaryDiscovery = object : QueueProvider {
+            override val id: String = ListenBrainzProvider.PROVIDER_ID
+            override val priority: Int = 50
+            override fun supports(context: QueueContext): Boolean {
+                secondarySupportsCalls++
+                return true
+            }
+            override suspend fun fetch(context: QueueContext): QueueBatch {
+                secondaryFetchCalls++
+                return QueueBatch(tracks = listOf(track("lb_1", "Discovery 1", "Discovery Artist 1")))
+            }
+        }
+
+        val playlistTracks = listOf(
+            track("pl_1", "Song 1", "Artist One"),
+            track("pl_2", "Song 2", "Artist Two"),
+            track("pl_3", "Song 3", "Artist Three")
+        )
+        val engine = DefaultQueueRecommendationEngine(providers = listOf(primary, secondaryDiscovery))
+
+        // 1. Primary returns >= desiredCount (4 >= 4): neither secondary provider nor secondary playlist seeds run
+        val sufficient = engine.nextBatch(
+            QueueContext(
+                seedTrack = playlistTracks.last(),
+                currentTrack = playlistTracks.last(),
+                currentQueue = playlistTracks,
+                playlistContextTracks = playlistTracks,
+                activeMoodMode = QueueMoodMode.DISCOVERY,
+                desiredCount = 4
+            )
+        )
+        assertEquals(4, sufficient.tracks.size)
+        assertEquals(listOf("pl_3"), primarySeeds)
+        assertEquals(0, secondarySupportsCalls)
+        assertEquals(0, secondaryFetchCalls)
+
+        // 2. Primary returns < desiredCount (1 < 4): both secondary discovery provider and secondary playlist seeds run lazily
+        primarySeeds.clear()
+        primaryPoolSize = 1
+        val sparse = engine.nextBatch(
+            QueueContext(
+                seedTrack = playlistTracks.last(),
+                currentTrack = playlistTracks.last(),
+                currentQueue = playlistTracks,
+                playlistContextTracks = playlistTracks,
+                activeMoodMode = QueueMoodMode.DISCOVERY,
+                desiredCount = 4
+            )
+        )
+        assertTrue("Expected secondary playlist seeds to run lazily, got $primarySeeds", primarySeeds.size >= 2)
+        assertEquals(1, secondarySupportsCalls)
+        assertEquals(1, secondaryFetchCalls)
+        assertTrue("lb_1" in sparse.tracks.map { it.id })
     }
 
     private fun track(
