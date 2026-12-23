@@ -53,6 +53,8 @@ import kotlin.math.tan
 
 private const val SPLASH_FPS = 60f
 private const val SPLASH_TOTAL_FRAMES = 216f
+// 2.25x playback speed compresses total splash duration from 3.6s -> ~1.6s while keeping 60fps fluid beats.
+private const val SPLASH_SPEED_MULTIPLIER = 2.25f
 
 private object SplashBeats {
     const val ASSEMBLE = 48f
@@ -337,13 +339,20 @@ internal fun YonsoundSplashOverlay(isDark: Boolean, onFinished: () -> Unit) {
         }
         runCatching { sfxPlayer?.start() }
         var startNanos = -1L
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val sfxBaseVol = if (audio != null && audio.getStreamVolume(AudioManager.STREAM_MUSIC) <= 0) 0f else 1.0f
         while (true) {
             val frame = withFrameNanos { now ->
                 if (startNanos < 0L) startNanos = now
                 val elapsedSec = (now - startNanos) / 1_000_000_000f
-                (elapsedSec * SPLASH_FPS).coerceAtMost(SPLASH_TOTAL_FRAMES)
+                (elapsedSec * SPLASH_FPS * SPLASH_SPEED_MULTIPLIER).coerceAtMost(SPLASH_TOTAL_FRAMES)
             }
             currentFrame = frame
+            if (sfxPlayer != null && sfxBaseVol > 0f && frame >= SplashBeats.EXIT) {
+                val tail = ((SPLASH_TOTAL_FRAMES - frame) / (SPLASH_TOTAL_FRAMES - SplashBeats.EXIT)).coerceIn(0f, 1f)
+                val v = sfxBaseVol * tail
+                runCatching { sfxPlayer.setVolume(v, v) }
+            }
             if (frame >= SPLASH_TOTAL_FRAMES) break
         }
         latestOnFinished()
@@ -917,5 +926,8 @@ private fun createSplashAudioPlayer(context: Context): MediaPlayer? = runCatchin
         afd.close()
         setVolume(volume, volume)
         prepare()
+        runCatching {
+            playbackParams = playbackParams.setSpeed(SPLASH_SPEED_MULTIPLIER).setPitch(1.0f)
+        }
     }
 }.getOrNull()

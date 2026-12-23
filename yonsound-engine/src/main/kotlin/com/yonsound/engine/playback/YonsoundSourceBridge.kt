@@ -2,6 +2,7 @@ package com.yonsound.engine.playback
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.media3.session.SessionCommand
 import com.yonsound.engine.api.AudioQuality
@@ -45,6 +46,7 @@ object YonsoundSourceBridge {
     const val WIDGET_ACTION_PLAY_PAUSE = "com.yonsound.engine.WIDGET_PLAY_PAUSE"
     const val WIDGET_ACTION_NEXT = "com.yonsound.engine.WIDGET_NEXT"
     const val WIDGET_ACTION_PREV = "com.yonsound.engine.WIDGET_PREV"
+    const val WIDGET_ACTION_TOGGLE_LIKE = "com.yonsound.engine.WIDGET_TOGGLE_LIKE"
 
     /**
      * True while [YonsoundMediaService] has active background playback (playing/buffering with
@@ -70,6 +72,16 @@ object YonsoundSourceBridge {
 
     @Volatile
     private var meteredNetworkSupplier: () -> Boolean = { false }
+
+    @Volatile
+    private var networkAvailableSupplier: () -> Boolean = { true }
+
+    internal fun isNetworkAvailable(): Boolean =
+        runCatching { networkAvailableSupplier() }.getOrDefault(true)
+
+    internal fun setNetworkAvailableSupplierForTest(supplier: () -> Boolean) {
+        networkAvailableSupplier = supplier
+    }
 
     @Volatile
     private var sabrFallbackEnabledFlag: Boolean = false
@@ -147,6 +159,13 @@ object YonsoundSourceBridge {
         meteredNetworkSupplier = {
             runCatching { cm?.activeNetwork != null && cm.isActiveNetworkMetered }.getOrDefault(false)
         }
+        networkAvailableSupplier = {
+            runCatching {
+                val active = cm?.activeNetwork ?: return@runCatching false
+                val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }.getOrDefault(true)
+        }
     }
 
     internal fun configureCacheDir(cacheDir: File) {
@@ -213,7 +232,8 @@ object YonsoundSourceBridge {
             onAccountRejected = { accountRejectedSink() },
             resolver = streamResolver,
             sourceChain = streamSourceChain,
-            sabrFallbackEnabled = ::isSabrFallbackEnabled
+            sabrFallbackEnabled = ::isSabrFallbackEnabled,
+            isNetworkAvailable = ::isNetworkAvailable
         )
     }
 
@@ -255,6 +275,10 @@ object YonsoundSourceBridge {
 
     @Volatile
     internal var verificationReason: String? = null
+
+    /** Set by the playback thread when stream resolution failed due to offline device state. */
+    @Volatile
+    internal var offlineErrorPending = false
 
     /** Lets the engine-owned login screen hand the web session back to the live engine. */
     @Volatile

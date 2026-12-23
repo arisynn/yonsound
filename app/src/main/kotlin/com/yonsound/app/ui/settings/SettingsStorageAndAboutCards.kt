@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -848,11 +849,83 @@ internal fun OpenSourceLicensesDialog(
     }
 }
 
+internal object SupportPromptPolicy {
+    private const val PREFS_NAME = "yonsound_ui_prefs"
+    private const val KEY_FIRST_SEEN_MS = "support_prompt_first_seen_ms"
+    private const val KEY_LAUNCH_COUNT = "support_prompt_launch_count"
+    private const val KEY_PROMPT_COUNT = "support_prompt_shown_count"
+    private const val KEY_LAST_PROMPT_MS = "support_prompt_last_shown_ms"
+    private const val KEY_OPTED_OUT = "support_prompt_opted_out"
+
+    internal const val MIN_DAYS_INSTALLED = 3L
+    internal const val MIN_LAUNCH_COUNT = 5
+    internal const val COOLDOWN_DAYS = 30L
+    internal const val MAX_LIFETIME_PROMPTS = 2
+    private const val DAY_MS = 24L * 60L * 60L * 1000L
+
+    fun recordAppLaunchAndCheckEligibility(
+        context: Context,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val firstSeen = prefs.getLong(KEY_FIRST_SEEN_MS, 0L).let { existing ->
+            if (existing > 0L) existing else nowMs
+        }
+        val launches = prefs.getInt(KEY_LAUNCH_COUNT, 0) + 1
+        prefs.edit()
+            .putLong(KEY_FIRST_SEEN_MS, firstSeen)
+            .putInt(KEY_LAUNCH_COUNT, launches)
+            .apply()
+
+        return isEligible(
+            firstSeenMs = firstSeen,
+            launchCount = launches,
+            promptCount = prefs.getInt(KEY_PROMPT_COUNT, 0),
+            lastPromptMs = prefs.getLong(KEY_LAST_PROMPT_MS, 0L),
+            optedOut = prefs.getBoolean(KEY_OPTED_OUT, false),
+            nowMs = nowMs
+        )
+    }
+
+    internal fun isEligible(
+        firstSeenMs: Long,
+        launchCount: Int,
+        promptCount: Int,
+        lastPromptMs: Long,
+        optedOut: Boolean,
+        nowMs: Long
+    ): Boolean {
+        if (optedOut) return false
+        if (promptCount >= MAX_LIFETIME_PROMPTS) return false
+        if (launchCount < MIN_LAUNCH_COUNT) return false
+        if (firstSeenMs <= 0L || (nowMs - firstSeenMs) < MIN_DAYS_INSTALLED * DAY_MS) return false
+        if (lastPromptMs > 0L && (nowMs - lastPromptMs) < COOLDOWN_DAYS * DAY_MS) return false
+        return true
+    }
+
+    fun markPromptShown(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putInt(KEY_PROMPT_COUNT, prefs.getInt(KEY_PROMPT_COUNT, 0) + 1)
+            .putLong(KEY_LAST_PROMPT_MS, nowMs)
+            .apply()
+    }
+
+    fun markCompletedOrOptedOut(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_OPTED_OUT, true)
+            .apply()
+    }
+}
+
 @Composable
 internal fun SupportDeveloperDialog(
     onSupport: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onDontShowAgain: () -> Unit = onDismiss
 ) {
+    val strings = LocalYonsoundStrings.current
     val metrics = LocalYonsoundMetrics.current
     val compact = metrics.isCompactHeight
     val scrollState = rememberScrollState()
@@ -863,64 +936,48 @@ internal fun SupportDeveloperDialog(
                 .verticalScroll(scrollState)
                 .padding(
                     horizontal = if (compact) 20.dp else 24.dp,
-                    vertical = if (compact) 16.dp else 24.dp
+                    vertical = if (compact) 18.dp else 22.dp
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp)
+            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(if (compact) 56.dp else 72.dp)
-                    .shadow(
-                        elevation = 14.dp,
-                        shape = CircleShape,
-                        ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                    )
+                    .size(if (compact) 48.dp else 56.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                             )
                         )
                     )
                     .border(
-                        width = 1.2.dp,
-                        brush = Brush.linearGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.72f),
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                            )
-                        ),
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                Icon(
+                    imageVector = YonsoundIcons.Dual.Favorite.solid,
                     contentDescription = null,
-                    modifier = Modifier.size(if (compact) 48.dp else 64.dp)
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(if (compact) 22.dp else 25.dp)
                 )
             }
 
-            YonsoundWordmark(width = if (compact) 118.dp else 134.dp)
-
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.border(
-                    width = 0.85.dp,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                    shape = CircleShape
-                )
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
             ) {
                 Text(
-                    text = "Bebas Iklan · Open Source",
+                    text = strings.t("Gratis · Tanpa Iklan · Open Source", "Free · Ad-Free · Open Source"),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
                 )
             }
 
@@ -929,14 +986,17 @@ internal fun SupportDeveloperDialog(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "Dukung Perjalanan YonSound",
-                    style = MaterialTheme.typography.titleLarge,
+                    text = strings.t("Menikmati YonSound?", "Enjoying YonSound?"),
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "YonSound dibuat dan dirawat secara independen supaya pengalaman mendengarkan musikmu tetap bersih, tenang, dan tanpa iklan. Dukunganmu sangat berarti untuk pengembangan fitur berikutnya!",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = strings.t(
+                        "YonSound dirawat secara independen supaya pengalaman mendengarkan musikmu tetap tenang dan bebas iklan. Kalau berkenan, kamu bisa ikut mendukung pengembangannya.",
+                        "YonSound is independently crafted to keep your music listening calm and ad-free. If you'd like, you can support its ongoing development."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
@@ -951,7 +1011,7 @@ internal fun SupportDeveloperDialog(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(46.dp)
                     .pressBounceScale(supportInteraction, pressedScale = 0.96f)
             ) {
                 PressableDualStateIcon(
@@ -959,26 +1019,46 @@ internal fun SupportDeveloperDialog(
                     active = true,
                     interactionSource = supportInteraction,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(17.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Traktir Kopi via Saweria",
-                    fontWeight = FontWeight.Bold
+                    text = strings.t("Dukung YonSound", "Support YonSound"),
+                    fontWeight = FontWeight.SemiBold
                 )
             }
 
-            val dismissInteraction = remember { MutableInteractionSource() }
-            TextButton(
-                onClick = onDismiss,
-                interactionSource = dismissInteraction,
-                modifier = Modifier.pressBounceScale(dismissInteraction, pressedScale = 0.95f)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Lain kali",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Medium
-                )
+                val optOutInteraction = remember { MutableInteractionSource() }
+                TextButton(
+                    onClick = onDontShowAgain,
+                    interactionSource = optOutInteraction,
+                    modifier = Modifier.pressBounceScale(optOutInteraction, pressedScale = 0.95f)
+                ) {
+                    Text(
+                        text = strings.t("Jangan tampilkan lagi", "Don't show again"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f)
+                    )
+                }
+
+                val dismissInteraction = remember { MutableInteractionSource() }
+                TextButton(
+                    onClick = onDismiss,
+                    interactionSource = dismissInteraction,
+                    modifier = Modifier.pressBounceScale(dismissInteraction, pressedScale = 0.95f)
+                ) {
+                    Text(
+                        text = strings.t("Nanti saja", "Maybe later"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }

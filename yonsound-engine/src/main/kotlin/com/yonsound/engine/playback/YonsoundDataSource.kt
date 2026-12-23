@@ -15,6 +15,7 @@ import com.yonsound.engine.api.DiagnosticOperation
 import com.yonsound.engine.api.DiagnosticReason
 import com.yonsound.engine.api.ResolvedStream
 import com.yonsound.engine.api.SabrStreamDescriptor
+import com.yonsound.engine.core.StreamOfflineException
 import com.yonsound.engine.core.StreamRateLimitedException
 import com.yonsound.engine.core.StreamSignInRequiredException
 import com.yonsound.engine.core.StreamUnavailableException
@@ -27,6 +28,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
+import java.net.ConnectException
+import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -180,6 +183,10 @@ internal class YonsoundDataSource(
     }
 
     private fun openWithFallback(dataSpec: DataSpec, trackId: String, quality: AudioQuality): Long {
+        if (!YonsoundSourceBridge.isNetworkAvailable()) {
+            YonsoundSourceBridge.offlineErrorPending = true
+            throw TerminalStreamException("Device is offline", StreamOfflineException())
+        }
         while (true) {
             val stream = resolve(trackId, quality)
             recordAttempt(stream.sourceClient)
@@ -191,6 +198,10 @@ internal class YonsoundDataSource(
                 activeDataSpec = dataSpec
                 return length
             } catch (error: IOException) {
+                if (isOfflineNetworkError(error)) {
+                    YonsoundSourceBridge.offlineErrorPending = true
+                    throw TerminalStreamException("Device is offline", StreamOfflineException(cause = error))
+                }
                 val httpStatus = findInvalidResponseCode(error)?.responseCode
                 val isPoToken403 = isPoToken403Signal(httpStatus, bytesRead = 0L)
                 val isSabrSps3 = error is SabrProtectionRequiredException || sabrProtectionRequired.get()
@@ -241,6 +252,10 @@ internal class YonsoundDataSource(
                 if (count > 0) bytesRead += count
                 return count
             } catch (error: IOException) {
+                if (isOfflineNetworkError(error)) {
+                    YonsoundSourceBridge.offlineErrorPending = true
+                    throw TerminalStreamException("Device is offline", StreamOfflineException(cause = error))
+                }
                 val httpStatus = findInvalidResponseCode(error)?.responseCode
                 val spec = activeDataSpec
                 val failed = activeStream
@@ -443,6 +458,9 @@ internal class YonsoundDataSource(
             throw IOException("Audio stream resolution interrupted", error)
         } catch (error: TimeoutCancellationException) {
             throw IOException("Audio stream resolution timed out", error)
+        } catch (error: StreamOfflineException) {
+            YonsoundSourceBridge.offlineErrorPending = true
+            throw TerminalStreamException("Device is offline", error)
         } catch (error: StreamSignInRequiredException) {
             YonsoundSourceBridge.verificationPending = true
             YonsoundSourceBridge.verificationReason = "LOGIN_REQUIRED"
@@ -454,10 +472,25 @@ internal class YonsoundDataSource(
         } catch (error: StreamUnavailableException) {
             throw TerminalStreamException("Track unavailable", error)
         } catch (error: Exception) {
+            if (isOfflineNetworkError(error)) {
+                YonsoundSourceBridge.offlineErrorPending = true
+                throw TerminalStreamException("Device is offline", StreamOfflineException(cause = error))
+            }
             throw IOException("Could not resolve audio stream", error)
         } finally {
             YonsoundSourceBridge.notifyResolving(false)
         }
+    }
+
+    private fun isOfflineNetworkError(error: Throwable): Boolean {
+        val hasOfflineCause = generateSequence(error) { it.cause }
+            .take(6)
+            .any { it is StreamOfflineException }
+        if (hasOfflineCause) return true
+        if (YonsoundSourceBridge.isNetworkAvailable()) return false
+        return generateSequence(error) { it.cause }
+            .take(6)
+            .any { it is UnknownHostException || it is ConnectException || it is IOException }
     }
 
     internal companion object {

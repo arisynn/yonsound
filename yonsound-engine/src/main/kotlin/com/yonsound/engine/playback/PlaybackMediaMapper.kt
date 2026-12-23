@@ -42,12 +42,17 @@ internal object PlaybackMediaMapper {
         if (!manager.state.value.enabled) return track
         if (track.isLocal) return track
         val localMatch = manager.resolveLocalMatch(track) ?: return track
+        val preferLocalArt = track.thumbnailUrl.isNullOrBlank() || !YonsoundSourceBridge.isNetworkAvailable()
         return track.copy(
             localUri = localMatch.localUri,
             audioFormat = localMatch.audioFormat,
             bitrateKbps = localMatch.bitrateKbps ?: track.bitrateKbps,
             sampleRateHz = localMatch.sampleRateHz ?: track.sampleRateHz,
-            thumbnailUrl = track.thumbnailUrl ?: localMatch.thumbnailUrl
+            thumbnailUrl = if (preferLocalArt && !localMatch.thumbnailUrl.isNullOrBlank()) {
+                localMatch.thumbnailUrl
+            } else {
+                track.thumbnailUrl ?: localMatch.thumbnailUrl
+            }
         )
     }
 
@@ -82,13 +87,17 @@ internal object PlaybackMediaMapper {
             track.sampleRateHz?.takeIf { it > 0 }?.let { putInt("sampleRateHz", it) }
             rewindToken?.let { putString(REWIND_SOUNDTRACK_TOKEN, it) }
         }
-        val metadata = MediaMetadata.Builder()
+        val resolvedArtworkUrl = track.thumbnailUrl.withHighResolutionArtwork()
+        val metadataBuilder = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
             .setAlbumTitle(track.album)
-            .setArtworkUri(track.thumbnailUrl.withHighResolutionArtwork()?.let { Uri.parse(it) })
+            .setArtworkUri(resolvedArtworkUrl?.let { Uri.parse(it) })
             .setExtras(extras)
-            .build()
+        readLocalArtworkBytes(resolvedArtworkUrl)?.let { artBytes ->
+            metadataBuilder.setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        }
+        val metadata = metadataBuilder.build()
 
         val mediaUri = if (usableLocalUri != null) {
             Uri.parse(usableLocalUri)
@@ -134,6 +143,19 @@ internal object PlaybackMediaMapper {
         Player.REPEAT_MODE_ONE -> RepeatMode.ONE
         Player.REPEAT_MODE_ALL -> RepeatMode.ALL
         else -> RepeatMode.OFF
+    }
+
+    private const val MAX_MEDIA_SESSION_ARTWORK_BYTES = 256 * 1024
+
+    private fun readLocalArtworkBytes(artworkUrl: String?): ByteArray? {
+        val raw = artworkUrl?.trim()?.takeIf { it.startsWith("file://", ignoreCase = true) } ?: return null
+        return runCatching {
+            val file = File(URI(raw))
+            if (!file.isFile || file.length() <= 0L || file.length() > MAX_MEDIA_SESSION_ARTWORK_BYTES) {
+                return@runCatching null
+            }
+            file.readBytes()
+        }.getOrNull()
     }
 }
 

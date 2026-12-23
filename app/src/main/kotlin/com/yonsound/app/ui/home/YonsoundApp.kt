@@ -8,16 +8,34 @@
  */
 package com.yonsound.app.ui.home
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,7 +96,15 @@ import com.yonsound.app.ui.components.LocalOfflineDownloads
 import com.yonsound.app.ui.components.LocalPlaylistAddMode
 import com.yonsound.app.ui.components.OfflineDownloadContext
 import com.yonsound.app.ui.components.PlaylistAddModeContext
+import com.yonsound.app.ui.components.checkMediaNotificationStatus
+import com.yonsound.app.ui.components.hasRequestedMediaNotificationPermission
+import com.yonsound.app.ui.components.hasShownMediaNotificationReminder
+import com.yonsound.app.ui.components.markMediaNotificationPermissionRequested
+import com.yonsound.app.ui.components.markMediaNotificationReminderShown
+import com.yonsound.app.ui.components.openMediaNotificationSettings
 import com.yonsound.app.ui.player.YonsoundLayoutSpec
+import com.yonsound.app.ui.settings.SupportDeveloperDialog
+import com.yonsound.app.ui.settings.SupportPromptPolicy
 import com.yonsound.app.ui.settings.PLAYLIST_IMPORT_MIME_TYPES
 import com.yonsound.app.ui.settings.readBytesFromUri
 import com.yonsound.app.ui.settings.readTextFromUri
@@ -163,13 +189,56 @@ internal fun YonsoundApp(
     val activeAddToPlaylistId by viewModel.activeAddToPlaylistId.collectAsStateWithLifecycle()
     val sessionDisplayName by viewModel.sessionDisplayName.collectAsStateWithLifecycle()
     val diagnosticTarget by viewModel.diagnosticDialogTarget.collectAsStateWithLifecycle()
+    val showOfflineSheet by viewModel.showOfflineSheet.collectAsStateWithLifecycle()
     val verificationPrompt by viewModel.verificationPrompt.collectAsStateWithLifecycle()
     val verificationConsentRequest by viewModel.verificationConsentRequest.collectAsStateWithLifecycle()
     val showVerificationWebView by viewModel.showVerificationWebView.collectAsStateWithLifecycle()
     var pendingBackupConfirmation by remember { mutableStateOf<YonsoundBackupPreview?>(null) }
+    var supportPromptEligible by remember { mutableStateOf(false) }
+    var showSupportPromptDialog by remember { mutableStateOf(false) }
 
+    val appContext = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val uiState = rememberYonsoundUiState(showSplashOnStart = showSplashOnStart, viewModel = viewModel)
+
+    LaunchedEffect(appContext) {
+        supportPromptEligible = SupportPromptPolicy.recordAppLaunchAndCheckEligibility(appContext)
+    }
+
+    LaunchedEffect(
+        supportPromptEligible,
+        uiState.showSplash,
+        uiState.showNowPlaying,
+        uiState.showSettingsPage,
+        uiState.showSupportScreen,
+        uiState.currentTab,
+        flags.isOffline,
+        diagnosticTarget,
+        showOfflineSheet,
+        verificationPrompt,
+        verificationConsentRequest,
+        pendingBackupConfirmation
+    ) {
+        if (!supportPromptEligible || showSupportPromptDialog) return@LaunchedEffect
+        val blockedContext = uiState.showSplash ||
+            uiState.showNowPlaying ||
+            uiState.showSettingsPage ||
+            uiState.showSupportScreen ||
+            uiState.currentTab == YonsoundTab.SEARCH ||
+            flags.isOffline ||
+            diagnosticTarget != null ||
+            showOfflineSheet ||
+            verificationPrompt != null ||
+            verificationConsentRequest != null ||
+            pendingBackupConfirmation != null
+        if (blockedContext) return@LaunchedEffect
+        kotlinx.coroutines.delay(2_200L)
+        if (!uiState.showSplash && !uiState.showNowPlaying && !flags.isOffline) {
+            SupportPromptPolicy.markPromptShown(appContext)
+            supportPromptEligible = false
+            showSupportPromptDialog = true
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { msg ->
@@ -186,8 +255,57 @@ internal fun YonsoundApp(
         }
     }
 
-    val appContext = LocalContext.current
     val fileIoScope = rememberCoroutineScope()
+    val currentStrings by rememberUpdatedState(strings)
+
+    val postNotificationsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted && !hasShownMediaNotificationReminder(appContext)) {
+            markMediaNotificationReminderShown(appContext)
+            fileIoScope.launch {
+                val res = snackbar.showSnackbar(
+                    message = currentStrings.t(
+                        "Aktifkan notifikasi agar kontrol media muncul di panel notifikasi & layar kunci.",
+                        "Enable notifications for lock screen & shade media controls."
+                    ),
+                    actionLabel = currentStrings.t("Aktifkan", "Enable"),
+                    duration = SnackbarDuration.Long
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    openMediaNotificationSettings(appContext)
+                }
+            }
+        }
+    }
+
+    val isPlaybackActive = playback.currentTrack != null &&
+        (playback.status == PlaybackStatus.PLAYING || playback.status == PlaybackStatus.BUFFERING)
+    LaunchedEffect(uiState.showSplash, isPlaybackActive) {
+        if (uiState.showSplash || !isPlaybackActive) return@LaunchedEffect
+        val status = checkMediaNotificationStatus(appContext)
+        if (!status.isBlocked) return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            status.needsRuntimePermission &&
+            !hasRequestedMediaNotificationPermission(appContext)
+        ) {
+            markMediaNotificationPermissionRequested(appContext)
+            postNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else if (!hasShownMediaNotificationReminder(appContext)) {
+            markMediaNotificationReminderShown(appContext)
+            val res = snackbar.showSnackbar(
+                message = currentStrings.t(
+                    "Notifikasi media nonaktif. Aktifkan untuk kontrol di layar kunci & Control Center.",
+                    "Media notifications are off. Enable them for lock screen controls."
+                ),
+                actionLabel = currentStrings.t("Pengaturan", "Settings"),
+                duration = SnackbarDuration.Long
+            )
+            if (res == SnackbarResult.ActionPerformed) {
+                openMediaNotificationSettings(appContext)
+            }
+        }
+    }
 
     val sesiClient = remember(appContext) { SesiClient(appContext, fileIoScope) }
     val sesiState by sesiClient.state.collectAsStateWithLifecycle()
@@ -260,7 +378,6 @@ internal fun YonsoundApp(
         )
     }
 
-    val currentStrings by rememberUpdatedState(strings)
     val latestSessionDisplayName by rememberUpdatedState(sessionDisplayName)
     LaunchedEffect(sesiClient) {
         sesiClient.onRemotePlaybackChanged = { snap ->
@@ -710,11 +827,13 @@ internal fun YonsoundApp(
                             playback = playback,
                             isResolvingStream = flags.isResolvingStream,
                             hasTrack = hasTrack,
+                            isCurrentTrackLiked = playback.currentTrack?.id in likedIds,
                             sideNavigation = sideNavigation,
                             currentTab = uiState.currentTab,
                             dockState = dockState,
                             onSelectTab = selectTab,
                             onOpenPlayer = { uiState.showNowPlaying = true },
+                            onToggleLike = viewModel::toggleLike,
                             onPrevious = viewModel::skipPrevious,
                             onTogglePlay = viewModel::togglePlayPause,
                             onNext = viewModel::skipNext
@@ -794,6 +913,60 @@ internal fun YonsoundApp(
                 }
             }
 
+            // Non-intrusive top "Offline" indicator pill when connectivity is lost
+            AnimatedVisibility(
+                visible = flags.isOffline && !uiState.showSplash,
+                enter = slideInVertically { -it } + fadeIn(),
+                exit = slideOutVertically { -it } + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 6.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f),
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                    shadowElevation = 6.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(MaterialTheme.colorScheme.outline, CircleShape)
+                        )
+                        Text(
+                            text = strings.t("Offline · Mode lokal aktif", "Offline · Local mode active"),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            if (showSupportPromptDialog) {
+                SupportDeveloperDialog(
+                    onSupport = {
+                        showSupportPromptDialog = false
+                        SupportPromptPolicy.markCompletedOrOptedOut(appContext)
+                        uiState.showSettingsPage = false
+                        uiState.showSupportScreen = true
+                    },
+                    onDismiss = {
+                        showSupportPromptDialog = false
+                    },
+                    onDontShowAgain = {
+                        showSupportPromptDialog = false
+                        SupportPromptPolicy.markCompletedOrOptedOut(appContext)
+                    }
+                )
+            }
+
             YonsoundAppOverlays(
                 uiState = uiState,
                 viewModel = viewModel,
@@ -813,6 +986,20 @@ internal fun YonsoundApp(
                 showSesiSheet = showSesiSheet,
                 onShowSesiSheetChange = { showSesiSheet = it },
                 diagnosticTarget = diagnosticTarget,
+                showOfflineSheet = showOfflineSheet,
+                onDismissOfflineSheet = viewModel::dismissOfflineSheet,
+                onOpenOfflineLibrary = {
+                    uiState.showNowPlaying = false
+                    uiState.showSettingsPage = false
+                    uiState.showSupportScreen = false
+                    uiState.openedPlaylistId = null
+                    uiState.openedFolderId = null
+                    uiState.openedMixId = null
+                    uiState.openedChartId = null
+                    viewModel.closeAlbum()
+                    viewModel.closeArtist()
+                    uiState.selectTab(YonsoundTab.LIBRARY)
+                },
                 verificationPrompt = verificationPrompt,
                 verificationConsentRequest = verificationConsentRequest,
                 showVerificationWebView = showVerificationWebView,

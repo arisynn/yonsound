@@ -81,6 +81,7 @@
                 <action android:name="com.yonsound.engine.WIDGET_PLAY_PAUSE" />
                 <action android:name="com.yonsound.engine.WIDGET_NEXT" />
                 <action android:name="com.yonsound.engine.WIDGET_PREV" />
+                <action android:name="com.yonsound.engine.WIDGET_TOGGLE_LIKE" />
             </intent-filter>
         </receiver>
     </application>

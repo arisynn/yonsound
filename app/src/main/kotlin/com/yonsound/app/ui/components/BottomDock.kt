@@ -5,224 +5,96 @@
 
 package com.yonsound.app.ui.components
 
-import android.content.Context
-import android.content.Intent
 import android.graphics.drawable.BitmapDrawable
-import android.net.Uri
-import android.os.SystemClock
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.palette.graphics.Palette
-import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
-import com.yonsound.engine.api.AlbumItem
-import com.yonsound.engine.api.ArtistItem
-import com.yonsound.engine.api.AudioQuality
-import com.yonsound.engine.api.AuthState
-import com.yonsound.engine.api.EngineFlags
-import com.yonsound.engine.api.EqPreset
-import com.yonsound.engine.api.HomeRecommendations
-import com.yonsound.engine.api.LibraryState
-import com.yonsound.engine.api.LocalAudioState
-import com.yonsound.engine.api.PlaybackContextType
-import com.yonsound.engine.api.PlaybackState
-import com.yonsound.engine.api.PlaybackStatus
-import com.yonsound.engine.api.PlaylistItem
-import com.yonsound.engine.api.PlaylistSource
-import com.yonsound.engine.api.QueueMoodChip
-import com.yonsound.engine.api.RadioMood
-import com.yonsound.engine.api.RepeatMode
-import com.yonsound.engine.api.RewindArtistStat
-import com.yonsound.engine.api.RewindPeriod
-import com.yonsound.engine.api.RewindSummary
-import com.yonsound.engine.api.SessionHealth
-import com.yonsound.engine.api.SmartMix
-import com.yonsound.engine.api.TrackItem
-import com.yonsound.engine.library.PlaylistFileCodec
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlin.math.abs
-import kotlin.math.exp
+import coil.request.SuccessResult
 import com.yonsound.app.R
 import com.yonsound.app.ui.home.YonsoundTab
 import com.yonsound.app.ui.player.AnimatedEqualizerBars
@@ -234,82 +106,555 @@ import com.yonsound.app.ui.theme.ProvideClampedFontScale
 import com.yonsound.app.ui.theme.YonsoundIcons
 import com.yonsound.app.ui.theme.YonsoundMotion
 import com.yonsound.app.ui.theme.floatingGlassDock
-import com.yonsound.app.ui.theme.isDarkSurface
-import com.yonsound.app.ui.theme.liquidGlass
 import com.yonsound.app.ui.theme.pressBounceClickable
 import com.yonsound.app.ui.theme.rememberGlassPalette
+import com.yonsound.engine.api.PlaybackState
+import com.yonsound.engine.api.PlaybackStatus
+import com.yonsound.engine.api.TrackItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.exp
+
+private data class MiniPlayerGradient(
+    val start: Color,
+    val mid: Color,
+    val end: Color
+)
+
+private val DefaultMiniGradient = MiniPlayerGradient(
+    start = Color(0xFF476C88),
+    mid = Color(0xFF264057),
+    end = Color(0xFF132232)
+)
 
 @Composable
-internal fun FloatingGlassNavigationBar(
+private fun rememberAdaptiveMiniGradient(artworkUrl: String?): MiniPlayerGradient {
+    val context = LocalContext.current
+    var target by remember { mutableStateOf(DefaultMiniGradient) }
+
+    LaunchedEffect(artworkUrl) {
+        if (artworkUrl.isNullOrBlank()) {
+            target = DefaultMiniGradient
+            return@LaunchedEffect
+        }
+        val extracted = withContext(Dispatchers.IO) {
+            runCatching {
+                val request = ImageRequest.Builder(context)
+                    .data(artworkUrl)
+                    .size(64)
+                    .allowHardware(false)
+                    .build()
+                val result = context.imageLoader.execute(request) as? SuccessResult ?: return@runCatching null
+                val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
+                val palette = Palette.from(bitmap).maximumColorCount(12).generate()
+                val primarySwatch = palette.vibrantSwatch
+                    ?: palette.mutedSwatch
+                    ?: palette.dominantSwatch
+                    ?: return@runCatching null
+                val darkSwatch = palette.darkMutedSwatch
+                    ?: palette.darkVibrantSwatch
+                    ?: primarySwatch
+                val base = Color(primarySwatch.rgb)
+                val dark = Color(darkSwatch.rgb)
+                MiniPlayerGradient(
+                    start = lerpColor(base, Color(0xFF1F3448), 0.14f),
+                    mid = lerpColor(dark, Color(0xFF122030), 0.28f),
+                    end = lerpColor(dark, Color(0xFF0A121C), 0.58f)
+                )
+            }.getOrNull()
+        }
+        target = extracted ?: DefaultMiniGradient
+    }
+
+    val animStart by animateColorAsState(target.start, tween(380), label = "mini_grad_start")
+    val animMid by animateColorAsState(target.mid, tween(380), label = "mini_grad_mid")
+    val animEnd by animateColorAsState(target.end, tween(380), label = "mini_grad_end")
+    return MiniPlayerGradient(animStart, animMid, animEnd)
+}
+
+/**
+ * Single-timeline choreographed morphing Bottom Dock modeled after `YonSound_Bottom_Dock.html`:
+ * - **Expanded mode**: Adaptive artwork Mini-Player (with continuous cover + spinning vinyl disc,
+ *   2-tone background progress fill, Like ❤️, Play/Pause, Next, swipe Next/Prev) stacked above a
+ *   Liquid Glass 2-tab pill (`Beranda` | `Pustaka`) + circular `Cari` orb on the right.
+ * - **Collapsed mode**: Single 46dp row — slim Mini-Player (same continuous spinning vinyl disc,
+ *   no reset!) on the left + active-tab circular orb on the right.
+ *   Tap orb = expand dock; hold or drag left = fluidly expands 3-tab picker (`Beranda` | `Pustaka` | `Cari`)
+ *   while pushing/compressing the Mini-Player smoothly to the left in exact spring lockstep!
+ */
+@Composable
+internal fun MorphingYonsoundBottomDock(
+    playback: PlaybackState,
+    isResolving: Boolean,
+    hasTrack: Boolean,
+    isLiked: Boolean,
+    sideNavigation: Boolean,
     currentTab: YonsoundTab,
+    isCollapsed: Boolean,
+    onSelectTab: (YonsoundTab) -> Unit,
+    onExpandDock: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    onToggleLike: (TrackItem) -> Unit,
+    onPrevious: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit
+) {
+    val strings = LocalYonsoundStrings.current
+    val haptics = LocalHapticFeedback.current
+    val animEnabled = remember { areSystemAnimatorsEnabled() }
+    val density = LocalDensity.current
+
+    val effectiveCollapsed = !sideNavigation && hasTrack && isCollapsed
+    var isPickerOpen by remember { mutableStateOf(false) }
+    var hoveredTabIndex by remember { mutableIntStateOf(currentTab.ordinal) }
+
+    LaunchedEffect(effectiveCollapsed) {
+        if (!effectiveCollapsed && isPickerOpen) {
+            isPickerOpen = false
+        }
+    }
+    LaunchedEffect(currentTab) {
+        if (!isPickerOpen) {
+            hoveredTabIndex = currentTab.ordinal
+        }
+    }
+
+    // Single master timeline for Expanded (0f) <-> Collapsed (1f) choreography
+    val collapseProgress by animateFloatAsState(
+        targetValue = if (effectiveCollapsed) 1f else 0f,
+        animationSpec = if (animEnabled) {
+            spring(dampingRatio = 0.80f, stiffness = 360f)
+        } else {
+            tween(0)
+        },
+        label = "dock_collapse_morph"
+    )
+
+    // Coordinated spring timeline for Collapsed Right Orb (0f) <-> 3-Tab Picker + Mini-Player Push (1f)
+    val pickerProgress by animateFloatAsState(
+        targetValue = if (isPickerOpen && effectiveCollapsed) 1f else 0f,
+        animationSpec = if (animEnabled) {
+            spring(dampingRatio = 0.78f, stiffness = 420f)
+        } else {
+            tween(0)
+        },
+        label = "dock_picker_morph"
+    )
+
+    // Smooth entry/exit of the Mini-Player when a track starts or stops
+    val trackPresence by animateFloatAsState(
+        targetValue = if (hasTrack) 1f else 0f,
+        animationSpec = if (animEnabled) {
+            spring(dampingRatio = 0.84f, stiffness = 340f)
+        } else {
+            tween(0)
+        },
+        label = "dock_track_presence"
+    )
+
+    var lastTrackPlayback by remember { mutableStateOf(playback) }
+    if (playback.currentTrack != null) {
+        lastTrackPlayback = playback
+    }
+    val renderPlayback = if (hasTrack) playback else lastTrackPlayback
+    val renderTrack = renderPlayback.currentTrack
+
+    val miniExpandedHeight = 54.dp
+    val miniCollapsedHeight = 46.dp
+    val navRowHeight = 46.dp
+    val orbSize = 46.dp
+    val dockGap = 6.dp
+    val pickerExpandedWidth = 170.dp
+
+    val expandedStackHeight = if (sideNavigation) {
+        miniExpandedHeight * trackPresence
+    } else {
+        navRowHeight + (miniExpandedHeight + dockGap) * trackPresence
+    }
+    val stageHeight = if (!sideNavigation && hasTrack) {
+        lerpDp(expandedStackHeight, miniCollapsedHeight, collapseProgress)
+    } else {
+        expandedStackHeight
+    }.coerceAtLeast(0.dp)
+
+    if (stageHeight <= 1.dp) return
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .height(stageHeight)
+    ) {
+        val totalWidth = maxWidth
+        val currentRightWidth = lerpDp(orbSize, pickerExpandedWidth, pickerProgress)
+        val expandedNavPillWidth = (totalWidth - orbSize - dockGap).coerceAtLeast(1.dp)
+
+        // 1. EXPANDED NAV PILL (2 tabs: Beranda | Pustaka) — flows smoothly into the right orb as collapseProgress -> 1f
+        if (!sideNavigation && collapseProgress < 0.98f) {
+            val navAlpha = (1f - collapseProgress * 1.55f).coerceIn(0f, 1f)
+            val navScaleX = 1f - collapseProgress * 0.24f
+            val navScaleY = 1f - collapseProgress * 0.14f
+            val navShiftX = with(density) { (22.dp * collapseProgress).toPx() }
+            if (navAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .width(expandedNavPillWidth)
+                        .height(navRowHeight)
+                        .graphicsLayer {
+                            alpha = navAlpha
+                            scaleX = navScaleX
+                            scaleY = navScaleY
+                            translationX = navShiftX
+                            transformOrigin = TransformOrigin(1f, 0.5f)
+                        }
+                ) {
+                    TwoTabGlassPill(
+                        currentTab = currentTab,
+                        enabled = collapseProgress < 0.35f,
+                        onSelectTab = onSelectTab
+                    )
+                }
+            }
+        }
+
+        // 2. CONTINUOUS MORPHING MINI-PLAYER (with preserved Cover + Spinning Vinyl & fluid push-shift)
+        if (renderTrack != null && trackPresence > 0.01f) {
+            val baseMiniWidth = if (sideNavigation) {
+                totalWidth
+            } else {
+                lerpDp(totalWidth, (totalWidth - orbSize - dockGap).coerceAtLeast(96.dp), collapseProgress)
+            }
+            val pickerExtra = (currentRightWidth - orbSize).coerceAtLeast(0.dp)
+            val pushedMiniWidth = (baseMiniWidth - pickerExtra).coerceAtLeast(112.dp)
+            val miniHeight = lerpDp(miniExpandedHeight, miniCollapsedHeight, collapseProgress)
+            val miniCorner = lerpDp(27.dp, 23.dp, collapseProgress)
+            val miniScale = (0.94f + 0.06f * trackPresence) * (1f - 0.025f * pickerProgress)
+            val miniPushTranslationPx = with(density) { (-6.dp * pickerProgress).toPx() }
+            val miniVerticalSlidePx = with(density) { (14.dp * (1f - trackPresence)).toPx() }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .width(pushedMiniWidth)
+                    .height(miniHeight)
+                    .zIndex(2f)
+                    .graphicsLayer {
+                        alpha = trackPresence * (1f - 0.16f * pickerProgress)
+                        scaleX = miniScale
+                        scaleY = miniScale
+                        translationX = miniPushTranslationPx
+                        translationY = miniVerticalSlidePx
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                    }
+            ) {
+                MorphingMiniPlayerCapsule(
+                    playback = renderPlayback,
+                    track = renderTrack,
+                    isResolving = isResolving,
+                    isLiked = isLiked,
+                    collapseProgress = collapseProgress,
+                    pickerProgress = pickerProgress,
+                    cornerRadius = miniCorner,
+                    onOpen = onOpenPlayer,
+                    onToggleLike = { onToggleLike(renderTrack) },
+                    onPrevious = onPrevious,
+                    onTogglePlay = onTogglePlay,
+                    onNext = onNext
+                )
+            }
+        }
+
+        // 3. RIGHT ORB (Search in Expanded <-> Active Tab Wheel & Fluid 3-Tab Picker in Collapsed)
+        if (!sideNavigation) {
+            val latestCurrentTab by rememberUpdatedState(currentTab)
+            val latestCollapsed by rememberUpdatedState(effectiveCollapsed)
+            val latestOnSelectTab by rememberUpdatedState(onSelectTab)
+            val latestOnExpandDock by rememberUpdatedState(onExpandDock)
+            val pickerWidthPx = with(density) { pickerExpandedWidth.toPx() }
+            val dragThresholdPx = with(density) { 8.dp.toPx() }
+            val scope = rememberCoroutineScope()
+
+            val glassPalette = rememberGlassPalette(emphasized = true)
+            val isDarkGlass = glassPalette.isDark
+            val isSearchExpandedActive = !effectiveCollapsed && currentTab == YonsoundTab.SEARCH
+            val orbBgTarget = when {
+                pickerProgress > 0.1f -> glassPalette.fillBase.copy(alpha = if (isDarkGlass) 0.90f else 0.93f)
+                isSearchExpandedActive -> MaterialTheme.colorScheme.primaryContainer
+                else -> glassPalette.fillBase.copy(alpha = if (isDarkGlass) 0.88f else 0.92f)
+            }
+            val orbBg by animateColorAsState(orbBgTarget, tween(200), label = "orb_bg")
+            val orbFgTarget = if (isSearchExpandedActive && pickerProgress <= 0.1f) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
+            val orbFg by animateColorAsState(orbFgTarget, tween(200), label = "orb_fg")
+            val orbShadowColor = if (isDarkGlass) {
+                Color(0xFF040A12).copy(alpha = 0.44f)
+            } else {
+                Color(0xFF3E607A).copy(alpha = 0.18f)
+            }
+            val orbBorderBrush = Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = if (isDarkGlass) 0.20f else 0.92f),
+                0.5f to glassPalette.borderColor.copy(alpha = 0.82f),
+                1.0f to glassPalette.borderColor.copy(alpha = 0.50f)
+            )
+            val orbShape = RoundedCornerShape(23.dp)
+            val rightA11yLabel = if (effectiveCollapsed) {
+                strings.t(
+                    "Tab ${currentTab.label(strings)}. Ketuk untuk buka navigasi, tahan atau geser ke kiri untuk pindah tab.",
+                    "${currentTab.label(strings)} tab. Tap to expand navigation, hold or slide left to switch tabs."
+                )
+            } else {
+                strings.search
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .width(currentRightWidth)
+                    .height(navRowHeight)
+                    .zIndex(3f)
+                    .semantics { contentDescription = rightA11yLabel }
+                    .shadow(
+                        elevation = 10.dp,
+                        shape = orbShape,
+                        ambientColor = orbShadowColor,
+                        spotColor = orbShadowColor
+                    )
+                    .clip(orbShape)
+                    .background(orbBg)
+                    .border(BorderStroke(0.95.dp, orbBorderBrush), orbShape)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (!latestCollapsed) {
+                                // Expanded mode: simple tap on Search orb
+                                var releasedInside = true
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        val dx = abs(change.position.x - down.position.x)
+                                        val dy = abs(change.position.y - down.position.y)
+                                        releasedInside = dx < 48f && dy < 48f
+                                        break
+                                    }
+                                }
+                                if (releasedInside) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestOnSelectTab(YonsoundTab.SEARCH)
+                                }
+                                return@awaitEachGesture
+                            }
+
+                            // Collapsed mode: tap = expand dock, hold (~200ms) or drag left = fluid 3-tab picker
+                            val startX = down.position.x
+                            val startWidthPx = size.width.toFloat()
+                            var pickerActivated = false
+                            var selectedIdx = latestCurrentTab.ordinal
+                            hoveredTabIndex = selectedIdx
+
+                            val holdJob = scope.launch {
+                                delay(200L)
+                                if (!pickerActivated) {
+                                    pickerActivated = true
+                                    isPickerOpen = true
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            }
+
+                            var cancelled = false
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        break
+                                    }
+                                    val dx = change.position.x - startX
+                                    if (!pickerActivated && abs(dx) > dragThresholdPx) {
+                                        pickerActivated = true
+                                        isPickerOpen = true
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    if (pickerActivated) {
+                                        change.consume()
+                                        // Map pointer position relative to right edge of the expanding 3-tab picker
+                                        val currentRightEdgeX = size.width.toFloat()
+                                        val distFromRight = (currentRightEdgeX - change.position.x)
+                                            .coerceIn(0f, pickerWidthPx)
+                                        val xInsidePicker = pickerWidthPx - distFromRight
+                                        val rawIdx = ((xInsidePicker / pickerWidthPx) * 3f).toInt().coerceIn(0, 2)
+                                        if (rawIdx != selectedIdx) {
+                                            selectedIdx = rawIdx
+                                            hoveredTabIndex = rawIdx
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                    } else if (startWidthPx > 0f && abs(change.position.y - down.position.y) > 72f) {
+                                        cancelled = true
+                                        break
+                                    }
+                                }
+                            } finally {
+                                holdJob.cancel()
+                            }
+
+                            if (pickerActivated) {
+                                isPickerOpen = false
+                                if (!cancelled) {
+                                    val chosenTab = YonsoundTab.entries[selectedIdx.coerceIn(0, YonsoundTab.entries.lastIndex)]
+                                    latestOnSelectTab(chosenTab)
+                                }
+                            } else if (!cancelled) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                latestOnExpandDock()
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                // Collapsed/Expanded single icon (crossfades smoothly out when picker expands)
+                val singleIconAlpha = (1f - pickerProgress * 2.2f).coerceIn(0f, 1f)
+                if (singleIconAlpha > 0.01f) {
+                    val iconTab = if (collapseProgress >= 0.45f) currentTab else YonsoundTab.SEARCH
+                    val iconActive = if (collapseProgress >= 0.45f) true else (currentTab == YonsoundTab.SEARCH)
+                    val orbIconTint = if (collapseProgress >= 0.45f) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        orbFg
+                    }
+                    Box(
+                        modifier = Modifier.graphicsLayer {
+                            alpha = singleIconAlpha
+                            val s = 1f - 0.16f * pickerProgress
+                            scaleX = s
+                            scaleY = s
+                        },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedContent(
+                            targetState = iconTab to iconActive,
+                            transitionSpec = {
+                                (fadeIn(tween(170)) + scaleIn(tween(170), initialScale = 0.80f)) togetherWith
+                                    (fadeOut(tween(130)) + scaleOut(tween(130), targetScale = 0.80f))
+                            },
+                            label = "orb_icon_morph"
+                        ) { (tabToShow, activeFlag) ->
+                            val dummyInteraction = remember { MutableInteractionSource() }
+                            PressableDualStateIcon(
+                                icon = tabToShow.dualIcon,
+                                active = activeFlag,
+                                interactionSource = dummyInteraction,
+                                contentDescription = null,
+                                tint = orbIconTint,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Expanding 3-Tab Liquid Glass Picker inside the same morphing capsule
+                val pickerContentAlpha = ((pickerProgress - 0.18f) / 0.82f).coerceIn(0f, 1f)
+                if (pickerContentAlpha > 0.01f) {
+                    CollapsedThreeTabPickerContent(
+                        hoveredIndex = hoveredTabIndex,
+                        contentAlpha = pickerContentAlpha,
+                        animEnabled = animEnabled
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TwoTabGlassPill(
+    currentTab: YonsoundTab,
+    enabled: Boolean,
     onSelectTab: (YonsoundTab) -> Unit
 ) {
     val strings = LocalYonsoundStrings.current
-    val dockShape = RoundedCornerShape(24.dp)
     val haptics = LocalHapticFeedback.current
     val animEnabled = remember { areSystemAnimatorsEnabled() }
-    val tabs = YonsoundTab.entries
-    val selectedIndex = currentTab.ordinal.coerceIn(0, tabs.lastIndex)
+    val density = LocalDensity.current
+    val primaryTabs = remember { listOf(YonsoundTab.HOME, YonsoundTab.LIBRARY) }
+    val isSearchActive = currentTab == YonsoundTab.SEARCH
+    val selectedIdx = when (currentTab) {
+        YonsoundTab.HOME -> 0
+        YonsoundTab.LIBRARY -> 1
+        YonsoundTab.SEARCH -> 0
+    }
+    var lastPillIdx by remember { mutableIntStateOf(0) }
+    if (!isSearchActive) {
+        lastPillIdx = selectedIdx
+    }
 
+    val pillIndexAnim by animateFloatAsState(
+        targetValue = lastPillIdx.toFloat(),
+        animationSpec = if (animEnabled) {
+            spring(dampingRatio = 0.78f, stiffness = 390f)
+        } else {
+            tween(0)
+        },
+        label = "two_tab_sliding_pill"
+    )
+    val pillAlpha by animateFloatAsState(
+        targetValue = if (isSearchActive) 0f else 1f,
+        animationSpec = tween(180),
+        label = "two_tab_pill_alpha"
+    )
+
+    val dockShape = RoundedCornerShape(23.dp)
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .fillMaxSize()
             .floatingGlassDock(
                 shape = dockShape,
-                borderWidth = 1.dp,
+                borderWidth = 0.95.dp,
                 elevation = 10.dp
             )
     ) {
-        val density = LocalDensity.current
         var innerWidthPx by remember { mutableIntStateOf(0) }
-        val spacing = 4.dp
-        val totalWidthDp = with(density) { innerWidthPx.toDp() }
-        val itemWidth = if (innerWidthPx > 0) {
-            ((totalWidthDp - spacing * (tabs.size - 1)) / tabs.size).coerceAtLeast(1.dp)
-        } else 0.dp
-        val animatedTabIndex by animateFloatAsState(
-            targetValue = selectedIndex.toFloat(),
-            animationSpec = if (animEnabled) {
-                spring(dampingRatio = 0.78f, stiffness = 380f)
-            } else {
-                tween(0)
-            },
-            label = "nav_sliding_pill"
-        )
-        val indicatorOffset = (itemWidth + spacing) * animatedTabIndex
+        val innerWidthDp = with(density) { innerWidthPx.toDp() }
+        val tabWidth = if (innerWidthPx > 0) (innerWidthDp / 2f).coerceAtLeast(1.dp) else 0.dp
 
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .padding(horizontal = 5.dp, vertical = 4.dp)
+                .fillMaxSize()
+                .padding(3.dp)
                 .onSizeChanged { innerWidthPx = it.width }
         ) {
-            if (innerWidthPx > 0) {
+            if (innerWidthPx > 0 && pillAlpha > 0.01f) {
                 Box(
                     modifier = Modifier
-                        .offset(x = indicatorOffset)
-                        .width(itemWidth)
+                        .offset(x = tabWidth * pillIndexAnim)
+                        .width(tabWidth)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(18.dp))
+                        .graphicsLayer { alpha = pillAlpha }
+                        .clip(RoundedCornerShape(20.dp))
                         .background(MaterialTheme.colorScheme.primaryContainer)
                         .border(
-                            width = 0.85.dp,
+                            width = 0.8.dp,
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(18.dp)
+                            shape = RoundedCornerShape(20.dp)
                         )
                 )
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth().selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(spacing),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                tabs.forEach { tab ->
+                primaryTabs.forEach { tab ->
                     val selected = currentTab == tab
-                    val tabLabel = tab.label(strings)
+                    val label = tab.label(strings)
                     val interactionSource = remember { MutableInteractionSource() }
                     val contentColor by animateColorAsState(
                         targetValue = if (selected) {
@@ -317,32 +662,33 @@ internal fun FloatingGlassNavigationBar(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        animationSpec = tween(200),
-                        label = "nav_fg_${tab.name}"
+                        animationSpec = tween(190),
+                        label = "two_tab_fg_${tab.name}"
                     )
 
                     PastelClickableSurface(
                         onClick = {
+                            if (!enabled) return@PastelClickableSurface
                             if (!selected) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                             onSelectTab(tab)
                         },
                         interactionSource = interactionSource,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         color = Color.Transparent,
                         contentColor = contentColor,
                         pressedScale = 0.94f,
-                        role = androidx.compose.ui.semantics.Role.Tab,
+                        role = Role.Tab,
                         modifier = Modifier
                             .semantics { this.selected = selected }
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
                         Column(
-                            modifier = Modifier.padding(vertical = 5.dp, horizontal = 4.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalArrangement = Arrangement.Center
                         ) {
                             PressableDualStateIcon(
                                 icon = tab.dualIcon,
@@ -350,13 +696,16 @@ internal fun FloatingGlassNavigationBar(
                                 interactionSource = interactionSource,
                                 contentDescription = null,
                                 tint = contentColor,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(17.dp)
                             )
-                            ProvideClampedFontScale(1.12f) {
+                            ProvideClampedFontScale(1.08f) {
                                 Text(
-                                    text = tabLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp
+                                    ),
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -370,262 +719,115 @@ internal fun FloatingGlassNavigationBar(
 }
 
 @Composable
-internal fun CompactUnifiedBottomDock(
-    currentTab: YonsoundTab,
-    playback: PlaybackState,
-    isResolving: Boolean,
-    onExpandDock: () -> Unit,
-    onQuickRightAction: () -> Unit,
-    onOpenPlayer: () -> Unit,
-    onPrevious: () -> Unit,
-    onTogglePlay: () -> Unit,
-    onNext: () -> Unit
+private fun CollapsedThreeTabPickerContent(
+    hoveredIndex: Int,
+    contentAlpha: Float,
+    animEnabled: Boolean
 ) {
-    val track = playback.currentTrack ?: return
     val strings = LocalYonsoundStrings.current
-    val isPlaying = playback.status == PlaybackStatus.PLAYING
-    val haptics = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
-    val swipeOffsetX = remember { Animatable(0f) }
-    val effectiveDurationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs.coerceAtLeast(0L)
-    val targetProgress = if (effectiveDurationMs > 0L) {
-        (playback.positionMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-    val smoothProgress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = tween(260),
-        label = "compact_dock_progress"
-    )
-    val rightTab = if (currentTab == YonsoundTab.SEARCH) YonsoundTab.HOME else YonsoundTab.SEARCH
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        val dockCirclePalette = rememberGlassPalette(emphasized = true)
-        val dockCircleIsDark = dockCirclePalette.isDark
-        val dockCircleFill = dockCirclePalette.fillBase.copy(alpha = if (dockCircleIsDark) 0.90f else 0.92f)
-        val dockCircleBorder = BorderStroke(
-            width = 0.95.dp,
-            brush = Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = if (dockCircleIsDark) 0.18f else 0.72f),
-                0.45f to dockCirclePalette.borderColor.copy(alpha = 0.85f),
-                1.0f to dockCirclePalette.borderColor.copy(alpha = 0.55f)
-            )
-        )
-        val dockCircleShadowColor = if (dockCircleIsDark) {
-            Color(0xFF060E18).copy(alpha = 0.40f)
+    val density = LocalDensity.current
+    val tabs = YonsoundTab.entries
+    var innerWidthPx by remember { mutableIntStateOf(0) }
+    val innerWidthDp = with(density) { innerWidthPx.toDp() }
+    val slotWidth = if (innerWidthPx > 0) (innerWidthDp / tabs.size).coerceAtLeast(1.dp) else 0.dp
+    val animatedIdx by animateFloatAsState(
+        targetValue = hoveredIndex.coerceIn(0, tabs.lastIndex).toFloat(),
+        animationSpec = if (animEnabled) {
+            spring(dampingRatio = 0.78f, stiffness = 460f)
         } else {
-            Color(0xFF537596).copy(alpha = 0.18f)
-        }
-        // Left circular button: Active Tab (tap expands full dock)
-        val leftDockInteraction = remember { MutableInteractionSource() }
-        PastelClickableSurface(
-            onClick = onExpandDock,
-            interactionSource = leftDockInteraction,
-            shape = CircleShape,
-            color = dockCircleFill,
-            contentColor = MaterialTheme.colorScheme.primary,
-            border = dockCircleBorder,
-            pressedScale = 0.91f,
-            hapticOnTap = true,
-            modifier = Modifier
-                .size(46.dp)
-                .shadow(
-                    elevation = 8.dp,
-                    shape = CircleShape,
-                    ambientColor = dockCircleShadowColor,
-                    spotColor = dockCircleShadowColor
-                )
-        ) {
-            PressableDualStateIcon(
-                icon = currentTab.dualIcon,
-                active = true,
-                interactionSource = leftDockInteraction,
-                contentDescription = strings.t("Buka navigasi", "Expand navigation"),
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
+            tween(0)
+        },
+        label = "picker_highlight_slide"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(3.dp)
+            .graphicsLayer { alpha = contentAlpha }
+            .onSizeChanged { innerWidthPx = it.width }
+    ) {
+        if (innerWidthPx > 0) {
+            Box(
+                modifier = Modifier
+                    .offset(x = slotWidth * animatedIdx)
+                    .width(slotWidth)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .border(
+                        width = 0.8.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                        shape = RoundedCornerShape(20.dp)
+                    )
             )
         }
-
-        // Center slim Mini-Player capsule (Play/Pause + Next consistent with normal Mini-Player)
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(48.dp)
-                .pressBounceClickable(pressedScale = 0.98f, onClick = onOpenPlayer)
-                .floatingGlassDock(shape = RoundedCornerShape(24.dp), borderWidth = 1.dp, elevation = 10.dp)
-                .pointerInput(track.id) {
-                    var totalDragX = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { totalDragX = 0f },
-                        onHorizontalDrag = { _, dragAmount ->
-                            totalDragX += dragAmount
-                            scope.launch { swipeOffsetX.snapTo((totalDragX * 0.4f).coerceIn(-56f, 56f)) }
-                        },
-                        onDragEnd = {
-                            when {
-                                totalDragX < -64f -> {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onNext()
-                                }
-                                totalDragX > 64f -> {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onPrevious()
-                                }
-                            }
-                            totalDragX = 0f
-                            scope.launch {
-                                swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium))
-                            }
-                        },
-                        onDragCancel = {
-                            totalDragX = 0f
-                            scope.launch { swipeOffsetX.animateTo(0f) }
-                        }
-                    )
-                }
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (isResolving || playback.status == PlaybackStatus.BUFFERING) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
-                } else {
-                    LinearProgressIndicator(
-                        progress = { smoothProgress },
-                        modifier = Modifier.fillMaxWidth().height(2.dp)
-                    )
-                }
-                Row(
+            tabs.forEachIndexed { idx, tab ->
+                val isHovered = idx == hoveredIndex
+                val fg by animateColorAsState(
+                    targetValue = if (isHovered) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = tween(140),
+                    label = "picker_tab_fg_$idx"
+                )
+                val dummyInteraction = remember { MutableInteractionSource() }
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
-                        .padding(start = 7.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    TrackArtwork(
-                        url = track.thumbnailUrl,
-                        contentDescription = track.title,
-                        modifier = Modifier.size(34.dp),
-                        cornerRadius = 10.dp,
-                        decodeSizePx = 128
+                    PressableDualStateIcon(
+                        icon = tab.dualIcon,
+                        active = isHovered,
+                        interactionSource = dummyInteraction,
+                        contentDescription = null,
+                        tint = fg,
+                        modifier = Modifier.size(16.dp)
                     )
-                    ProvideClampedFontScale(1.12f) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .graphicsLayer { translationX = swipeOffsetX.value * 0.45f },
-                            verticalArrangement = Arrangement.spacedBy(0.dp)
-                        ) {
-                            Text(
-                                text = track.title,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = track.artist,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    val compactPlayInteraction = remember { MutableInteractionSource() }
-                    val compactNextInteraction = remember { MutableInteractionSource() }
-                    PastelClickableSurface(
-                        onClick = onTogglePlay,
-                        interactionSource = compactPlayInteraction,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        pressedScale = 0.9f,
-                        hapticOnTap = true,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        PressableDualStateIcon(
-                            icon = if (isPlaying) YonsoundIcons.Dual.Pause else YonsoundIcons.Dual.Play,
-                            active = true,
-                            interactionSource = compactPlayInteraction,
-                            contentDescription = if (isPlaying) strings.pause else strings.play,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                    PastelClickableSurface(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onNext()
-                        },
-                        interactionSource = compactNextInteraction,
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        pressedScale = 0.88f,
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        PressableDualStateIcon(
-                            icon = YonsoundIcons.Dual.SkipNext,
-                            interactionSource = compactNextInteraction,
-                            contentDescription = strings.t("Lagu berikutnya", "Next song"),
-                            modifier = Modifier.size(18.dp)
+                    ProvideClampedFontScale(1.04f) {
+                        Text(
+                            text = tab.label(strings),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.sp
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Clip
                         )
                     }
                 }
             }
         }
-
-        // Right circular button: Search (or Home when already on Search)
-        val rightDockInteraction = remember { MutableInteractionSource() }
-        PastelClickableSurface(
-            onClick = onQuickRightAction,
-            interactionSource = rightDockInteraction,
-            shape = CircleShape,
-            color = dockCircleFill,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            border = dockCircleBorder,
-            pressedScale = 0.91f,
-            hapticOnTap = true,
-            modifier = Modifier
-                .size(46.dp)
-                .shadow(
-                    elevation = 8.dp,
-                    shape = CircleShape,
-                    ambientColor = dockCircleShadowColor,
-                    spotColor = dockCircleShadowColor
-                )
-        ) {
-            PressableDualStateIcon(
-                icon = rightTab.dualIcon,
-                active = false,
-                interactionSource = rightDockInteraction,
-                contentDescription = rightTab.label(strings),
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp)
-            )
-        }
     }
 }
 
-
-// =============================================================================
-// 4. MINI PLAYER & FULL NOW PLAYING SCREEN
-// =============================================================================
-
 @Composable
-internal fun MiniPlayerBar(
+private fun MorphingMiniPlayerCapsule(
     playback: PlaybackState,
+    track: TrackItem,
     isResolving: Boolean,
+    isLiked: Boolean,
+    collapseProgress: Float,
+    pickerProgress: Float,
+    cornerRadius: Dp,
     onOpen: () -> Unit,
+    onToggleLike: () -> Unit,
     onPrevious: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit
 ) {
-    val track = playback.currentTrack ?: return
+    val strings = LocalYonsoundStrings.current
     val isPlaying = playback.status == PlaybackStatus.PLAYING
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -633,17 +835,19 @@ internal fun MiniPlayerBar(
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     var miniNavForward by remember { mutableStateOf(true) }
 
+    val gradient = rememberAdaptiveMiniGradient(track.thumbnailUrl)
+
     val effectiveDurationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs.coerceAtLeast(0L)
     val targetProgress = if (effectiveDurationMs > 0L) {
         (playback.positionMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
     val smoothProgress by animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = tween(durationMillis = 280),
-        label = "mini_progress"
+        animationSpec = tween(durationMillis = 260),
+        label = "morph_mini_progress"
     )
 
-    // Spinning miniature vinyl disc with smooth motor spin-up & coast-down inertia + dt clamp
+    // Continuous spinning miniature vinyl disc (NEVER resets when morphing between Expanded <-> Collapsed!)
     var miniVinylAngle by remember { mutableFloatStateOf(0f) }
     var miniAngularVel by remember { mutableFloatStateOf(0f) }
     val miniMotorActive = isPlaying || miniAngularVel > 0.4f
@@ -671,79 +875,88 @@ internal fun MiniPlayerBar(
         }
     }
 
-    // YonSound emblem disc peeks smoothly out from behind album sleeve when playing,
-    // and retracts 100% completely behind the cover (0 px visible) when paused/idle.
-    val vinylPeekOffset by animateDpAsState(
-        targetValue = if (isPlaying) 20.dp else 3.dp,
+    // Vinyl disc peeks smoothly out from behind album sleeve when playing, retracts 100% when paused
+    val playPeekFraction by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
         animationSpec = if (animEnabled) {
             spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
         } else {
             tween(0)
         },
-        label = "mini_vinyl_peek"
+        label = "morph_vinyl_peek_fraction"
     )
     val vinylPeekAlpha by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0f,
         animationSpec = if (animEnabled) tween(if (isPlaying) 180 else 140) else tween(0),
-        label = "mini_vinyl_alpha"
+        label = "morph_vinyl_alpha"
     )
-    val vinylPeekScale by animateFloatAsState(
-        targetValue = if (isPlaying) 1f else 0.82f,
-        animationSpec = if (animEnabled) {
-            spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow)
-        } else {
-            tween(0)
-        },
-        label = "mini_vinyl_scale"
-    )
-    val sleeveContainerWidth by animateDpAsState(
-        targetValue = if (isPlaying) 54.dp else 40.dp,
-        animationSpec = if (animEnabled) {
-            spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow)
-        } else {
-            tween(0)
-        },
-        label = "mini_sleeve_width"
-    )
+
+    val sleeveSize = lerpDp(38.dp, 32.dp, collapseProgress)
+    val vinylSize = lerpDp(32.dp, 26.dp, collapseProgress)
+    val maxPeekOffset = lerpDp(18.dp, 14.dp, collapseProgress)
+    val minPeekOffset = 2.dp
+    val vinylPeekOffset = lerpDp(minPeekOffset, maxPeekOffset, playPeekFraction)
+    val vinylPeekScale = 0.82f + 0.18f * playPeekFraction
+    val sleeveContainerWidth = lerpDp(sleeveSize, sleeveSize + lerpDp(13.dp, 10.dp, collapseProgress), playPeekFraction)
 
     // Visual horizontal drag follow-through for swipe Next / Previous
     val swipeOffsetX = remember { Animatable(0f) }
 
     // Morphing play/pause corner radius (circle when paused -> rounded squircle when playing)
+    val playBtnSize = lerpDp(34.dp, 32.dp, collapseProgress)
     val playBtnCorner by animateDpAsState(
-        targetValue = if (isPlaying) 11.dp else 19.dp,
+        targetValue = if (isPlaying) 11.dp else 17.dp,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
-        label = "mini_play_corner"
+        label = "morph_play_corner"
     )
 
-    val capsuleShape = RoundedCornerShape(20.dp)
+    val capsuleShape = RoundedCornerShape(cornerRadius)
+    val shadowColor = Color(0xFF030810).copy(alpha = 0.46f)
+    val startPadding = lerpDp(8.dp, 7.dp, collapseProgress)
+    val endPadding = lerpDp(7.dp, 5.dp, collapseProgress)
+
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp)
-            .pressBounceClickable(pressedScale = 0.982f, onClick = onOpen)
-            .floatingGlassDock(
+            .fillMaxSize()
+            .shadow(
+                elevation = 12.dp,
                 shape = capsuleShape,
-                borderWidth = 1.dp,
-                elevation = 10.dp
+                ambientColor = shadowColor,
+                spotColor = shadowColor
             )
+            .clip(capsuleShape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(gradient.start, gradient.mid, gradient.end)
+                )
+            )
+            .border(
+                width = 0.9.dp,
+                brush = Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = 0.24f),
+                    0.5f to Color.White.copy(alpha = 0.08f),
+                    1.0f to Color.Black.copy(alpha = 0.18f)
+                ),
+                shape = capsuleShape
+            )
+            .pressBounceClickable(pressedScale = 0.984f, onClick = onOpen)
             .pointerInput(track.id) {
                 var totalDragX = 0f
                 detectHorizontalDragGestures(
                     onDragStart = { totalDragX = 0f },
                     onHorizontalDrag = { _, dragAmount ->
                         totalDragX += dragAmount
-                        val damped = (totalDragX * 0.45f).coerceIn(-68f, 68f)
+                        val damped = (totalDragX * 0.45f).coerceIn(-64f, 64f)
                         scope.launch { swipeOffsetX.snapTo(damped) }
                     },
                     onDragEnd = {
                         when {
-                            totalDragX < -72f -> {
+                            totalDragX < -68f -> {
                                 miniNavForward = true
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onNext()
                             }
-                            totalDragX > 72f -> {
+                            totalDragX > 68f -> {
                                 miniNavForward = false
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onPrevious()
@@ -751,177 +964,278 @@ internal fun MiniPlayerBar(
                         }
                         totalDragX = 0f
                         scope.launch {
-                            swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium))
+                            swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium))
                         }
                     },
                     onDragCancel = {
                         totalDragX = 0f
                         scope.launch {
-                            swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium))
+                            swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMedium))
                         }
                     }
                 )
             }
     ) {
-        Column {
-            if (isResolving || playback.status == PlaybackStatus.BUFFERING) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.5.dp))
-            } else {
-                LinearProgressIndicator(
-                    progress = { smoothProgress },
-                    modifier = Modifier.fillMaxWidth().height(2.5.dp)
+        // 2-Tone Background Progress Overlay (matches YonSound_Bottom_Dock.html `--p`)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val splitX = (size.width * smoothProgress).coerceIn(0f, size.width)
+            if (splitX > 0f) {
+                drawRect(
+                    color = Color(0xFF060C14).copy(alpha = 0.36f),
+                    topLeft = Offset.Zero,
+                    size = Size(splitX, size.height)
                 )
             }
-            Row(
+            if (splitX < size.width) {
+                drawRect(
+                    color = Color(0xFF060C14).copy(alpha = 0.70f),
+                    topLeft = Offset(splitX, 0f),
+                    size = Size(size.width - splitX, size.height)
+                )
+            }
+            if (splitX > 2f && splitX < size.width - 2f) {
+                drawLine(
+                    color = Color.White.copy(alpha = 0.22f),
+                    start = Offset(splitX, 0f),
+                    end = Offset(splitX, size.height),
+                    strokeWidth = 1.4f
+                )
+            }
+        }
+
+        // Subtle buffering indicator at bottom edge when resolving / buffering
+        if (isResolving || playback.status == PlaybackStatus.BUFFERING) {
+            LinearProgressIndicator(
+                color = Color.White.copy(alpha = 0.85f),
+                trackColor = Color.White.copy(alpha = 0.16f),
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Miniature sleeve + peeking spinning YonSound emblem disc (hidden 100% when paused)
-                Box(modifier = Modifier.size(width = sleeveContainerWidth, height = 42.dp)) {
-                    if (vinylPeekAlpha > 0.005f) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .offset(x = vinylPeekOffset)
-                                .size(34.dp)
-                                .graphicsLayer {
-                                    alpha = vinylPeekAlpha
-                                    scaleX = vinylPeekScale
-                                    scaleY = vinylPeekScale
-                                    rotationZ = miniVinylAngle
-                                }
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(Color(0xFF244666), Color(0xFF14283C), Color(0xFF0A131E))
-                                    )
+                    .height(2.dp)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = startPadding, end = endPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(lerpDp(8.dp, 6.dp, collapseProgress))
+        ) {
+            // Miniature sleeve + peeking spinning YonSound vinyl disc (continuous across Expanded <-> Collapsed!)
+            Box(modifier = Modifier.size(width = sleeveContainerWidth, height = sleeveSize)) {
+                if (vinylPeekAlpha > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .offset(x = vinylPeekOffset)
+                            .size(vinylSize)
+                            .graphicsLayer {
+                                alpha = vinylPeekAlpha
+                                scaleX = vinylPeekScale
+                                scaleY = vinylPeekScale
+                                rotationZ = miniVinylAngle
+                            }
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(Color(0xFF284D6E), Color(0xFF14283C), Color(0xFF0A131E))
                                 )
-                                .border(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                painter = painterResource(R.drawable.brand_monogram),
-                                contentDescription = null,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = 1.48f
-                                        scaleY = 1.48f
-                                    }
                             )
-                        }
-                    }
-                    Box(modifier = Modifier.align(Alignment.CenterStart)) {
-                        ArtworkThumb(url = track.thumbnailUrl, sizeDp = 40)
+                            .border(1.1.dp, Color.White.copy(alpha = 0.42f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.brand_monogram),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = 1.48f
+                                    scaleY = 1.48f
+                                }
+                        )
                     }
                 }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .size(sleeveSize)
+                        .border(1.dp, Color.White.copy(alpha = 0.34f), RoundedCornerShape(lerpDp(11.dp, 9.dp, collapseProgress)))
+                ) {
+                    TrackArtwork(
+                        url = track.thumbnailUrl,
+                        contentDescription = track.title,
+                        modifier = Modifier.fillMaxSize(),
+                        cornerRadius = lerpDp(11.dp, 9.dp, collapseProgress),
+                        decodeSizePx = 128
+                    )
+                }
+            }
 
-                // Animated track title & artist following horizontal swipe drag
-                ProvideClampedFontScale(1.14f) {
-                    AnimatedContent(
-                        targetState = track,
-                        transitionSpec = {
-                            YonsoundMotion.directionalSlideTransition(forward = miniNavForward)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .graphicsLayer { translationX = swipeOffsetX.value * 0.55f },
-                        label = "mini_track_info"
-                    ) { active ->
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Track title & artist following swipe drag
+            ProvideClampedFontScale(1.12f) {
+                AnimatedContent(
+                    targetState = track,
+                    transitionSpec = {
+                        YonsoundMotion.directionalSlideTransition(forward = miniNavForward)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .graphicsLayer { translationX = swipeOffsetX.value * 0.50f },
+                    label = "morph_mini_track_info"
+                ) { active ->
+                    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            AnimatedVisibility(
+                                visible = isPlaying && pickerProgress < 0.35f,
+                                enter = expandHorizontally(tween(180)) + fadeIn(tween(160)),
+                                exit = shrinkHorizontally(tween(150)) + fadeOut(tween(120))
                             ) {
-                                AnimatedVisibility(
-                                    visible = isPlaying,
-                                    enter = expandHorizontally(tween(200)) + fadeIn(tween(180)),
-                                    exit = shrinkHorizontally(tween(180)) + fadeOut(tween(150))
-                                ) {
-                                    AnimatedEqualizerBars(isPlaying = true)
-                                }
-                                Text(
-                                    active.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                AnimatedEqualizerBars(isPlaying = true)
                             }
                             Text(
-                                active.artist,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = active.title,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 15.sp
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF6FAFE),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Text(
+                            text = active.artist,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                lineHeight = 13.sp
+                            ),
+                            color = Color.White.copy(alpha = 0.80f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Controls: Suka (❤️, collapses smoothly in slim mode) + Play/Pause + Next (fades gently when pushed by picker)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val likeReveal = (1f - collapseProgress * 1.45f).coerceIn(0f, 1f)
+                if (likeReveal > 0.02f) {
+                    val likeInteraction = remember { MutableInteractionSource() }
+                    val likeTint by animateColorAsState(
+                        targetValue = if (isLiked) Color(0xFFFF8A9B) else Color.White.copy(alpha = 0.90f),
+                        animationSpec = tween(180),
+                        label = "mini_like_tint"
+                    )
+                    PastelClickableSurface(
+                        onClick = {
+                            if (likeReveal > 0.4f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleLike()
+                            }
+                        },
+                        interactionSource = likeInteraction,
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        contentColor = likeTint,
+                        pressedScale = 0.88f,
+                        modifier = Modifier
+                            .width(32.dp * likeReveal)
+                            .height(34.dp)
+                            .graphicsLayer {
+                                alpha = likeReveal
+                                scaleX = 0.72f + 0.28f * likeReveal
+                                scaleY = 0.72f + 0.28f * likeReveal
+                            }
+                    ) {
+                        PressableDualStateIcon(
+                            icon = YonsoundIcons.Dual.Favorite,
+                            active = isLiked,
+                            interactionSource = likeInteraction,
+                            contentDescription = if (isLiked) {
+                                strings.t("Hapus dari Suka", "Remove from Liked")
+                            } else {
+                                strings.t("Suka", "Like")
+                            },
+                            tint = likeTint,
+                            modifier = Modifier.size(17.dp)
+                        )
                     }
                 }
 
-                // Controls: Morphing Play/Pause + Next (100% consistent with CompactUnifiedBottomDock; swipe right for Previous)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                val playInteraction = remember { MutableInteractionSource() }
+                PastelClickableSurface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onTogglePlay()
+                    },
+                    interactionSource = playInteraction,
+                    shape = RoundedCornerShape(playBtnCorner),
+                    color = Color.White,
+                    contentColor = Color(0xFF0E1722),
+                    pressedScale = 0.90f,
+                    modifier = Modifier.size(playBtnSize)
                 ) {
-                    val miniPlayInteraction = remember { MutableInteractionSource() }
-                    val miniNextInteraction = remember { MutableInteractionSource() }
-                    val isDarkTheme = MaterialTheme.colorScheme.background.isDarkSurface()
-                    PastelClickableSurface(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onTogglePlay()
+                    AnimatedContent(
+                        targetState = isPlaying,
+                        transitionSpec = {
+                            (fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.78f)) togetherWith
+                                (fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.78f))
                         },
-                        interactionSource = miniPlayInteraction,
-                        shape = RoundedCornerShape(playBtnCorner),
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = Color.White.copy(alpha = if (isDarkTheme) 0.18f else 0.35f)
-                        ),
-                        pressedScale = 0.90f,
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        AnimatedContent(
-                            targetState = isPlaying,
-                            transitionSpec = {
-                                (fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.78f)) togetherWith
-                                    (fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.78f))
-                            },
-                            label = "mini_play_icon"
-                        ) { playing ->
-                            PressableDualStateIcon(
-                                icon = if (playing) YonsoundIcons.Dual.Pause else YonsoundIcons.Dual.Play,
-                                active = true,
-                                interactionSource = miniPlayInteraction,
-                                contentDescription = if (playing) "Jeda" else "Putar",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        label = "morph_play_icon"
+                    ) { playing ->
+                        PressableDualStateIcon(
+                            icon = if (playing) YonsoundIcons.Dual.Pause else YonsoundIcons.Dual.Play,
+                            active = true,
+                            interactionSource = playInteraction,
+                            contentDescription = if (playing) strings.pause else strings.play,
+                            tint = Color(0xFF0E1722),
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
+                }
+
+                val nextReveal = (1f - pickerProgress * 1.4f).coerceIn(0f, 1f)
+                if (nextReveal > 0.02f) {
+                    val nextInteraction = remember { MutableInteractionSource() }
                     PastelClickableSurface(
                         onClick = {
-                            miniNavForward = true
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onNext()
+                            if (nextReveal > 0.4f) {
+                                miniNavForward = true
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNext()
+                            }
                         },
-                        interactionSource = miniNextInteraction,
+                        interactionSource = nextInteraction,
                         shape = CircleShape,
                         color = Color.Transparent,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = Color.White,
                         pressedScale = 0.88f,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier
+                            .width(30.dp * nextReveal)
+                            .height(34.dp)
+                            .graphicsLayer {
+                                alpha = nextReveal
+                                scaleX = 0.75f + 0.25f * nextReveal
+                                scaleY = 0.75f + 0.25f * nextReveal
+                            }
                     ) {
                         PressableDualStateIcon(
                             icon = YonsoundIcons.Dual.SkipNext,
-                            interactionSource = miniNextInteraction,
-                            contentDescription = "Lagu berikutnya",
-                            modifier = Modifier.size(22.dp)
+                            interactionSource = nextInteraction,
+                            contentDescription = strings.t("Lagu berikutnya", "Next song"),
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -929,4 +1243,3 @@ internal fun MiniPlayerBar(
         }
     }
 }
-

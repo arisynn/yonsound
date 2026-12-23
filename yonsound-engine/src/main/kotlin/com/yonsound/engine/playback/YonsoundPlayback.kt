@@ -33,6 +33,7 @@ import com.yonsound.engine.api.ResolvedStream
 import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.catalog.MusicSourceProvider
 import com.yonsound.engine.catalog.catalogMessage
+import com.yonsound.engine.core.StreamOfflineException
 import com.yonsound.engine.core.YonsoundDiagnostics
 import com.yonsound.engine.library.ListeningSessionTracker
 import com.yonsound.engine.library.YonsoundLibrary
@@ -1229,6 +1230,23 @@ internal class YonsoundPlayback(
             val errorPosMs = player.currentPosition.coerceAtLeast(0L)
             failedPositionMs = errorPosMs
             val track = _playbackState.value.currentTrack
+            val isOfflineFailure = YonsoundSourceBridge.offlineErrorPending ||
+                hasOfflineCause(error) ||
+                (_flags.value.isOffline && !YonsoundSourceBridge.isNetworkAvailable())
+            if (isOfflineFailure) {
+                YonsoundSourceBridge.offlineErrorPending = false
+                YonsoundSourceBridge.verificationPending = false
+                YonsoundSourceBridge.verificationReason = null
+                pendingSelectedClient = null
+                _events.tryEmit(
+                    EngineEvent.Error(
+                        "NO_INTERNET",
+                        "Kamu sedang offline. Putar Musik Lokal, Unduhan Offline, atau lagu tersimpan di cache.",
+                        true
+                    )
+                )
+                return
+            }
             val httpStatus = findHttpStatus(error)
             val activeClient = lastOpenedStream?.takeIf { it.trackId == track?.id }?.sourceClient
                 ?: _flags.value.routeHealth.lastSuccessfulClient
@@ -1282,6 +1300,11 @@ internal class YonsoundPlayback(
         }
         return generateSequence<Throwable>(error) { it.cause }.take(8).any { it is ParserException }
     }
+
+    private fun hasOfflineCause(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }
+            .take(8)
+            .any { it is StreamOfflineException }
 
     @OptIn(UnstableApi::class)
     private fun findHttpStatus(error: Throwable): Int? =

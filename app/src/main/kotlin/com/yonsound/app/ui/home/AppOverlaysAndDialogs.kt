@@ -123,6 +123,9 @@ internal fun YonsoundAppOverlays(
     showSesiSheet: Boolean = false,
     onShowSesiSheetChange: (Boolean) -> Unit = {},
     diagnosticTarget: PlaybackDiagnosticInfo? = null,
+    showOfflineSheet: Boolean = false,
+    onDismissOfflineSheet: () -> Unit = {},
+    onOpenOfflineLibrary: () -> Unit = {},
     verificationPrompt: VerificationPromptState? = null,
     verificationConsentRequest: VerificationConsentRequest? = null,
     showVerificationWebView: Boolean = false,
@@ -535,6 +538,81 @@ internal fun YonsoundAppOverlays(
                 },
                 onDismiss = { onShowSesiSheetChange(false) }
             )
+        }
+    }
+
+    // Friendly Offline Sheet (never treat lack of internet as an app/streaming bug)
+    if (showOfflineSheet) {
+        YonsoundGlassDialog(onDismissRequest = onDismissOfflineSheet) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = YonsoundIcons.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = strings.t("Kamu sedang offline", "You're offline"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = strings.t(
+                        "Tidak ada koneksi internet. Kamu tetap bisa memutar Musik Lokal, Unduhan Offline, atau lagu yang tersimpan di cache.",
+                        "No internet connection. You can still play Local Music, Offline Downloads, or cached tracks."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            onDismissOfflineSheet()
+                            onOpenOfflineLibrary()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            strings.t("Musik Lokal & Unduhan", "Local Music & Downloads"),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onDismissOfflineSheet()
+                            if (playback.currentTrack != null) {
+                                viewModel.refreshCurrentStream()
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(strings.t("Coba Lagi", "Try Again"))
+                    }
+                }
+            }
         }
     }
 

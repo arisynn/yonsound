@@ -1,7 +1,11 @@
 package com.yonsound.engine.playback
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -80,10 +84,12 @@ class YonsoundMediaService : MediaSessionService() {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
+        ensurePlaybackNotificationChannel()
+
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this)
                 .setNotificationId(1001)
-                .setChannelId("yonsound_playback_channel")
+                .setChannelId(PLAYBACK_NOTIFICATION_CHANNEL_ID)
                 .build()
         )
 
@@ -192,10 +198,28 @@ class YonsoundMediaService : MediaSessionService() {
                     activeSession.setCustomLayout(
                         MediaSessionCallbackHandler.buildNotificationButtons(activeSession.player)
                     )
+                    broadcastWidgetState(activeSession.player)
                 }
             }
         }
         broadcastWidgetState(player)
+    }
+
+    private fun ensurePlaybackNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            PLAYBACK_NOTIFICATION_CHANNEL_ID,
+            "Pemutaran Musik",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Kontrol pemutaran media YonSound di panel notifikasi & layar kunci"
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+        }
+        runCatching { manager.createNotificationChannel(channel) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -232,6 +256,12 @@ class YonsoundMediaService : MediaSessionService() {
                         broadcastWidgetState(player)
                     }
                 }
+                YonsoundSourceBridge.WIDGET_ACTION_TOGGLE_LIKE -> {
+                    val trackId = player.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+                    if (trackId != null) {
+                        YonsoundSourceBridge.requestToggleLike(trackId)
+                    }
+                }
             }
         }
     }
@@ -265,11 +295,13 @@ class YonsoundMediaService : MediaSessionService() {
         val meta = item?.mediaMetadata
         val intent = Intent(YonsoundSourceBridge.WIDGET_STATE_BROADCAST).apply {
             setPackage(packageName)
+            putExtra("trackId", item?.mediaId.orEmpty())
             putExtra("title", meta?.title?.toString().orEmpty())
             putExtra("artist", meta?.artist?.toString().orEmpty())
             putExtra("artworkUrl", meta?.artworkUri?.toString().orEmpty())
             putExtra("isPlaying", player.isPlaying)
             putExtra("hasTrack", item != null)
+            putExtra("isLiked", YonsoundSourceBridge.isTrackLiked(item?.mediaId))
         }
         sendBroadcast(intent)
     }
@@ -310,6 +342,8 @@ class YonsoundMediaService : MediaSessionService() {
     }
 
     companion object {
+        const val PLAYBACK_NOTIFICATION_CHANNEL_ID = "yonsound_playback_channel"
+
         @Volatile
         var activeInstance: YonsoundMediaService? = null
             private set

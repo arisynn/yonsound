@@ -58,7 +58,9 @@ data class EngineFlags(
     val automaticAudioQuality: Boolean = true,
     val radioRefillFailed: Boolean = false,
     /** Feature flag enabling anonymous SABR audio-only fallback when direct URLs fail. */
-    val enableSabrFallback: Boolean = false
+    val enableSabrFallback: Boolean = false,
+    /** True when the device currently has no active internet connectivity. */
+    val isOffline: Boolean = false
 ) {
     val isRadioActive: Boolean get() = autoplayEnabled
 }
@@ -84,7 +86,7 @@ enum class DiagnosticOperation {
 
 enum class DiagnosticReason {
     HTTP_ERROR, VERIFICATION_REQUIRED, TIMEOUT, IO_ERROR, INVALID_RESPONSE, NO_PLAYABLE_AUDIO,
-    COOKIES_UNCHANGED, COOKIES_REFRESHED, OTHER
+    COOKIES_UNCHANGED, COOKIES_REFRESHED, OFFLINE, OTHER
 }
 
 /** A redacted diagnostic. Client is a profile name, and status is an HTTP status when available. */

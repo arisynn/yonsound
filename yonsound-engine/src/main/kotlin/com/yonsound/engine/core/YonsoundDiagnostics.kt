@@ -187,6 +187,11 @@ internal object YonsoundDiagnostics {
         httpStatus: Int? = (error as? YonsoundHttpException)?.code
     ) {
         if (error is CancellationException) return
+        if (error is StreamOfflineException) {
+            // Jangan kotori metrik kegagalan klien / circuit breaker saat perangkat sedang offline.
+            report(operation, DiagnosticReason.OFFLINE, client, identityStage, httpStatus)
+            return
+        }
         val reason = when {
             error is StreamRateLimitedException || error is StreamSignInRequiredException ->
                 DiagnosticReason.VERIFICATION_REQUIRED

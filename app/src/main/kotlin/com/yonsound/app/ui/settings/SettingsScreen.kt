@@ -10,7 +10,20 @@
  */
 package com.yonsound.app.ui.settings
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.yonsound.app.ui.components.MediaNotificationStatusBanner
+import com.yonsound.app.ui.components.checkMediaNotificationStatus
+import com.yonsound.app.ui.components.hasRequestedMediaNotificationPermission
+import com.yonsound.app.ui.components.markMediaNotificationPermissionRequested
+import com.yonsound.app.ui.components.openMediaNotificationSettings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -905,7 +918,42 @@ internal fun SettingsScreen(
             // =================================================================
             // 3. Audio & Pemutaran
             // =================================================================
+            val settingsContext = LocalContext.current
+            val settingsLifecycleOwner = LocalLifecycleOwner.current
+            var mediaNotifStatus by remember(settingsContext) {
+                mutableStateOf(checkMediaNotificationStatus(settingsContext))
+            }
+            val notifPermLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) {
+                mediaNotifStatus = checkMediaNotificationStatus(settingsContext)
+            }
+            DisposableEffect(settingsLifecycleOwner, settingsContext) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        mediaNotifStatus = checkMediaNotificationStatus(settingsContext)
+                    }
+                }
+                settingsLifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { settingsLifecycleOwner.lifecycle.removeObserver(observer) }
+            }
             SettingsGroupLabel(strings.t("Audio & Pemutaran", "Audio & Playback"))
+            if (mediaNotifStatus.isBlocked) {
+                MediaNotificationStatusBanner(
+                    status = mediaNotifStatus,
+                    onActionClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            mediaNotifStatus.needsRuntimePermission &&
+                            !hasRequestedMediaNotificationPermission(settingsContext)
+                        ) {
+                            markMediaNotificationPermissionRequested(settingsContext)
+                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            openMediaNotificationSettings(settingsContext)
+                        }
+                    }
+                )
+            }
             SettingsGroupCard(
                 modifier = Modifier.onGloballyPositioned {
                     playbackCardTopPx = it.positionInParent().y.toInt()

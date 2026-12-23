@@ -106,6 +106,9 @@ internal class PlayerViewModel(
     private val _showVerificationWebView = MutableStateFlow(false)
     val showVerificationWebView = _showVerificationWebView.asStateFlow()
 
+    private val _showOfflineSheet = MutableStateFlow(false)
+    val showOfflineSheet = _showOfflineSheet.asStateFlow()
+
     private val _backgroundVerificationEvents = MutableSharedFlow<VerificationConsentRequest>(extraBufferCapacity = 4)
     val backgroundVerificationEvents = _backgroundVerificationEvents.asSharedFlow()
 
@@ -216,7 +219,10 @@ internal class PlayerViewModel(
             engine.events.collect { event ->
                 when (event) {
                     is EngineEvent.Error -> {
-                        if (event.code !in setOf(
+                        if (event.code == "NO_INTERNET") {
+                            _diagnosticDialogTarget.value = null
+                            _showOfflineSheet.value = true
+                        } else if (event.code !in setOf(
                                 "SEARCH_FAILED",
                                 "ARTIST_SEARCH_FAILED",
                                 "ARTIST_TRACKS_FAILED",
@@ -230,6 +236,9 @@ internal class PlayerViewModel(
                                     isSessionExpired = event.code == "SESSION_EXPIRED",
                                     message = event.message
                                 )
+                            } else if (flags.value.isOffline) {
+                                _diagnosticDialogTarget.value = null
+                                _showOfflineSheet.value = true
                             } else {
                                 val isPlaybackErr = event.code.contains("PLAY", ignoreCase = true) ||
                                     event.code.contains("STREAM", ignoreCase = true) ||
@@ -265,6 +274,13 @@ internal class PlayerViewModel(
                         }
                     }
                     else -> Unit
+                }
+            }
+        }
+        viewModelScope.launch {
+            flags.collect { currentFlags ->
+                if (!currentFlags.isOffline && _showOfflineSheet.value) {
+                    _showOfflineSheet.value = false
                 }
             }
         }
@@ -314,6 +330,10 @@ internal class PlayerViewModel(
 
     fun dismissPlaybackDiagnostic() {
         _diagnosticDialogTarget.value = null
+    }
+
+    fun dismissOfflineSheet() {
+        _showOfflineSheet.value = false
     }
 
     fun dismissVerificationPrompt() {

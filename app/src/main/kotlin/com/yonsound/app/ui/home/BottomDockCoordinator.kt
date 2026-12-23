@@ -3,26 +3,11 @@
  *
  * Role: Renders [YonsoundNavigationRail] on wide layouts, coordinates scroll-driven collapse/expand
  * via [rememberDockCollapseState] (`28.dp` collapse / `20.dp` expand / `220ms` debounce),
- * and renders [YonsoundBottomDockBar] switching between [CompactUnifiedBottomDock] and
- * [MiniPlayerBar] + [FloatingGlassNavigationBar].
+ * and renders [YonsoundBottomDockBar] delegating to the single-timeline [MorphingYonsoundBottomDock].
  */
 package com.yonsound.app.ui.home
 
 import android.os.SystemClock
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -60,16 +45,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yonsound.app.state.AlbumCatalogState
 import com.yonsound.app.state.ArtistCatalogState
-import com.yonsound.app.ui.components.CompactUnifiedBottomDock
-import com.yonsound.app.ui.components.FloatingGlassNavigationBar
-import com.yonsound.app.ui.components.MiniPlayerBar
+import com.yonsound.app.ui.components.MorphingYonsoundBottomDock
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.PressableDualStateIcon
 import com.yonsound.app.ui.theme.ProvideClampedFontScale
 import com.yonsound.app.ui.theme.YonsoundIcons
-import com.yonsound.app.ui.theme.YonsoundMotion
 import com.yonsound.app.ui.theme.rememberGlassPalette
 import com.yonsound.engine.api.PlaybackState
+import com.yonsound.engine.api.TrackItem
 
 @Stable
 internal class DockCollapseState(
@@ -101,9 +84,10 @@ internal fun rememberDockCollapseState(
     val expandThresholdPx = with(dockDensity) { 20.dp.toPx() }
     val accumCapPx = collapseThresholdPx * 2f
 
+    // Keep collapsed mode intact when switching tabs from the collapsed right-orb picker;
+    // only reset collapse when playback clears or when entering/leaving detail routes.
     LaunchedEffect(
         hasTrack,
-        uiState.currentTab,
         uiState.openedPlaylistId,
         uiState.openedFolderId,
         uiState.openedMixId,
@@ -268,19 +252,17 @@ internal fun YonsoundBottomDockBar(
     playback: PlaybackState,
     isResolvingStream: Boolean,
     hasTrack: Boolean,
+    isCurrentTrackLiked: Boolean,
     sideNavigation: Boolean,
     currentTab: YonsoundTab,
     dockState: DockCollapseState,
     onSelectTab: (YonsoundTab) -> Unit,
     onOpenPlayer: () -> Unit,
+    onToggleLike: (TrackItem) -> Unit,
     onPrevious: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit
 ) {
-    var lastRenderedPlayback by remember { mutableStateOf(playback) }
-    if (playback.currentTrack != null) {
-        lastRenderedPlayback = playback
-    }
     if (hasTrack || !sideNavigation) {
         val bgColor = MaterialTheme.colorScheme.background
         val fadeOverhangPx = with(LocalDensity.current) { 24.dp.toPx() }
@@ -304,81 +286,22 @@ internal fun YonsoundBottomDockBar(
                 }
                 .navigationBarsPadding()
         ) {
-            AnimatedContent(
-                targetState = !sideNavigation && hasTrack && dockState.dockCollapsed,
-                transitionSpec = {
-                    (fadeIn(
-                        tween(220, easing = YonsoundMotion.EmphasizedDecelerate)
-                    ) + slideInVertically(
-                        spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
-                    ) { fullHeight -> if (targetState) fullHeight / 3 else -fullHeight / 5 }).togetherWith(
-                        fadeOut(
-                            tween(150, easing = YonsoundMotion.EmphasizedAccelerate)
-                        ) + slideOutVertically(
-                            tween(170, easing = YonsoundMotion.EmphasizedAccelerate)
-                        ) { fullHeight -> if (targetState) -fullHeight / 5 else fullHeight / 3 }
-                    ).using(
-                        SizeTransform(
-                            clip = false,
-                            sizeAnimationSpec = { _, _ ->
-                                spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
-                            }
-                        )
-                    )
-                },
-                label = "bottom_dock_mode"
-            ) { isUnifiedCompact ->
-                if (isUnifiedCompact) {
-                    CompactUnifiedBottomDock(
-                        currentTab = currentTab,
-                        playback = if (hasTrack) playback else lastRenderedPlayback,
-                        isResolving = isResolvingStream,
-                        onExpandDock = dockState::expand,
-                        onQuickRightAction = {
-                            dockState.expand()
-                            onSelectTab(
-                                if (currentTab == YonsoundTab.SEARCH) YonsoundTab.HOME
-                                else YonsoundTab.SEARCH
-                            )
-                        },
-                        onOpenPlayer = onOpenPlayer,
-                        onPrevious = onPrevious,
-                        onTogglePlay = onTogglePlay,
-                        onNext = onNext
-                    )
-                } else {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        AnimatedVisibility(
-                            visible = hasTrack,
-                            enter = slideInVertically(
-                                spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)
-                            ) { it / 2 } + expandVertically(
-                                spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)
-                            ) + fadeIn(tween(220, easing = YonsoundMotion.EmphasizedDecelerate)),
-                            exit = slideOutVertically(
-                                tween(190, easing = YonsoundMotion.EmphasizedAccelerate)
-                            ) { it / 2 } + shrinkVertically(
-                                tween(200, easing = YonsoundMotion.EmphasizedAccelerate)
-                            ) + fadeOut(tween(150))
-                        ) {
-                            MiniPlayerBar(
-                                playback = if (hasTrack) playback else lastRenderedPlayback,
-                                isResolving = isResolvingStream,
-                                onOpen = onOpenPlayer,
-                                onPrevious = onPrevious,
-                                onTogglePlay = onTogglePlay,
-                                onNext = onNext
-                            )
-                        }
-                        if (!sideNavigation) {
-                            FloatingGlassNavigationBar(
-                                currentTab = currentTab,
-                                onSelectTab = onSelectTab
-                            )
-                        }
-                    }
-                }
-            }
+            MorphingYonsoundBottomDock(
+                playback = playback,
+                isResolving = isResolvingStream,
+                hasTrack = hasTrack,
+                isLiked = isCurrentTrackLiked,
+                sideNavigation = sideNavigation,
+                currentTab = currentTab,
+                isCollapsed = dockState.dockCollapsed,
+                onSelectTab = onSelectTab,
+                onExpandDock = dockState::expand,
+                onOpenPlayer = onOpenPlayer,
+                onToggleLike = onToggleLike,
+                onPrevious = onPrevious,
+                onTogglePlay = onTogglePlay,
+                onNext = onNext
+            )
         }
     }
 }

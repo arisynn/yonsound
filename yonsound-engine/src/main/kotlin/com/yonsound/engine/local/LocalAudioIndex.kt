@@ -31,7 +31,8 @@ data class DiscoveredLocalFile(
     val mimeType: String? = null,
     val lastModifiedMs: Long = 0L,
     val sizeBytes: Long = 0L,
-    val format: String
+    val format: String,
+    val folderArtworkUri: String? = null
 )
 
 data class IndexedLocalFile(
@@ -72,7 +73,8 @@ data class LocalAudioIndexSnapshot(
     val enabled: Boolean = false,
     val folders: List<LocalFolderEntry> = emptyList(),
     val entries: List<IndexedLocalFile> = emptyList(),
-    val lastScannedAtEpochMs: Long? = null
+    val lastScannedAtEpochMs: Long? = null,
+    val schemaVersion: Int = LocalAudioIndexStore.INDEX_SCHEMA_VERSION
 )
 
 data class IncrementalDiffResult(
@@ -193,11 +195,14 @@ object LocalAudioMetadataUtils {
 
     /**
      * Computes the incremental scan diff: files whose `uri`, `lastModifiedMs`, and `sizeBytes`
-     * are unchanged are reused immediately without touching [MediaMetadataRetriever].
+     * are unchanged (and whose persisted artwork is intact and not in legacy `cacheDir`) are reused
+     * immediately without touching [MediaMetadataRetriever].
      */
     fun incrementalDiff(
         existingEntries: List<IndexedLocalFile>,
-        discoveredFiles: List<DiscoveredLocalFile>
+        discoveredFiles: List<DiscoveredLocalFile>,
+        forceReextract: Boolean = false,
+        artworkExists: (String?) -> Boolean = { true }
     ): IncrementalDiffResult {
         if (discoveredFiles.isEmpty()) {
             return IncrementalDiffResult(emptyList(), emptyList())
@@ -208,7 +213,18 @@ object LocalAudioMetadataUtils {
 
         for (file in discoveredFiles) {
             val existing = existingByUri[file.uri]
-            val unchanged = existing != null &&
+            val artworkHealthy = if (existing == null) {
+                false
+            } else {
+                val art = existing.artworkUri
+                val isLegacyCacheArt = art != null && art.contains("/cache/local_artwork/")
+                val missingDiskArt = art != null && !artworkExists(art)
+                val missingFolderArt = art == null && file.folderArtworkUri != null
+                !isLegacyCacheArt && !missingDiskArt && !missingFolderArt
+            }
+            val unchanged = !forceReextract &&
+                existing != null &&
+                artworkHealthy &&
                 existing.lastModifiedMs == file.lastModifiedMs &&
                 existing.sizeBytes == file.sizeBytes &&
                 existing.fileName == file.fileName
@@ -277,7 +293,8 @@ class LocalAudioIndexStore(
                 enabled = enabled,
                 folders = folders,
                 entries = entries,
-                lastScannedAtEpochMs = lastScanned
+                lastScannedAtEpochMs = lastScanned,
+                schemaVersion = root.optInt("version", 1)
             )
         }.getOrElse {
             LocalAudioIndexSnapshot()
@@ -413,7 +430,7 @@ class LocalAudioIndexStore(
     }
 
     companion object {
-        const val INDEX_SCHEMA_VERSION = 1
+        const val INDEX_SCHEMA_VERSION = 2
         const val DEFAULT_ARTIST_NAME = "Artis Tidak Dikenal"
     }
 }
@@ -425,19 +442,21 @@ class LocalAudioIndexStore(
 interface LocalAudioScanner {
     fun discoverFiles(treeUri: String): List<DiscoveredLocalFile>
     fun extractMetadata(file: DiscoveredLocalFile): IndexedLocalFile
+    fun pruneOrphanArtwork(activeArtworkUris: Set<String>) = Unit
 }
 
 /**
  * Android SAF scanner that traverses ONLY user-selected `treeUri` folders recursively
- * (never scans whole device storage), extracts tags via [MediaMetadataRetriever] with
- * filename fallback, and caches lightweight embedded album art thumbnails in `cacheDir/local_artwork/`.
+ * (never scans whole device storage), extracts tags via [MediaMetadataRetriever] + [FlacMetadataReader]
+ * with folder cover & filename fallbacks, and persists embedded album art thumbnails in
+ * `filesDir/local_artwork/` (surviving cache clears).
  */
 class SafLocalAudioScanner(
     private val context: Context
 ) : LocalAudioScanner {
 
-    private val artworkCacheDir: File by lazy {
-        File(context.cacheDir, "local_artwork").apply { mkdirs() }
+    private val artworkDir: File by lazy {
+        File(context.filesDir, "local_artwork").apply { mkdirs() }
     }
 
     override fun discoverFiles(treeUri: String): List<DiscoveredLocalFile> {
@@ -475,6 +494,10 @@ class SafLocalAudioScanner(
                     val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
                     val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
 
+                    val dirAudioFiles = mutableListOf<DiscoveredLocalFile>()
+                    var bestFolderCoverUri: String? = null
+                    var bestFolderCoverPriority = Int.MAX_VALUE
+
                     while (cursor.moveToNext()) {
                         val docId = if (idIdx >= 0) cursor.getString(idIdx) else null
                         val displayName = if (nameIdx >= 0) cursor.getString(nameIdx) else null
@@ -492,9 +515,16 @@ class SafLocalAudioScanner(
                             continue
                         }
 
+                        val coverPriority = folderCoverPriority(displayName)
+                        if (coverPriority != null && coverPriority < bestFolderCoverPriority) {
+                            bestFolderCoverPriority = coverPriority
+                            bestFolderCoverUri = DocumentsContract.buildDocumentUriUsingTree(parsedTreeUri, docId).toString()
+                            continue
+                        }
+
                         val format = LocalAudioMetadataUtils.detectAudioFormat(displayName, mimeType) ?: continue
                         val docUri = DocumentsContract.buildDocumentUriUsingTree(parsedTreeUri, docId).toString()
-                        discovered += DiscoveredLocalFile(
+                        dirAudioFiles += DiscoveredLocalFile(
                             uri = docUri,
                             folderTreeUri = treeUri,
                             fileName = displayName,
@@ -503,6 +533,12 @@ class SafLocalAudioScanner(
                             sizeBytes = sizeBytes,
                             format = format
                         )
+                    }
+
+                    if (bestFolderCoverUri != null) {
+                        dirAudioFiles.forEach { discovered += it.copy(folderArtworkUri = bestFolderCoverUri) }
+                    } else {
+                        discovered += dirAudioFiles
                     }
                 }
             }
@@ -518,12 +554,22 @@ class SafLocalAudioScanner(
         var album: String? = null
         var durationMs = 0L
         var artworkUri: String? = null
+        var embeddedPic: ByteArray? = null
         var bitrateKbps: Int? = null
         var sampleRateHz: Int? = null
+        val parsedUri = Uri.parse(file.uri)
 
         val retriever = MediaMetadataRetriever()
         try {
-            retriever.setDataSource(context, Uri.parse(file.uri))
+            val fdSet = runCatching {
+                context.contentResolver.openFileDescriptor(parsedUri, "r")?.use { pfd ->
+                    retriever.setDataSource(pfd.fileDescriptor)
+                    true
+                } ?: false
+            }.getOrDefault(false)
+            if (!fdSet) {
+                retriever.setDataSource(context, parsedUri)
+            }
             title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()?.takeIf { it.isNotEmpty() }
             artist = (
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
@@ -546,15 +592,41 @@ class SafLocalAudioScanner(
                     ?.toIntOrNull()
                     ?.takeIf { it > 0 }
             }
-
-            val embeddedPic = runCatching { retriever.embeddedPicture }.getOrNull()
-            if (embeddedPic != null && embeddedPic.isNotEmpty()) {
-                artworkUri = cacheEmbeddedArtwork(embeddedPic)
-            }
+            embeddedPic = runCatching { retriever.embeddedPicture }.getOrNull()?.takeIf { it.isNotEmpty() }
         } catch (_: Throwable) {
-            // Gracefully fall back to filename metadata for malformed/unreadable tags
+            // Gracefully fall back to FLAC parser / folder cover / filename metadata
         } finally {
             runCatching { retriever.release() }
+        }
+
+        // Pure-Kotlin FLAC header fallback when MediaMetadataRetriever misses tags/picture on SAF content://
+        if (file.format.equals("FLAC", ignoreCase = true) &&
+            (title == null || artist == null || album == null || durationMs <= 0L || sampleRateHz == null || embeddedPic == null)
+        ) {
+            val flacMeta = runCatching {
+                context.contentResolver.openInputStream(parsedUri)?.buffered()?.use { stream ->
+                    FlacMetadataReader.read(stream)
+                }
+            }.getOrNull()
+            if (flacMeta != null) {
+                if (title == null) title = flacMeta.title
+                if (artist == null) artist = flacMeta.artist
+                if (album == null) album = flacMeta.album
+                if (durationMs <= 0L && flacMeta.durationMs > 0L) durationMs = flacMeta.durationMs
+                if (sampleRateHz == null && flacMeta.sampleRateHz != null) sampleRateHz = flacMeta.sampleRateHz
+                if (embeddedPic == null && flacMeta.artworkBytes != null && flacMeta.artworkBytes.isNotEmpty()) {
+                    embeddedPic = flacMeta.artworkBytes
+                }
+            }
+        }
+
+        if (embeddedPic != null) {
+            artworkUri = persistArtworkThumbnail(embeddedPic)
+        } else if (!file.folderArtworkUri.isNullOrBlank()) {
+            val folderCoverBytes = readBoundedUriBytes(Uri.parse(file.folderArtworkUri), MAX_FOLDER_ARTWORK_BYTES)
+            if (folderCoverBytes != null && folderCoverBytes.isNotEmpty()) {
+                artworkUri = persistArtworkThumbnail(folderCoverBytes)
+            }
         }
 
         val resolvedTitle = title ?: fallbackTitle
@@ -580,9 +652,57 @@ class SafLocalAudioScanner(
         )
     }
 
-    private fun cacheEmbeddedArtwork(rawBytes: ByteArray): String? = runCatching {
+    override fun pruneOrphanArtwork(activeArtworkUris: Set<String>) {
+        runCatching {
+            val activeNames = activeArtworkUris.mapNotNull { raw ->
+                runCatching {
+                    val path = Uri.parse(raw).path ?: return@runCatching null
+                    File(path).name
+                }.getOrNull()
+            }.toSet()
+            artworkDir.listFiles()?.forEach { file ->
+                if (file.isFile && (file.name.endsWith(".tmp") || file.name !in activeNames)) {
+                    runCatching { file.delete() }
+                }
+            }
+            // Clean up legacy cacheDir/local_artwork after migrating to persistent filesDir/local_artwork
+            val legacyDir = File(context.cacheDir, "local_artwork")
+            if (legacyDir.isDirectory) {
+                legacyDir.listFiles()?.forEach { runCatching { it.delete() } }
+                runCatching { legacyDir.delete() }
+            }
+        }
+    }
+
+    private fun readBoundedUriBytes(uri: Uri, maxBytes: Int): ByteArray? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) return@runCatching null
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        }
+    }.getOrNull()
+
+    private fun folderCoverPriority(displayName: String): Int? {
+        val clean = displayName.trim().lowercase(Locale.ROOT)
+        val dot = clean.lastIndexOf('.')
+        if (dot <= 0 || dot >= clean.lastIndex) return null
+        val base = clean.substring(0, dot)
+        val ext = clean.substring(dot + 1)
+        if (ext !in FOLDER_ARTWORK_EXTENSIONS) return null
+        return FOLDER_ARTWORK_PRIORITY[base]
+    }
+
+    private fun persistArtworkThumbnail(rawBytes: ByteArray): String? = runCatching {
         val hash = LocalAudioMetadataUtils.sha1Hex(rawBytes).take(16)
-        val outFile = File(artworkCacheDir, "$hash.jpg")
+        val outFile = File(artworkDir, "$hash.jpg")
         if (outFile.exists() && outFile.length() > 0L) {
             return@runCatching Uri.fromFile(outFile).toString()
         }
@@ -608,7 +728,7 @@ class SafLocalAudioScanner(
             decoded
         }
 
-        val tmp = File(artworkCacheDir, "$hash.jpg.tmp")
+        val tmp = File(artworkDir, "$hash.jpg.tmp")
         try {
             FileOutputStream(tmp).use { fos ->
                 scaled.compress(Bitmap.CompressFormat.JPEG, ARTWORK_JPEG_QUALITY, fos)
@@ -627,6 +747,15 @@ class SafLocalAudioScanner(
         private const val MAX_RECURSION_DEPTH = 16
         private const val MAX_ARTWORK_DIM_PX = 512
         private const val ARTWORK_JPEG_QUALITY = 84
+        private const val MAX_FOLDER_ARTWORK_BYTES = 8 * 1024 * 1024
+        private val FOLDER_ARTWORK_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
+        private val FOLDER_ARTWORK_PRIORITY = mapOf(
+            "cover" to 0,
+            "front" to 1,
+            "folder" to 2,
+            "album" to 3,
+            "artwork" to 4
+        )
     }
 }
 
@@ -698,6 +827,13 @@ class LocalAudioLibraryManager(
         return rescan()
     }
 
+    fun needsSchemaMigrationScan(): Boolean {
+        val current = snapshot
+        return current.enabled &&
+            current.folders.isNotEmpty() &&
+            current.schemaVersion < LocalAudioIndexStore.INDEX_SCHEMA_VERSION
+    }
+
     suspend fun removeFolder(treeUri: String): Result<Unit> = runCatching {
         scanMutex.withLock {
             val current = snapshot
@@ -705,28 +841,40 @@ class LocalAudioLibraryManager(
             val nextEntries = current.entries.filterNot { it.folderTreeUri == treeUri }
             val updated = current.copy(
                 folders = recountFolders(nextFolders, nextEntries),
-                entries = nextEntries
+                entries = nextEntries,
+                schemaVersion = LocalAudioIndexStore.INDEX_SCHEMA_VERSION
             )
             snapshot = updated
             _matchIndex = rebuildIndex(updated)
             _state.value = buildUiState(updated, isScanning = false)
-            withContext(Dispatchers.IO) { store.saveSnapshot(updated) }
+            withContext(Dispatchers.IO) {
+                store.saveSnapshot(updated)
+                scanner.pruneOrphanArtwork(nextEntries.mapNotNull { it.artworkUri }.toSet())
+            }
         }
     }
 
     suspend fun rescan(): Result<Int> = scanMutex.withLock {
         val current = snapshot
         if (current.folders.isEmpty()) {
-            val cleared = current.copy(entries = emptyList(), lastScannedAtEpochMs = System.currentTimeMillis())
+            val cleared = current.copy(
+                entries = emptyList(),
+                lastScannedAtEpochMs = System.currentTimeMillis(),
+                schemaVersion = LocalAudioIndexStore.INDEX_SCHEMA_VERSION
+            )
             snapshot = cleared
             _matchIndex = rebuildIndex(cleared)
             _state.value = buildUiState(cleared, isScanning = false)
-            withContext(Dispatchers.IO) { store.saveSnapshot(cleared) }
+            withContext(Dispatchers.IO) {
+                store.saveSnapshot(cleared)
+                scanner.pruneOrphanArtwork(emptySet())
+            }
             return@withLock Result.success(0)
         }
 
         _state.value = buildUiState(current, isScanning = true)
         return@withLock runCatching {
+            val forceReextract = current.schemaVersion < LocalAudioIndexStore.INDEX_SCHEMA_VERSION
             val nextEntries = withContext(Dispatchers.IO) {
                 val allDiscovered = mutableListOf<DiscoveredLocalFile>()
                 val seenUris = HashSet<String>()
@@ -739,7 +887,12 @@ class LocalAudioLibraryManager(
                     }
                 }
 
-                val diff = LocalAudioMetadataUtils.incrementalDiff(current.entries, allDiscovered)
+                val diff = LocalAudioMetadataUtils.incrementalDiff(
+                    existingEntries = current.entries,
+                    discoveredFiles = allDiscovered,
+                    forceReextract = forceReextract,
+                    artworkExists = ::isArtworkFilePresent
+                )
                 val extracted = diff.filesToExtract.map { scanner.extractMetadata(it) }
                 (diff.reusedEntries + extracted)
                     .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
@@ -749,16 +902,29 @@ class LocalAudioLibraryManager(
             val updated = current.copy(
                 folders = recountFolders(current.folders, nextEntries),
                 entries = nextEntries,
-                lastScannedAtEpochMs = now
+                lastScannedAtEpochMs = now,
+                schemaVersion = LocalAudioIndexStore.INDEX_SCHEMA_VERSION
             )
             snapshot = updated
             _matchIndex = rebuildIndex(updated)
             _state.value = buildUiState(updated, isScanning = false)
-            withContext(Dispatchers.IO) { store.saveSnapshot(updated) }
+            withContext(Dispatchers.IO) {
+                store.saveSnapshot(updated)
+                scanner.pruneOrphanArtwork(nextEntries.mapNotNull { it.artworkUri }.toSet())
+            }
             nextEntries.size
         }.onFailure {
             _state.value = buildUiState(snapshot, isScanning = false)
         }
+    }
+
+    private fun isArtworkFilePresent(artworkUri: String?): Boolean {
+        val raw = artworkUri?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        if (!raw.startsWith("file://", ignoreCase = true)) return true
+        return runCatching {
+            val file = File(java.net.URI(raw))
+            file.isFile && file.length() > 0L
+        }.getOrDefault(false)
     }
 
     /**

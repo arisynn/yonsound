@@ -126,7 +126,8 @@ internal class YonsoundEngineImpl(
                 automaticAudioQuality = selectedAudioQuality == null,
                 normalizeAudio = savedNormalizeAudio,
                 identityMode = identity.mode,
-                proxyPoolSize = identity.proxies.size
+                proxyPoolSize = identity.proxies.size,
+                isOffline = !checkConnectivityOnline()
             )
         }
     )
@@ -196,6 +197,12 @@ internal class YonsoundEngineImpl(
     override val authState = account.state
     override val lastPlaybackDiagnostic = YonsoundDiagnostics.lastPlaybackDiagnostic
 
+    private fun checkConnectivityOnline(): Boolean = runCatching {
+        val active = connectivity?.activeNetwork ?: return@runCatching false
+        val caps = connectivity.getNetworkCapabilities(active) ?: return@runCatching false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
+
     private fun networkAudioQuality(): AudioQuality =
         effectiveAudioQuality(selectedAudioQuality, connectivity?.activeNetwork != null && connectivity.isActiveNetworkMetered)
 
@@ -207,17 +214,22 @@ internal class YonsoundEngineImpl(
                 YonsoundSourceBridge.identities.onNetworkChanged()
             }
             active = network
+            _flags.update { if (it.isOffline) it.copy(isOffline = false) else it }
         }
 
         override fun onLost(network: Network) {
             if (active != network) return
             active = null
-            scope.launch { playback.onNetworkChanged(false) }
+            val stillOnline = checkConnectivityOnline()
+            _flags.update { it.copy(isOffline = !stillOnline) }
+            scope.launch { playback.onNetworkChanged(stillOnline) }
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             if (active != network) return
+            val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            _flags.update { it.copy(isOffline = !hasInternet) }
             scope.launch { playback.onNetworkChanged(validated) }
             synchronized(audioQualityLock) {
                 if (isReleased || selectedAudioQuality != null) return
@@ -335,6 +347,9 @@ internal class YonsoundEngineImpl(
     override suspend fun initialize() {
         account.keepAlive()
         playback.initialize()
+        if (localAudioManager.needsSchemaMigrationScan()) {
+            scope.launch { localAudioManager.rescan() }
+        }
     }
 
     override suspend fun searchTracks(query: String, limit: Int) = catalog.searchTracks(query, limit)

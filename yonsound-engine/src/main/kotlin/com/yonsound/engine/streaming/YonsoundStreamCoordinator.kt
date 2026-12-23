@@ -7,6 +7,7 @@ import com.yonsound.engine.api.StreamRouteStatus
 import com.yonsound.engine.api.YonsoundStreamLabels
 import com.yonsound.engine.api.YouTubeClientConfig
 import com.yonsound.engine.cipher.YonsoundPlayerCipher
+import com.yonsound.engine.core.StreamOfflineException
 import com.yonsound.engine.core.StreamRateLimitedException
 import com.yonsound.engine.core.StreamSignInRequiredException
 import com.yonsound.engine.core.YonsoundDiagnostics
@@ -31,7 +32,9 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.ConnectException
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -65,7 +68,8 @@ internal class YonsoundStreamCoordinator(
         onAuthRejected = onAccountRejected
     ),
     private val sourceChain: StreamSourceChain? = null,
-    private val sabrFallbackEnabled: () -> Boolean = { false }
+    private val sabrFallbackEnabled: () -> Boolean = { false },
+    private val isNetworkAvailable: () -> Boolean = { true }
 ) {
     private data class TrackRouteState(
         var cursorIndex: Int = 0,
@@ -521,6 +525,9 @@ internal class YonsoundStreamCoordinator(
         clientConfig: YouTubeClientConfig,
         deadlineMs: Long = computeDeadline(clockMs(), interactiveBudgetMs)
     ): ResolvedStream {
+        if (!isNetworkAvailable()) {
+            throw StreamOfflineException()
+        }
         val session = runCatching { sessionProvider() }.getOrNull()
         val preferAuth = isAuthPreferredForTrack(trackId)
         val sabrActive = sabrFallbackEnabled() || clientConfig.enableSabrFallback
@@ -567,6 +574,11 @@ internal class YonsoundStreamCoordinator(
                     allowSabrFallback = false
                 )
             } catch (error: Exception) {
+                if (error is StreamOfflineException ||
+                    (!isNetworkAvailable() && (error is UnknownHostException || error is ConnectException || error is java.io.IOException))
+                ) {
+                    throw (error as? StreamOfflineException) ?: StreamOfflineException(cause = error)
+                }
                 val verification =
                     error is StreamRateLimitedException || error is StreamSignInRequiredException
                 val proxyFault = route.identity != null && error is java.io.IOException

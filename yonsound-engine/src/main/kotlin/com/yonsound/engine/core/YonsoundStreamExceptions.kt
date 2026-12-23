@@ -29,3 +29,9 @@ internal class PlayerScriptException(message: String, cause: Throwable? = null) 
 /** Respons HTTP non-2xx dari endpoint layanan media. */
 internal class YonsoundHttpException(val endpoint: String, val code: Int) :
     IOException("Yonsound endpoint $endpoint failed with HTTP $code")
+
+/** Perangkat tidak memiliki koneksi internet — fail-fast tanpa mengotori metrik rute/circuit breaker. */
+internal class StreamOfflineException(
+    message: String = "Perangkat sedang offline",
+    cause: Throwable? = null
+) : IOException(message, cause)

@@ -4,6 +4,7 @@ import com.yonsound.engine.api.AudioQuality
 import com.yonsound.engine.api.ResolvedStream
 import com.yonsound.engine.api.StreamSourceHealth
 import com.yonsound.engine.api.YouTubeClientConfig
+import com.yonsound.engine.core.StreamOfflineException
 import com.yonsound.engine.core.StreamUnavailableException
 import com.yonsound.engine.core.YonsoundDiagnostics
 import com.yonsound.engine.network.ClientProfileConfigs
@@ -51,7 +52,9 @@ internal class StreamSourceChain(
                 } catch (error: Throwable) {
                     primaryCircuit.rethrowCancellation(PRIMARY_SOURCE_ID, error)
                     primaryError = error
-                    if (error !is StreamUnavailableException || error is com.yonsound.engine.core.StreamSignInRequiredException) {
+                    if (error is StreamOfflineException) {
+                        primaryCircuit.releaseProbe(PRIMARY_SOURCE_ID)
+                    } else if (error !is StreamUnavailableException || error is com.yonsound.engine.core.StreamSignInRequiredException) {
                         primaryCircuit.recordFailure(PRIMARY_SOURCE_ID)
                     } else {
                         primaryCircuit.releaseProbe(PRIMARY_SOURCE_ID)
@@ -62,14 +65,16 @@ internal class StreamSourceChain(
             }
         }
 
-        // 2. Sumber sekunder (mis. instance Piped/Invidious milik sendiri)
-        for (source in secondarySources) {
-            if (clockMs() >= deadlineMs) break
-            if (!source.isEnabled(config)) continue
-            val resolved = runCatching {
-                source.resolveStream(trackId, quality, deadlineMs, config)
-            }.getOrNull()
-            if (resolved != null) return resolved
+        // 2. Sumber sekunder (mis. instance Piped/Invidious milik sendiri) — lewati bila offline
+        if (primaryError !is StreamOfflineException) {
+            for (source in secondarySources) {
+                if (clockMs() >= deadlineMs) break
+                if (!source.isEnabled(config)) continue
+                val resolved = runCatching {
+                    source.resolveStream(trackId, quality, deadlineMs, config)
+                }.getOrNull()
+                if (resolved != null) return resolved
+            }
         }
 
         // 3. Cadangan terakhir: file lokal di perangkat (tetap dicek walau jaringan gagal/deadline habis)
