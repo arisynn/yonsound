@@ -1,6 +1,5 @@
 package com.yonsound.app.ui.theme
 
-import com.yonsound.app.R
 import com.yonsound.app.ui.player.YonsoundLayoutSpec
 import com.yonsound.app.ui.player.areSystemAnimatorsEnabled
 import android.graphics.RenderEffect
@@ -70,11 +69,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.ImageShader
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -82,7 +77,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -261,54 +255,46 @@ internal object YonsoundMotion {
 internal fun Color.isDarkSurface(): Boolean = luminance() < 0.45f
 
 /**
- * Hardware-tiled subtle mist grain shader brush cached across compositions (0 per-frame cost!).
- */
-@Composable
-internal fun rememberMistTextureBrush(): Brush {
-    val tile = ImageBitmap.imageResource(id = R.drawable.mist_grain_tile)
-    return remember(tile) {
-        ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
-    }
-}
-
-/**
- * Adds a delicate solid pastel atmospheric mist veil + ultra-fine tiled mist grain texture
- * to full-screen app canvases (Explore, Library, Settings, Player).
+ * Clean solid Blue Mist canvas with soft luminous ambient radial glow
+ * (zero grain/noise texture) for full-screen app canvases (Explore, Library, Settings, Player).
  */
 internal fun Modifier.mistCanvasBackground(isDark: Boolean): Modifier = composed {
-    val mistBrush = rememberMistTextureBrush()
-    val bgTop = if (isDark) YonsoundBrandColors.DarkBgCenter else YonsoundBrandColors.LightBgCenter
-    val bgBot = if (isDark) YonsoundBrandColors.DarkBg else YonsoundBrandColors.LightBgEdge
-    val mistCloudTop = if (isDark) Color(0xFF253E56).copy(alpha = 0.34f) else Color(0xFFD6E7F5).copy(alpha = 0.52f)
-    val mistCloudBot = if (isDark) Color(0xFF1A2E42).copy(alpha = 0.24f) else Color(0xFFCEE1F0).copy(alpha = 0.38f)
-    val grainAlpha = if (isDark) 0.055f else 0.042f
+    val baseColor = if (isDark) YonsoundBrandColors.DarkBg else YonsoundBrandColors.LightBgCenter
+    val primaryGlow = if (isDark) {
+        Color(0xFF2B4D6B).copy(alpha = 0.42f)
+    } else {
+        Color(0xFFC5DFF2).copy(alpha = 0.62f)
+    }
+    val secondaryGlow = if (isDark) {
+        Color(0xFF1D3852).copy(alpha = 0.30f)
+    } else {
+        Color(0xFFD5E8F6).copy(alpha = 0.48f)
+    }
 
     this.drawBehind {
-        // Solid pastel Blue Mist base gradient
-        drawRect(brush = Brush.verticalGradient(listOf(bgTop, bgBot)))
+        // Pure solid Blue Mist base
+        drawRect(color = baseColor)
 
-        // Soft organic atmospheric mist clouds (non-glossy, calm editorial depth)
+        // Soft upper Blue Mist ambient glow
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(mistCloudTop, Color.Transparent),
-                center = Offset(size.width * 0.18f, size.height * 0.12f),
-                radius = size.maxDimension * 0.62f
+                colors = listOf(primaryGlow, Color.Transparent),
+                center = Offset(size.width * 0.22f, size.height * 0.10f),
+                radius = size.maxDimension * 0.66f
             ),
-            radius = size.maxDimension * 0.62f,
-            center = Offset(size.width * 0.18f, size.height * 0.12f)
+            radius = size.maxDimension * 0.66f,
+            center = Offset(size.width * 0.22f, size.height * 0.10f)
         )
+        // Subtle lower-right Blue Mist counter-glow for clean atmospheric depth
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(mistCloudBot, Color.Transparent),
-                center = Offset(size.width * 0.86f, size.height * 0.78f),
-                radius = size.maxDimension * 0.56f
+                colors = listOf(secondaryGlow, Color.Transparent),
+                center = Offset(size.width * 0.85f, size.height * 0.82f),
+                radius = size.maxDimension * 0.58f
             ),
-            radius = size.maxDimension * 0.56f,
-            center = Offset(size.width * 0.86f, size.height * 0.78f)
+            radius = size.maxDimension * 0.58f,
+            center = Offset(size.width * 0.85f, size.height * 0.82f)
         )
-
-        // Subtle tiled mist grain texture
-        drawRect(brush = mistBrush, alpha = grainAlpha)
     }
 }
 
@@ -378,8 +364,7 @@ internal data class LiquidGlassTokens(
 }
 
 /**
- * Applies a Solid Pastel Blue Mist matte surface with delicate mist micro-texture
- * and clean tonal hairline border (no harsh glass glares or translucent artifacts).
+ * Applies a clean Solid Pastel Blue Mist surface with crisp tonal hairline border.
  */
 internal fun Modifier.liquidGlass(
     shape: Shape,
@@ -389,21 +374,16 @@ internal fun Modifier.liquidGlass(
     @Suppress("UNUSED_PARAMETER") elevation: Dp = 0.dp
 ): Modifier = composed {
     val tokens = rememberGlassPalette(emphasized = emphasized, tintedAccent = tintedAccent)
-    val mistBrush = rememberMistTextureBrush()
-    val grainAlpha = if (tokens.isDark) 0.036f else 0.026f
     this
         .clip(shape)
         .background(brush = tokens.fillBrush, shape = shape)
-        .drawBehind {
-            drawRect(brush = mistBrush, alpha = grainAlpha)
-        }
         .border(BorderStroke(borderWidth, tokens.borderBrush), shape)
 }
 
 /**
- * Elevated frosted glass surface for floating navigation & mini player docks.
- * Keeps foreground content razor-sharp (never blurs child text/icons) while adding a
- * translucent layered fill, soft elevation shadow, mist grain, and top specular hairline.
+ * Elevated clean frosted surface for floating navigation & mini player docks.
+ * Keeps foreground content razor-sharp while adding a layered Blue Mist fill, soft shadow,
+ * and subtle top specular hairline.
  */
 internal fun Modifier.floatingGlassDock(
     shape: Shape,
@@ -412,7 +392,6 @@ internal fun Modifier.floatingGlassDock(
     elevation: Dp = 10.dp
 ): Modifier = composed {
     val tokens = rememberGlassPalette(emphasized = true, tintedAccent = tintedAccent)
-    val mistBrush = rememberMistTextureBrush()
     val isDark = tokens.isDark
     val supportsRichFrost = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val topAlpha = if (supportsRichFrost) (if (isDark) 0.86f else 0.89f) else (if (isDark) 0.93f else 0.95f)
@@ -430,7 +409,6 @@ internal fun Modifier.floatingGlassDock(
         1.0f to tokens.borderColor.copy(alpha = if (isDark) 0.55f else 0.65f)
     )
     val shadowTint = if (isDark) Color(0xFF060E18).copy(alpha = 0.42f) else Color(0xFF537596).copy(alpha = 0.18f)
-    val grainAlpha = if (isDark) 0.042f else 0.028f
     val topHighlightBrush = Brush.verticalGradient(
         0.0f to Color.White.copy(alpha = if (isDark) 0.08f else 0.34f),
         0.42f to Color.Transparent
@@ -446,7 +424,6 @@ internal fun Modifier.floatingGlassDock(
         .background(brush = Brush.verticalGradient(listOf(fillTop, fillBot)), shape = shape)
         .drawBehind {
             drawRect(brush = topHighlightBrush)
-            drawRect(brush = mistBrush, alpha = grainAlpha)
         }
         .border(BorderStroke(borderWidth, specularBorder), shape)
 }

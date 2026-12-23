@@ -108,7 +108,6 @@ import com.yonsound.app.ui.theme.YonsoundIcons
 import com.yonsound.app.ui.theme.liquidGlass
 import com.yonsound.app.ui.theme.mistCanvasBackground
 import com.yonsound.app.ui.theme.pressBounceScale
-import com.yonsound.app.ui.theme.rememberMistTextureBrush
 import com.yonsound.engine.api.EngineFlags
 import com.yonsound.engine.api.PlaybackState
 import com.yonsound.engine.api.PlaybackStatus
@@ -1054,7 +1053,6 @@ private fun VinylBackdropRefractionLayer(
         animationSpec = tween(320, easing = FastOutSlowInEasing),
         label = "backdrop_veil_bot"
     )
-    val playerMistBrush = rememberMistTextureBrush()
     AnimatedVisibility(
         visible = !thumbnailUrl.isNullOrBlank(),
         enter = fadeIn(tween(320)),
@@ -1089,11 +1087,6 @@ private fun VinylBackdropRefractionLayer(
                     )
             )
         }
-    }
-
-    // Delicate mist grain texture across the player canvas
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        drawRect(brush = playerMistBrush, alpha = if (isDark) 0.048f else 0.036f)
     }
 
     Box(

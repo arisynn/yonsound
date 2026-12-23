@@ -5,7 +5,8 @@ Item prioritas utama dari audit teknis sudah diselesaikan di **`v1.2.1`** (`vers
 - [x] Isolasi *root state collection* di `YonsoundApp.kt` (`playback`, Search, Settings, Sesi sync) + anotasi `@Immutable` pada model UI utama
 - [x] Hardening WebView `SupportScreen.kt` (`allowFileAccess = false`, `allowContentAccess = false`, `safeBrowsingEnabled = true`)
 - [x] Trigger CI otomatis (`push` / `pull_request` di `.github/workflows/android.yml`)
-- [x] Durasi Splash Screen disesuaikan menjadi `2,0 detik` (`SPLASH_SPEED_MULTIPLIER = 1.8f`)
+- [x] 7 gaya Animasi Pembuka baru (default **Karaoke** + `Belah`, `Dentum`, `Goresan`, `Poster`, `Gema`, `Reel`) dengan pemilih ringkas & Pratinjau langsung di *Pengaturan → Tampilan*
+- [x] Latar belakang solid **Blue Mist** + ambient glow lembut (menghapus tekstur `mist_grain_tile.webp`)
 - [x] Aksesibilitas tombol urutkan lagu di `PlaylistDetailScreen.kt`
 
 ---

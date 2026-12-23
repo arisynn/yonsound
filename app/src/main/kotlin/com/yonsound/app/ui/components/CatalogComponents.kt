@@ -237,7 +237,6 @@ import com.yonsound.app.ui.theme.liquidGlass
 import com.yonsound.app.ui.theme.pressBounceClickable
 import com.yonsound.app.ui.theme.pressBounceScale
 import com.yonsound.app.ui.theme.rememberGlassPalette
-import com.yonsound.app.ui.theme.rememberMistTextureBrush
 
 @Composable
 internal fun CatalogSectionTitle(title: String) {
@@ -683,8 +682,6 @@ internal fun GroupedGlassRowContainer(
         else -> RoundedCornerShape(0.dp)
     }
     val tokens = rememberGlassPalette()
-    val mistBrush = rememberMistTextureBrush()
-    val grainAlpha = if (tokens.isDark) 0.036f else 0.026f
     val borderColor = tokens.borderColor
 
     Column(
@@ -692,9 +689,6 @@ internal fun GroupedGlassRowContainer(
             .fillMaxWidth()
             .clip(shape)
             .background(tokens.fillBase)
-            .drawBehind {
-                drawRect(brush = mistBrush, alpha = grainAlpha)
-            }
             .drawWithContent {
                 drawContent()
                 val strokePx = borderWidth.toPx()

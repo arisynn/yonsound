@@ -72,7 +72,10 @@ import com.yonsound.app.share.resolveSharedTrackMetadata
 import com.yonsound.app.state.SearchTab
 import com.yonsound.app.ui.theme.AppLanguage
 import com.yonsound.app.ui.theme.FontPreference
+import com.yonsound.app.ui.theme.SplashStyle
 import com.yonsound.app.ui.theme.ThemeMode
+import com.yonsound.app.ui.theme.loadSplashStyle
+import com.yonsound.app.ui.theme.saveSplashStyle
 import com.yonsound.engine.api.AlbumItem
 import com.yonsound.engine.api.ArtistItem
 import com.yonsound.engine.api.AudioQuality
@@ -191,6 +194,8 @@ internal fun YonsoundApp(
     var showSupportPromptDialog by remember { mutableStateOf(false) }
 
     val appContext = LocalContext.current
+    var splashStyle by remember { mutableStateOf(loadSplashStyle(appContext)) }
+    var previewSplashStyle by remember { mutableStateOf<SplashStyle?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val uiState = rememberYonsoundUiState(showSplashOnStart = showSplashOnStart, viewModel = viewModel)
 
@@ -413,6 +418,12 @@ internal fun YonsoundApp(
                         if (p.has("aodEnabled")) {
                             viewModel.setAodEnabled(p.optBoolean("aodEnabled")); prefsApplied++
                         }
+                        p.optString("splashStyle").takeIf { it.isNotBlank() }?.let {
+                            val restored = SplashStyle.fromStorageKey(it)
+                            splashStyle = restored
+                            saveSplashStyle(appContext, restored)
+                            prefsApplied++
+                        }
                         p.optString("sessionDisplayName").takeIf { it.isNotBlank() }?.let {
                             viewModel.updateSessionDisplayName(it); prefsApplied++
                         }
@@ -492,6 +503,7 @@ internal fun YonsoundApp(
                         put("fontPreference", fontPreference.name)
                         put("appLanguage", appLanguage.storageKey)
                         put("aodEnabled", aodEnabled)
+                        put("splashStyle", splashStyle.name)
                         put("sessionDisplayName", sessionDisplayName)
                         put("preferredQuality", flags.preferredQuality.name)
                         put("normalizeAudio", flags.normalizeAudio)
@@ -776,6 +788,12 @@ internal fun YonsoundApp(
                             fontPreference = fontPreference,
                             aodEnabled = aodEnabled,
                             appLanguage = appLanguage,
+                            splashStyle = splashStyle,
+                            onSplashStyleChange = { selected ->
+                                splashStyle = selected
+                                saveSplashStyle(appContext, selected)
+                            },
+                            onPreviewSplash = { style -> previewSplashStyle = style },
                             offlineDownloads = offlineDownloads,
                             openRewindStory = openRewindStory,
                             onLaunchImportPlaylistFile = {
@@ -929,7 +947,10 @@ internal fun YonsoundApp(
                     uiState.showSettingsPage = true
                 },
                 sharedPlaylistDeepLinkId = sharedPlaylistDeepLinkId,
-                onDismissSharedPlaylistPreview = { sharedPlaylistDeepLinkId = null }
+                onDismissSharedPlaylistPreview = { sharedPlaylistDeepLinkId = null },
+                splashStyle = splashStyle,
+                previewSplashStyle = previewSplashStyle,
+                onClearPreviewSplash = { previewSplashStyle = null }
             )
         }
     }

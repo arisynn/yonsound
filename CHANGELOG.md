@@ -13,9 +13,9 @@ Pembaruan besar **YonSound v1.2.1** — **sangat disarankan segera memperbarui!*
 ### Tampilan, Navigasi & Animasi Baru
 
 - **Navigasi Bawah Baru & Piringan Vinyl Mulus**: bilah bawah kini tampil lebih lega dengan 2 tab utama (**Beranda** & **Pustaka**) plus tombol bulat **Cari** di kanan, dan otomatis menyusut ringkas saat menggulir layar tanpa memutus putaran piringan vinyl Mini-Player. Tahan dan geser tombol kanan untuk berpindah menu dengan cepat.
-- **Mode Terang Lebih Lembut & Layar Lebih Luas**: warna Mini-Player kini konsisten dengan tema **Blue Mist** yang lembut baik di Mode Terang maupun Mode Gelap, daftar lagu mengalir mulus di belakang bilah bawah, dan tombol **Suka** tersedia langsung di Mini-Player.
+- **Mode Terang Lebih Lembut & Latar Blue Mist Lebih Bersih**: latar belakang kini menggunakan warna solid **Blue Mist** dengan *glow* lembut (tanpa tekstur bintik) sehingga tampak jauh lebih bersih dan ringan; warna Mini-Player konsisten **Blue Mist** di Mode Terang maupun Gelap, daftar lagu mengalir mulus di belakang bilah bawah, dan tombol **Suka** tersedia langsung di Mini-Player.
 - **Tambah Lagu ke Playlist Lebih Nyaman**: saat menambah lagu ke playlist, bagian atas layar tetap bersih seperti biasa; panel tambah lagu kini berada di bawah dan bisa diketuk untuk langsung melihat atau menghapus lagu yang sudah kamu pilih.
-- **Layar Pembuka Lebih Cepat & Pas (~2 Detik)**: animasi pembuka kini dipercepat menjadi sekitar 2 detik dengan efek suara yang selaras sehingga tetap elegan namun tidak membuat menunggu lama.
+- **7 Pilihan Animasi Pembuka Baru (+ Pratinjau Langsung)**: hadir dengan animasi pembuka baru **Karaoke** sebagai bawaan lengkap dengan efek suara serasi, plus 6 gaya lain (**Belah**, **Dentum**, **Goresan**, **Poster**, **Gema**, **Reel**) yang bisa dipilih dan dicoba langsung di *Pengaturan → Tampilan*.
 
 ### Widget Layar Utama Baru (Bisa Ubah Ukuran & Ada Lirik!)
 

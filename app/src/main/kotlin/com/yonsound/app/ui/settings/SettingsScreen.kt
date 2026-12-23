@@ -113,6 +113,7 @@ import com.yonsound.app.ui.theme.AnimatedDualStateIcon
 import com.yonsound.app.ui.theme.AppLanguage
 import com.yonsound.app.ui.theme.DualStateIcon
 import com.yonsound.app.ui.theme.FontPreference
+import com.yonsound.app.ui.theme.SplashStyle
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.PastelClickableSurface
 import com.yonsound.app.ui.theme.PressableDualStateIcon
@@ -348,6 +349,7 @@ internal fun SettingsScreen(
     fontPreference: FontPreference = FontPreference.YONSOUND,
     appLanguage: AppLanguage = AppLanguage.SYSTEM,
     aodEnabled: Boolean,
+    splashStyle: SplashStyle = SplashStyle.Default,
     localAudioState: LocalAudioState = LocalAudioState(),
     backupBusy: Boolean = false,
     onBack: () -> Unit,
@@ -355,6 +357,8 @@ internal fun SettingsScreen(
     onFontPreferenceChange: (FontPreference) -> Unit = {},
     onAppLanguageChange: (AppLanguage) -> Unit = {},
     onAodEnabledChange: (Boolean) -> Unit,
+    onSplashStyleChange: (SplashStyle) -> Unit = {},
+    onPreviewSplash: (SplashStyle) -> Unit = {},
     onToggleLocalMusic: (Boolean) -> Unit = {},
     onAddLocalFolder: (String, String) -> Unit = { _, _ -> },
     onRemoveLocalFolder: (String) -> Unit = {},
@@ -409,6 +413,7 @@ internal fun SettingsScreen(
     var collapsed by rememberSaveable { mutableFloatStateOf(0f) }
     var showLocalSupportScreen by rememberSaveable { mutableStateOf(false) }
     var showDeleteAllDownloadsDialog by remember { mutableStateOf(false) }
+    var showSplashPickerDialog by remember { mutableStateOf(false) }
     var advancedExpanded by rememberSaveable(initialAdvancedExpanded) { mutableStateOf(initialAdvancedExpanded) }
     var showRouteDetailsDialog by remember { mutableStateOf(false) }
     var editingSessionName by remember { mutableStateOf(false) }
@@ -914,6 +919,39 @@ internal fun SettingsScreen(
                         contentDescription = strings.alwaysOnDisplay
                     )
                 }
+
+                SettingsInsetDivider()
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showSplashPickerDialog = true }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = strings.t("Animasi pembuka", "Splash animation"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "${splashStyle.displayName} · ${strings.t(splashStyle.hintId, splashStyle.hintEn)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    SettingsPillButton(
+                        text = strings.t("Pilih", "Choose"),
+                        onClick = { showSplashPickerDialog = true }
+                    )
+                }
             }
 
             // =================================================================
@@ -1412,6 +1450,135 @@ internal fun SettingsScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
                         )
                     }
+                }
+            }
+        }
+    }
+
+    if (showSplashPickerDialog) {
+        YonsoundGlassDialog(onDismissRequest = { showSplashPickerDialog = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = strings.t("Animasi pembuka", "Splash animation"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = strings.t(
+                            "Pilih gaya pembuka favoritmu lalu ketuk Pratinjau untuk melihat hasilnya.",
+                            "Pick your favorite startup style and tap Preview to watch it live."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SplashStyle.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { option ->
+                                val selected = option == splashStyle
+                                val itemInteraction = remember(option) { MutableInteractionSource() }
+                                PastelClickableSurface(
+                                    onClick = { onSplashStyleChange(option) },
+                                    interactionSource = itemInteraction,
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (palette.isDark) 0.90f else 0.96f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (palette.isDark) 0.48f else 0.55f)
+                                    },
+                                    contentColor = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    border = BorderStroke(
+                                        width = if (selected) 1.25.dp else 0.6.dp,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                                        } else {
+                                            palette.borderColor.copy(alpha = 0.45f)
+                                        }
+                                    ),
+                                    pressedScale = 0.96f,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = option.displayName,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (selected) {
+                                                Icon(
+                                                    imageVector = YonsoundIcons.Check,
+                                                    contentDescription = strings.t("Dipilih", "Selected"),
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = strings.t(option.hintId, option.hintEn),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsPillButton(
+                        text = strings.t("Pratinjau", "Preview"),
+                        onClick = {
+                            showSplashPickerDialog = false
+                            onPreviewSplash(splashStyle)
+                        },
+                        leadingIcon = YonsoundIcons.Dual.Play
+                    )
+                    SettingsPillButton(
+                        text = strings.t("Selesai", "Done"),
+                        onClick = { showSplashPickerDialog = false },
+                        primary = true
+                    )
                 }
             }
         }

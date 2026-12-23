@@ -87,6 +87,7 @@ import com.yonsound.app.ui.settings.PlaylistFileActionsDialog
 import com.yonsound.app.ui.settings.YonsoundAccountDialog
 import com.yonsound.app.ui.settings.writeTextToUri
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
+import com.yonsound.app.ui.theme.SplashStyle
 import com.yonsound.app.ui.theme.YonsoundIcons
 import com.yonsound.app.ui.theme.YonsoundMotion
 import com.yonsound.app.ui.theme.YonsoundSplashOverlay
@@ -133,7 +134,10 @@ internal fun YonsoundAppOverlays(
     onDismissBackupRestore: () -> Unit = {},
     onOpenProxySettings: () -> Unit = {},
     sharedPlaylistDeepLinkId: String? = null,
-    onDismissSharedPlaylistPreview: () -> Unit = {}
+    onDismissSharedPlaylistPreview: () -> Unit = {},
+    splashStyle: SplashStyle = SplashStyle.Default,
+    previewSplashStyle: SplashStyle? = null,
+    onClearPreviewSplash: () -> Unit = {}
 ) {
     val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
@@ -1183,7 +1187,16 @@ internal fun YonsoundAppOverlays(
     if (uiState.showSplash) {
         YonsoundSplashOverlay(
             isDark = isDark,
+            style = splashStyle,
+            isPreview = false,
             onFinished = { uiState.showSplash = false }
+        )
+    } else if (previewSplashStyle != null) {
+        YonsoundSplashOverlay(
+            isDark = isDark,
+            style = previewSplashStyle,
+            isPreview = true,
+            onFinished = onClearPreviewSplash
         )
     }
 }

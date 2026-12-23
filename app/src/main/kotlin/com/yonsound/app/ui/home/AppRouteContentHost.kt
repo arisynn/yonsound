@@ -58,6 +58,7 @@ import com.yonsound.app.ui.settings.SupportScreen
 import com.yonsound.app.ui.theme.AppLanguage
 import com.yonsound.app.ui.theme.FontPreference
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
+import com.yonsound.app.ui.theme.SplashStyle
 import com.yonsound.app.ui.theme.ThemeMode
 import com.yonsound.app.ui.theme.YonsoundMotion
 import com.yonsound.engine.api.AuthState
@@ -111,6 +112,9 @@ internal fun AppRouteContentHost(
     fontPreference: FontPreference,
     aodEnabled: Boolean,
     appLanguage: AppLanguage,
+    splashStyle: SplashStyle = SplashStyle.Default,
+    onSplashStyleChange: (SplashStyle) -> Unit = {},
+    onPreviewSplash: (SplashStyle) -> Unit = {},
     offlineDownloads: OfflineDownloadState,
     openRewindStory: () -> Unit,
     onLaunchImportPlaylistFile: () -> Unit,
@@ -376,6 +380,7 @@ internal fun AppRouteContentHost(
                         fontPreference = fontPreference,
                         appLanguage = appLanguage,
                         aodEnabled = aodEnabled,
+                        splashStyle = splashStyle,
                         localAudioState = localAudio,
                         backupBusy = backupBusy,
                         onBack = { uiState.showSettingsPage = false },
@@ -383,6 +388,8 @@ internal fun AppRouteContentHost(
                         onFontPreferenceChange = viewModel::setFontPreference,
                         onAppLanguageChange = viewModel::setAppLanguage,
                         onAodEnabledChange = viewModel::setAodEnabled,
+                        onSplashStyleChange = onSplashStyleChange,
+                        onPreviewSplash = onPreviewSplash,
                         onToggleLocalMusic = viewModel::setLocalMusicEnabled,
                         onAddLocalFolder = viewModel::addLocalMusicFolder,
                         onRemoveLocalFolder = viewModel::removeLocalMusicFolder,
