@@ -44,6 +44,14 @@ class YonsoundMediaService : MediaSessionService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaSession: MediaSession? = null
     private lateinit var audioEffects: MediaServiceAudioEffects
+    private val widgetLyricTickRunnable = object : Runnable {
+        override fun run() {
+            val player = mediaSession?.player ?: return
+            if (!player.isPlaying || player.currentMediaItem == null) return
+            broadcastWidgetState(player, positionTickOnly = true)
+            mainHandler.postDelayed(this, 2_500L)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -149,6 +157,10 @@ class YonsoundMediaService : MediaSessionService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 updateBackgroundPlaybackFlag(player)
                 broadcastWidgetState(player)
+                mainHandler.removeCallbacks(widgetLyricTickRunnable)
+                if (isPlaying && player.currentMediaItem != null) {
+                    mainHandler.postDelayed(widgetLyricTickRunnable, 2_500L)
+                }
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -290,7 +302,7 @@ class YonsoundMediaService : MediaSessionService() {
         YonsoundSourceBridge.provider.prefetchStream(trackId, YonsoundSourceBridge.getQuality())
     }
 
-    private fun broadcastWidgetState(player: Player) {
+    private fun broadcastWidgetState(player: Player, positionTickOnly: Boolean = false) {
         val item = player.currentMediaItem
         val meta = item?.mediaMetadata
         val intent = Intent(YonsoundSourceBridge.WIDGET_STATE_BROADCAST).apply {
@@ -298,10 +310,16 @@ class YonsoundMediaService : MediaSessionService() {
             putExtra("trackId", item?.mediaId.orEmpty())
             putExtra("title", meta?.title?.toString().orEmpty())
             putExtra("artist", meta?.artist?.toString().orEmpty())
+            putExtra("album", meta?.albumTitle?.toString().orEmpty())
             putExtra("artworkUrl", meta?.artworkUri?.toString().orEmpty())
             putExtra("isPlaying", player.isPlaying)
             putExtra("hasTrack", item != null)
             putExtra("isLiked", YonsoundSourceBridge.isTrackLiked(item?.mediaId))
+            putExtra("positionMs", player.currentPosition.coerceAtLeast(0L))
+            putExtra("durationMs", player.duration.takeIf { it > 0L } ?: (meta?.extras?.getLong("durationMs") ?: 0L))
+            putExtra("localUri", meta?.extras?.getString("localUri").orEmpty())
+            putExtra("audioFormat", meta?.extras?.getString("audioFormat").orEmpty())
+            putExtra("positionTickOnly", positionTickOnly)
         }
         sendBroadcast(intent)
     }
@@ -327,6 +345,7 @@ class YonsoundMediaService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(widgetLyricTickRunnable)
         YonsoundSourceBridge.isPlaybackActiveInBackground = false
         if (activeInstance === this) activeInstance = null
         YonsoundSourceBridge.setLikedIdsChangedListener(null)

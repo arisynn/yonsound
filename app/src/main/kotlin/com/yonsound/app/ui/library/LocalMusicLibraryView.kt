@@ -3,8 +3,8 @@ package com.yonsound.app.ui.library
 import com.yonsound.app.ui.components.CatalogMessage
 import com.yonsound.app.ui.components.GroupedGlassRowContainer
 import com.yonsound.app.ui.components.GroupedTrackRow
+import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.app.ui.components.LocalPlaylistAddMode
-import com.yonsound.app.ui.components.PlaylistAddModeHeader
 import com.yonsound.app.ui.components.QuickInListFilterBar
 import com.yonsound.app.ui.components.matchesTrackQuickFilter
 import com.yonsound.app.ui.player.CollapsibleMenuContainer
@@ -142,18 +142,6 @@ internal fun LocalMusicLibraryView(
         collapsed = collapsed,
         onCollapsedChange = { collapsed = it }
     ) {
-        AnimatedContent(
-            targetState = addMode.isActive,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-            label = "local_header_add_mode"
-        ) { inAddMode ->
-            if (inAddMode) {
-                PlaylistAddModeHeader(
-                    playlistName = addMode.activePlaylistName,
-                    trackCount = addMode.trackCount,
-                    onDone = addMode.onDone
-                )
-            } else {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -253,8 +241,6 @@ internal fun LocalMusicLibraryView(
                 }
             }
         }
-            }
-        }
 
         QuickInListFilterBar(
             visible = filterOpen,
@@ -320,7 +306,7 @@ internal fun LocalMusicLibraryView(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 24.dp + LocalBottomDockInset.current),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             if (filteredTracks.isNotEmpty()) {

@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -18,13 +19,19 @@ import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Build
 import android.os.Bundle
 import android.util.LruCache
+import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import androidx.palette.graphics.Palette
+import com.yonsound.engine.api.TrackItem
 import com.yonsound.engine.core.withArtworkSize
+import com.yonsound.engine.lyrics.LyricsClient
+import com.yonsound.engine.lyrics.TrackLyrics
 import com.yonsound.engine.playback.YonsoundMediaService
+import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -33,15 +40,18 @@ import java.net.InetAddress
 import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
- * Adaptive Blue Mist home screen player widget for YonSound.
+ * Adaptive Blue Mist home screen vinyl player widget for YonSound (`YonSound Vinyl`).
  *
- * Supports three responsive layouts based on launcher dimensions:
- * - `4x2` Editorial Hero card (adaptive artwork ambient backdrop + sleeve with peeking vinyl + Like/Prev/Play/Next)
- * - `4x1` Compact bar (adaptive backdrop + sleeve with peeking vinyl + Prev/Play/Next)
- * - `2x2` Square vinyl tile (full-bleed artwork + vignette + floating Play/Pause + Prev/Next)
+ * Automatically adapts to Light / Dark theme (following Android system & YonSound Settings,
+ * or cycled directly on the widget via `AUTO -> LIGHT -> DARK`) and freely resizes across 4 layouts:
+ * - `4x1` Slim Capsule
+ * - `2x2` Square Vinyl Art Tile
+ * - `4x2` Editorial Vinyl Hero (artwork + peeking grooved vinyl + Like/Prev/Play/Next)
+ * - `4x3+` Tall Vinyl + Live Synced Lyrics Card
  *
  * Exported exclusively for `APPWIDGET_UPDATE`; all internal playback and state-sync actions
  * are isolated in [YonsoundWidgetActionReceiver] (`android:exported="false"`).
@@ -53,19 +63,7 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        refreshWidgets(
-            context = context,
-            manager = appWidgetManager,
-            widgetIds = appWidgetIds,
-            title = prefs.getString(KEY_TITLE, "").orEmpty(),
-            artist = prefs.getString(KEY_ARTIST, "").orEmpty(),
-            artworkUrl = prefs.getString(KEY_ARTWORK_URL, "").orEmpty(),
-            isPlaying = prefs.getBoolean(KEY_IS_PLAYING, false),
-            hasTrack = prefs.getBoolean(KEY_HAS_TRACK, false),
-            isLiked = prefs.getBoolean(KEY_IS_LIKED, false),
-            goAsyncProvider = ::goAsync
-        )
+        refreshAllWidgets(context, goAsyncProvider = ::goAsync)
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -74,38 +72,77 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle
     ) {
-        onUpdate(context, appWidgetManager, intArrayOf(appWidgetId))
+        refreshAllWidgets(context, goAsyncProvider = ::goAsync)
     }
+
+    internal data class WidgetSnapshot(
+        val trackId: String = "",
+        val title: String = "",
+        val artist: String = "",
+        val album: String = "",
+        val artworkUrl: String = "",
+        val isPlaying: Boolean = false,
+        val hasTrack: Boolean = false,
+        val isLiked: Boolean = false,
+        val positionMs: Long = 0L,
+        val durationMs: Long = 0L,
+        val localUri: String = "",
+        val audioFormat: String = ""
+    )
+
+    internal data class LyricTriple(
+        val prev: String = "",
+        val current: String = "",
+        val next: String = ""
+    )
 
     private data class WidgetVisualBundle(
         val rawSquare: Bitmap,
         val sleevePlaying: Bitmap,
         val sleevePaused: Bitmap,
-        val adaptiveBackdrop: Bitmap
+        val darkBackdrop: Bitmap,
+        val lightBackdrop: Bitmap
     )
 
     companion object {
         const val ACTION_WIDGET_STATE_CHANGED = "com.yonsound.app.WIDGET_STATE_CHANGED"
+        internal const val ACTION_CYCLE_THEME = "com.yonsound.app.WIDGET_CYCLE_THEME"
         internal const val ACTION_PLAY_PAUSE = "com.yonsound.engine.WIDGET_PLAY_PAUSE"
         internal const val ACTION_NEXT = "com.yonsound.engine.WIDGET_NEXT"
         internal const val ACTION_PREV = "com.yonsound.engine.WIDGET_PREV"
         internal const val ACTION_TOGGLE_LIKE = "com.yonsound.engine.WIDGET_TOGGLE_LIKE"
         internal const val PREFS_NAME = "yonsound_widget_prefs"
+        private const val UI_PREFS_NAME = "yonsound_ui_prefs"
         private const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
         private const val WIDGET_ARTWORK_PX = 240
         internal const val WIDGET_ART_CACHE_DIR = "widget_art"
         internal const val MAX_DISK_CACHE_FILES = 15
+
+        internal const val KEY_TRACK_ID = "track_id"
         internal const val KEY_TITLE = "title"
         internal const val KEY_ARTIST = "artist"
+        internal const val KEY_ALBUM = "album"
         internal const val KEY_ARTWORK_URL = "artwork_url"
         internal const val KEY_IS_PLAYING = "is_playing"
         internal const val KEY_HAS_TRACK = "has_track"
         internal const val KEY_IS_LIKED = "is_liked"
+        internal const val KEY_POSITION_MS = "position_ms"
+        internal const val KEY_DURATION_MS = "duration_ms"
+        internal const val KEY_LOCAL_URI = "local_uri"
+        internal const val KEY_AUDIO_FORMAT = "audio_format"
+        private const val KEY_WIDGET_THEME_OVERRIDE = "widget_theme_override" // "AUTO" | "LIGHT" | "DARK"
 
         private val artworkExecutor = Executors.newSingleThreadExecutor()
+        private val lyricsExecutor = Executors.newSingleThreadExecutor()
 
         @Volatile
         private var visualCache: LruCache<String, WidgetVisualBundle>? = null
+
+        private val lyricsCache = ConcurrentHashMap<String, TrackLyrics?>()
+        private val lyricsInFlight = ConcurrentHashMap.newKeySet<String>()
+
+        @Volatile
+        private var lastRenderedLyricKey: String = ""
 
         private fun getOrCreateVisualCache(): LruCache<String, WidgetVisualBundle> {
             return visualCache ?: synchronized(this) {
@@ -116,37 +153,124 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
         /** Evicts all in-memory widget cover bitmaps when user clears temporary app cache. */
         internal fun clearArtworkMemoryCache() {
             runCatching { visualCache?.evictAll() }
+            lyricsCache.clear()
         }
 
-        internal fun refreshWidgets(
-            context: Context,
-            manager: AppWidgetManager,
-            widgetIds: IntArray,
-            title: String,
-            artist: String,
-            artworkUrl: String,
-            isPlaying: Boolean,
-            hasTrack: Boolean,
-            isLiked: Boolean = false,
-            goAsyncProvider: () -> BroadcastReceiver.PendingResult
-        ) {
-            if (widgetIds.isEmpty()) return
-            val isLocalArt = isSafeLocalArtworkUri(context, artworkUrl)
-            val resolvedKeyUrl = if (isLocalArt) {
-                artworkUrl
-            } else {
-                artworkUrl.withArtworkSize(WIDGET_ARTWORK_PX).orEmpty()
-            }
-            val canLoadArtwork = hasTrack && (isLocalArt || isSafeArtworkUrl(resolvedKeyUrl))
-            val cache = if (canLoadArtwork) getOrCreateVisualCache() else null
-            val cachedBundle = if (canLoadArtwork) cache?.get(resolvedKeyUrl) else null
+        internal fun readSnapshot(context: Context): WidgetSnapshot {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return WidgetSnapshot(
+                trackId = prefs.getString(KEY_TRACK_ID, "").orEmpty(),
+                title = prefs.getString(KEY_TITLE, "").orEmpty(),
+                artist = prefs.getString(KEY_ARTIST, "").orEmpty(),
+                album = prefs.getString(KEY_ALBUM, "").orEmpty(),
+                artworkUrl = prefs.getString(KEY_ARTWORK_URL, "").orEmpty(),
+                isPlaying = prefs.getBoolean(KEY_IS_PLAYING, false),
+                hasTrack = prefs.getBoolean(KEY_HAS_TRACK, false),
+                isLiked = prefs.getBoolean(KEY_IS_LIKED, false),
+                positionMs = prefs.getLong(KEY_POSITION_MS, 0L),
+                durationMs = prefs.getLong(KEY_DURATION_MS, 0L),
+                localUri = prefs.getString(KEY_LOCAL_URI, "").orEmpty(),
+                audioFormat = prefs.getString(KEY_AUDIO_FORMAT, "").orEmpty()
+            )
+        }
 
-            widgetIds.forEach { widgetId ->
-                updateWidget(context, manager, widgetId, title, artist, isPlaying, hasTrack, isLiked, cachedBundle)
+        internal fun cycleWidgetThemeOverride(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val next = when (prefs.getString(KEY_WIDGET_THEME_OVERRIDE, "AUTO")) {
+                "AUTO" -> "LIGHT"
+                "LIGHT" -> "DARK"
+                else -> "AUTO"
+            }
+            prefs.edit().putString(KEY_WIDGET_THEME_OVERRIDE, next).apply()
+            lastRenderedLyricKey = ""
+            refreshAllWidgets(context)
+        }
+
+        internal fun resolveWidgetDarkTheme(context: Context): Boolean {
+            val widgetOverride = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_WIDGET_THEME_OVERRIDE, "AUTO")
+            if (widgetOverride == "DARK") return true
+            if (widgetOverride == "LIGHT") return false
+
+            val appTheme = context.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("theme_mode", "AUTO")
+            if (appTheme == "DARK") return true
+            if (appTheme == "LIGHT") return false
+
+            val nightMode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            return nightMode == Configuration.UI_MODE_NIGHT_YES
+        }
+
+        internal fun refreshAllWidgets(
+            context: Context,
+            positionTickOnly: Boolean = false,
+            goAsyncProvider: (() -> BroadcastReceiver.PendingResult)? = null
+        ) {
+            val manager = AppWidgetManager.getInstance(context)
+            val vinylIds = manager.getAppWidgetIds(ComponentName(context, YonsoundWidgetProvider::class.java))
+            val lyricsIds = manager.getAppWidgetIds(ComponentName(context, YonsoundLyricsWidgetProvider::class.java))
+            if (vinylIds.isEmpty() && lyricsIds.isEmpty()) return
+
+            val snap = readSnapshot(context)
+            val isDark = resolveWidgetDarkTheme(context)
+            val lyricTriple = resolveLyricTriple(context, snap)
+            val lyricKey = "${snap.trackId}|${lyricTriple.prev}|${lyricTriple.current}|${lyricTriple.next}|$isDark"
+
+            // During 2.5s playback ticks, skip redundant IPC updates if the active lyric line hasn't changed.
+            if (positionTickOnly) {
+                val hasTallVinyl = vinylIds.any { id ->
+                    manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) >= 175
+                }
+                if (lyricsIds.isEmpty() && !hasTallVinyl) return
+                if (lyricKey == lastRenderedLyricKey) return
+            }
+            lastRenderedLyricKey = lyricKey
+
+            val isLocalArt = isSafeLocalArtworkUri(context, snap.artworkUrl)
+            val resolvedKeyUrl = if (isLocalArt) {
+                snap.artworkUrl
+            } else {
+                snap.artworkUrl.withArtworkSize(WIDGET_ARTWORK_PX).orEmpty()
+            }
+            val canLoadArtwork = snap.hasTrack && (isLocalArt || isSafeArtworkUrl(resolvedKeyUrl))
+            val cachedBundle = if (canLoadArtwork) getOrCreateVisualCache().get(resolvedKeyUrl) else null
+
+            pushToAllWidgets(context, manager, vinylIds, lyricsIds, snap, isDark, cachedBundle, lyricTriple)
+
+            // Fetch lyrics asynchronously once per track when any Lyrics or tall Vinyl widget is placed
+            if (snap.hasTrack && snap.trackId.isNotBlank() && !lyricsCache.containsKey(snap.trackId)) {
+                val needsLyrics = lyricsIds.isNotEmpty() || vinylIds.any { id ->
+                    val h = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+                    h == 0 || h >= 175
+                }
+                if (needsLyrics && lyricsInFlight.add(snap.trackId)) {
+                    lyricsExecutor.execute {
+                        try {
+                            val track = TrackItem(
+                                id = snap.trackId,
+                                title = snap.title,
+                                artist = snap.artist,
+                                album = snap.album.takeIf { it.isNotBlank() },
+                                durationMs = snap.durationMs,
+                                thumbnailUrl = snap.artworkUrl.takeIf { it.isNotBlank() },
+                                localUri = snap.localUri.takeIf { it.isNotBlank() },
+                                audioFormat = snap.audioFormat.takeIf { it.isNotBlank() }
+                            )
+                            val found = runBlocking { runCatching { LyricsClient.find(track) }.getOrNull() }
+                            lyricsCache[snap.trackId] = found
+                            if (found != null) {
+                                lastRenderedLyricKey = ""
+                                refreshAllWidgets(context)
+                            }
+                        } finally {
+                            lyricsInFlight.remove(snap.trackId)
+                        }
+                    }
+                }
             }
 
             if (canLoadArtwork && cachedBundle == null) {
-                val pendingResult = goAsyncProvider()
+                val pendingResult = goAsyncProvider?.invoke()
                 artworkExecutor.execute {
                     try {
                         val squareArt = if (isLocalArt) {
@@ -160,154 +284,364 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
                         if (squareArt != null) {
                             val bundle = buildVisualBundle(squareArt)
                             getOrCreateVisualCache().put(resolvedKeyUrl, bundle)
-                            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            if (prefs.getString(KEY_ARTWORK_URL, "") == artworkUrl && prefs.getBoolean(KEY_HAS_TRACK, false)) {
-                                widgetIds.forEach { widgetId ->
-                                    updateWidget(
-                                        context = context,
-                                        manager = manager,
-                                        widgetId = widgetId,
-                                        title = prefs.getString(KEY_TITLE, "").orEmpty(),
-                                        artist = prefs.getString(KEY_ARTIST, "").orEmpty(),
-                                        isPlaying = prefs.getBoolean(KEY_IS_PLAYING, false),
-                                        hasTrack = true,
-                                        isLiked = prefs.getBoolean(KEY_IS_LIKED, false),
-                                        visuals = bundle
-                                    )
-                                }
+                            val latestSnap = readSnapshot(context)
+                            if (latestSnap.artworkUrl == snap.artworkUrl && latestSnap.hasTrack) {
+                                val latestDark = resolveWidgetDarkTheme(context)
+                                val latestLyrics = resolveLyricTriple(context, latestSnap)
+                                pushToAllWidgets(
+                                    context, manager, vinylIds, lyricsIds,
+                                    latestSnap, latestDark, bundle, latestLyrics
+                                )
                             }
                         }
                     } finally {
-                        pendingResult.finish()
+                        pendingResult?.finish()
                     }
                 }
             }
         }
 
-        private fun updateWidget(
+        private fun resolveLyricTriple(context: Context, snap: WidgetSnapshot): LyricTriple {
+            if (!snap.hasTrack || snap.trackId.isBlank()) {
+                return LyricTriple(current = context.getString(R.string.widget_lyrics_idle))
+            }
+            val lyrics = lyricsCache[snap.trackId]
+            if (lyrics == null) {
+                return LyricTriple(current = snap.title.ifBlank { context.getString(R.string.app_name) }, next = snap.artist)
+            }
+            if (lyrics.lines.isNotEmpty()) {
+                val idx = lyrics.activeLine(snap.positionMs).coerceIn(0, lyrics.lines.lastIndex)
+                return LyricTriple(
+                    prev = lyrics.lines.getOrNull(idx - 1)?.text.orEmpty(),
+                    current = lyrics.lines[idx].text,
+                    next = lyrics.lines.getOrNull(idx + 1)?.text.orEmpty()
+                )
+            }
+            val plainLines = lyrics.text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(3).toList()
+            return if (plainLines.isNotEmpty()) {
+                LyricTriple(
+                    prev = plainLines.getOrNull(0).orEmpty(),
+                    current = plainLines.getOrNull(1) ?: plainLines[0],
+                    next = plainLines.getOrNull(2).orEmpty()
+                )
+            } else {
+                LyricTriple(current = snap.title, next = snap.artist)
+            }
+        }
+
+        private fun pushToAllWidgets(
             context: Context,
             manager: AppWidgetManager,
-            widgetId: Int,
-            title: String,
-            artist: String,
-            isPlaying: Boolean,
-            hasTrack: Boolean,
-            isLiked: Boolean,
-            visuals: WidgetVisualBundle?
+            vinylIds: IntArray,
+            lyricsIds: IntArray,
+            snap: WidgetSnapshot,
+            isDark: Boolean,
+            visuals: WidgetVisualBundle?,
+            lyricTriple: LyricTriple
         ) {
-            val options = manager.getAppWidgetOptions(widgetId)
-            val minWidthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
-            val minHeightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
-
-            val isLarge = minHeightDp >= 105 && (minWidthDp == 0 || minWidthDp >= 215)
-            val isSquare = !isLarge && minHeightDp >= 105 && minWidthDp in 1..214
-            val layoutId = when {
-                isLarge -> R.layout.widget_yonsound_player_large
-                isSquare -> R.layout.widget_yonsound_player_square
-                else -> R.layout.widget_yonsound_player
+            vinylIds.forEach { widgetId ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    // Android 12-17 live responsive size mapping: smoothly morphs while user drags resize handles!
+                    val compactView = buildVinylRemoteViews(context, R.layout.widget_yonsound_player, snap, isDark, visuals, lyricTriple, isSquare = false, isLarge = false, isTall = false)
+                    val squareView = buildVinylRemoteViews(context, R.layout.widget_yonsound_player_square, snap, isDark, visuals, lyricTriple, isSquare = true, isLarge = false, isTall = false)
+                    val largeView = buildVinylRemoteViews(context, R.layout.widget_yonsound_player_large, snap, isDark, visuals, lyricTriple, isSquare = false, isLarge = true, isTall = false)
+                    val tallView = buildVinylRemoteViews(context, R.layout.widget_yonsound_player_tall, snap, isDark, visuals, lyricTriple, isSquare = false, isLarge = true, isTall = true)
+                    val responsive = RemoteViews(
+                        mapOf(
+                            SizeF(110f, 100f) to squareView,
+                            SizeF(215f, 56f) to compactView,
+                            SizeF(215f, 105f) to largeView,
+                            SizeF(215f, 180f) to tallView
+                        )
+                    )
+                    manager.updateAppWidget(widgetId, responsive)
+                } else {
+                    val options = manager.getAppWidgetOptions(widgetId)
+                    val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+                    val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+                    val isTall = minH >= 180 && (minW == 0 || minW >= 215)
+                    val isLarge = !isTall && minH >= 105 && (minW == 0 || minW >= 215)
+                    val isSquare = !isTall && !isLarge && minH >= 105 && minW in 1..214
+                    val layoutId = when {
+                        isTall -> R.layout.widget_yonsound_player_tall
+                        isLarge -> R.layout.widget_yonsound_player_large
+                        isSquare -> R.layout.widget_yonsound_player_square
+                        else -> R.layout.widget_yonsound_player
+                    }
+                    val views = buildVinylRemoteViews(context, layoutId, snap, isDark, visuals, lyricTriple, isSquare, isLarge || isTall, isTall)
+                    manager.updateAppWidget(widgetId, views)
+                }
             }
 
-            val views = RemoteViews(context.packageName, layoutId)
+            lyricsIds.forEach { widgetId ->
+                val views = buildLyricsRemoteViews(context, snap, isDark, visuals, lyricTriple)
+                manager.updateAppWidget(widgetId, views)
+            }
+        }
 
-            // Adaptive ambient backdrop (or full-bleed artwork on 2x2 square tile)
-            if (hasTrack && visuals != null) {
-                if (isSquare) {
-                    views.setImageViewBitmap(R.id.widget_backdrop, visuals.rawSquare)
-                } else {
-                    views.setImageViewBitmap(R.id.widget_backdrop, visuals.adaptiveBackdrop)
+        private fun buildVinylRemoteViews(
+            context: Context,
+            layoutId: Int,
+            snap: WidgetSnapshot,
+            isDark: Boolean,
+            visuals: WidgetVisualBundle?,
+            lyricTriple: LyricTriple,
+            isSquare: Boolean,
+            isLarge: Boolean,
+            isTall: Boolean
+        ): RemoteViews {
+            val views = RemoteViews(context.packageName, layoutId)
+            val useLightColors = !isDark && !isSquare
+
+            val titleColor = if (useLightColors) Color.parseColor("#152532") else Color.parseColor("#F6FAFE")
+            val artistColor = if (useLightColors) Color.parseColor("#4B6678") else Color.parseColor("#C4D8E7")
+            val brandColor = if (useLightColors) Color.parseColor("#3B6078") else Color.parseColor("#B5D4EA")
+            val dimLyricColor = if (useLightColors) Color.parseColor("#6A8396") else Color.parseColor("#92AEBF")
+
+            // Backdrop bitmap (adaptive Light or Dark, or full-bleed artwork on 2x2 square)
+            if (snap.hasTrack && visuals != null) {
+                val bgBmp = when {
+                    isSquare -> visuals.rawSquare
+                    isDark -> visuals.darkBackdrop
+                    else -> visuals.lightBackdrop
                 }
+                views.setImageViewBitmap(R.id.widget_backdrop, bgBmp)
                 views.setViewVisibility(R.id.widget_backdrop, View.VISIBLE)
             } else {
-                views.setViewVisibility(R.id.widget_backdrop, View.GONE)
+                views.setImageViewBitmap(R.id.widget_backdrop, renderIdleBackdropBitmap(isDark))
+                views.setViewVisibility(R.id.widget_backdrop, View.VISIBLE)
             }
 
-            val brandLabel = when {
-                !hasTrack -> "YONSOUND"
-                isPlaying -> "YONSOUND · LIVE"
-                else -> "YONSOUND"
-            }
-            views.setTextViewText(R.id.widget_brand_tag, brandLabel)
-            views.setViewVisibility(R.id.widget_brand_tag, View.VISIBLE)
+            views.setTextViewText(R.id.widget_brand_tag, if (snap.hasTrack && snap.isPlaying) "YONSOUND · LIVE" else "YONSOUND")
+            views.setTextColor(R.id.widget_brand_tag, brandColor)
 
             views.setTextViewText(
                 R.id.widget_title,
-                if (hasTrack && title.isNotBlank()) title else context.getString(R.string.app_name)
+                if (snap.hasTrack && snap.title.isNotBlank()) snap.title else context.getString(R.string.app_name)
             )
+            views.setTextColor(R.id.widget_title, titleColor)
+
             views.setTextViewText(
                 R.id.widget_artist,
-                if (hasTrack) artist else context.getString(R.string.widget_idle)
+                if (snap.hasTrack) snap.artist else context.getString(R.string.widget_idle)
             )
-            views.setViewVisibility(R.id.widget_artist, if (!hasTrack || artist.isNotBlank()) View.VISIBLE else View.GONE)
+            views.setTextColor(R.id.widget_artist, artistColor)
+            views.setViewVisibility(R.id.widget_artist, if (!snap.hasTrack || snap.artist.isNotBlank()) View.VISIBLE else View.GONE)
 
-            views.setImageViewResource(
+            // Play / Pause pill adapts contrast to Light vs Dark surface
+            views.setInt(
                 R.id.widget_btn_play,
-                if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
+                "setBackgroundResource",
+                if (useLightColors) R.drawable.widget_play_pill_bg_light else R.drawable.widget_play_pill_bg
             )
-            val playDescription = when {
-                !hasTrack -> R.string.widget_idle
-                isPlaying -> R.string.widget_pause
+            val playIcon = when {
+                useLightColors && snap.isPlaying -> R.drawable.ic_widget_pause_on_dark
+                useLightColors && !snap.isPlaying -> R.drawable.ic_widget_play_on_dark
+                snap.isPlaying -> R.drawable.ic_widget_pause
+                else -> R.drawable.ic_widget_play
+            }
+            views.setImageViewResource(R.id.widget_btn_play, playIcon)
+            views.setImageViewResource(
+                R.id.widget_btn_prev,
+                if (useLightColors) R.drawable.ic_widget_prev_ink else R.drawable.ic_widget_prev
+            )
+            views.setImageViewResource(
+                R.id.widget_btn_next,
+                if (useLightColors) R.drawable.ic_widget_next_ink else R.drawable.ic_widget_next
+            )
+
+            val playDesc = when {
+                !snap.hasTrack -> R.string.widget_idle
+                snap.isPlaying -> R.string.widget_pause
                 else -> R.string.widget_play
             }
-            views.setContentDescription(R.id.widget_btn_play, context.getString(playDescription))
+            views.setContentDescription(R.id.widget_btn_play, context.getString(playDesc))
 
             if (!isSquare) {
-                if (hasTrack && visuals != null) {
+                if (snap.hasTrack && visuals != null) {
                     views.setImageViewBitmap(
                         R.id.widget_vinyl_icon,
-                        if (isPlaying) visuals.sleevePlaying else visuals.sleevePaused
+                        if (snap.isPlaying) visuals.sleevePlaying else visuals.sleevePaused
                     )
                 } else {
                     views.setImageViewResource(R.id.widget_vinyl_icon, R.drawable.ic_widget_vinyl)
                 }
-                views.setViewVisibility(
-                    R.id.widget_vinyl_icon,
-                    if (!hasTrack || minWidthDp == 0 || minWidthDp >= 180) View.VISIBLE else View.GONE
-                )
             }
 
-            views.setViewVisibility(R.id.widget_btn_prev, if (hasTrack) View.VISIBLE else View.GONE)
-            views.setViewVisibility(R.id.widget_btn_next, if (hasTrack) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.widget_btn_prev, if (snap.hasTrack) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.widget_btn_next, if (snap.hasTrack) View.VISIBLE else View.GONE)
 
-            val openAppIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            }
-            val openPending = PendingIntent.getActivity(
-                context,
-                100,
-                openAppIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val openPending = openAppPendingIntent(context)
             views.setOnClickPendingIntent(R.id.widget_text_container, openPending)
             if (!isSquare) {
                 views.setOnClickPendingIntent(R.id.widget_vinyl_icon, openPending)
             }
 
             if (isLarge) {
-                views.setViewVisibility(R.id.widget_btn_like, if (hasTrack) View.VISIBLE else View.GONE)
-                views.setImageViewResource(
-                    R.id.widget_btn_like,
-                    if (isLiked) R.drawable.ic_widget_like_filled else R.drawable.ic_widget_like_outline
+                views.setInt(
+                    R.id.widget_controls_strip,
+                    "setBackgroundResource",
+                    if (useLightColors) R.drawable.widget_controls_glass_bg_light else R.drawable.widget_controls_glass_bg_dark
                 )
+                views.setImageViewResource(
+                    R.id.widget_btn_theme,
+                    if (useLightColors) R.drawable.ic_widget_theme_ink else R.drawable.ic_widget_theme_light
+                )
+                views.setOnClickPendingIntent(
+                    R.id.widget_btn_theme,
+                    broadcastActionPendingIntent(context, ACTION_CYCLE_THEME, 105)
+                )
+                views.setViewVisibility(R.id.widget_btn_like, if (snap.hasTrack) View.VISIBLE else View.GONE)
+                val likeIcon = when {
+                    snap.isLiked -> R.drawable.ic_widget_like_filled
+                    useLightColors -> R.drawable.ic_widget_like_outline_ink
+                    else -> R.drawable.ic_widget_like_outline
+                }
+                views.setImageViewResource(R.id.widget_btn_like, likeIcon)
                 views.setOnClickPendingIntent(
                     R.id.widget_btn_like,
                     broadcastActionPendingIntent(context, ACTION_TOGGLE_LIKE, 104)
                 )
             }
 
-            views.setOnClickPendingIntent(
-                R.id.widget_btn_prev,
-                broadcastActionPendingIntent(context, ACTION_PREV, 101)
-            )
+            if (isTall) {
+                views.setInt(
+                    R.id.widget_lyric_card,
+                    "setBackgroundResource",
+                    if (useLightColors) R.drawable.widget_controls_glass_bg_light else R.drawable.widget_controls_glass_bg_dark
+                )
+                views.setTextViewText(R.id.widget_lyric_prev, lyricTriple.prev)
+                views.setTextViewText(R.id.widget_lyric_current, lyricTriple.current)
+                views.setTextViewText(R.id.widget_lyric_next, lyricTriple.next)
+                views.setTextColor(R.id.widget_lyric_prev, dimLyricColor)
+                views.setTextColor(R.id.widget_lyric_current, titleColor)
+                views.setTextColor(R.id.widget_lyric_next, dimLyricColor)
+                views.setViewVisibility(R.id.widget_lyric_prev, if (lyricTriple.prev.isNotBlank()) View.VISIBLE else View.GONE)
+                views.setViewVisibility(R.id.widget_lyric_next, if (lyricTriple.next.isNotBlank()) View.VISIBLE else View.GONE)
+                views.setOnClickPendingIntent(R.id.widget_lyric_card, openPending)
+            }
+
+            views.setOnClickPendingIntent(R.id.widget_btn_prev, broadcastActionPendingIntent(context, ACTION_PREV, 101))
             views.setOnClickPendingIntent(
                 R.id.widget_btn_play,
-                if (hasTrack) broadcastActionPendingIntent(context, ACTION_PLAY_PAUSE, 102) else openPending
+                if (snap.hasTrack) broadcastActionPendingIntent(context, ACTION_PLAY_PAUSE, 102) else openPending
             )
-            views.setOnClickPendingIntent(
-                R.id.widget_btn_next,
-                broadcastActionPendingIntent(context, ACTION_NEXT, 103)
-            )
+            views.setOnClickPendingIntent(R.id.widget_btn_next, broadcastActionPendingIntent(context, ACTION_NEXT, 103))
 
-            manager.updateAppWidget(widgetId, views)
+            return views
+        }
+
+        private fun buildLyricsRemoteViews(
+            context: Context,
+            snap: WidgetSnapshot,
+            isDark: Boolean,
+            visuals: WidgetVisualBundle?,
+            lyricTriple: LyricTriple
+        ): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_yonsound_lyrics)
+            val useLight = !isDark
+            val titleColor = if (useLight) Color.parseColor("#152532") else Color.parseColor("#F6FAFE")
+            val artistColor = if (useLight) Color.parseColor("#4B6678") else Color.parseColor("#C4D8E7")
+            val brandColor = if (useLight) Color.parseColor("#3B6078") else Color.parseColor("#B5D4EA")
+            val dimLyricColor = if (useLight) Color.parseColor("#6A8396") else Color.parseColor("#8FAAC0")
+
+            val bgBmp = if (snap.hasTrack && visuals != null) {
+                if (isDark) visuals.darkBackdrop else visuals.lightBackdrop
+            } else {
+                renderIdleBackdropBitmap(isDark)
+            }
+            views.setImageViewBitmap(R.id.widget_backdrop, bgBmp)
+
+            if (snap.hasTrack && visuals != null) {
+                views.setImageViewBitmap(
+                    R.id.widget_vinyl_icon,
+                    if (snap.isPlaying) visuals.sleevePlaying else visuals.sleevePaused
+                )
+            } else {
+                views.setImageViewResource(R.id.widget_vinyl_icon, R.drawable.ic_widget_vinyl)
+            }
+
+            views.setTextViewText(
+                R.id.widget_title,
+                if (snap.hasTrack && snap.title.isNotBlank()) snap.title else context.getString(R.string.app_name)
+            )
+            views.setTextColor(R.id.widget_title, titleColor)
+            views.setTextViewText(
+                R.id.widget_artist,
+                if (snap.hasTrack) snap.artist else context.getString(R.string.widget_idle)
+            )
+            views.setTextColor(R.id.widget_artist, artistColor)
+            views.setTextColor(R.id.widget_brand_tag, brandColor)
+
+            views.setTextViewText(R.id.widget_lyric_prev, lyricTriple.prev)
+            views.setTextViewText(R.id.widget_lyric_current, lyricTriple.current)
+            views.setTextViewText(R.id.widget_lyric_next, lyricTriple.next)
+            views.setTextColor(R.id.widget_lyric_prev, dimLyricColor)
+            views.setTextColor(R.id.widget_lyric_current, titleColor)
+            views.setTextColor(R.id.widget_lyric_next, dimLyricColor)
+            views.setViewVisibility(R.id.widget_lyric_prev, if (lyricTriple.prev.isNotBlank()) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.widget_lyric_next, if (lyricTriple.next.isNotBlank()) View.VISIBLE else View.GONE)
+
+            views.setInt(
+                R.id.widget_btn_play,
+                "setBackgroundResource",
+                if (useLight) R.drawable.widget_play_pill_bg_light else R.drawable.widget_play_pill_bg
+            )
+            val playIcon = when {
+                useLight && snap.isPlaying -> R.drawable.ic_widget_pause_on_dark
+                useLight && !snap.isPlaying -> R.drawable.ic_widget_play_on_dark
+                snap.isPlaying -> R.drawable.ic_widget_pause
+                else -> R.drawable.ic_widget_play
+            }
+            views.setImageViewResource(R.id.widget_btn_play, playIcon)
+            views.setImageViewResource(
+                R.id.widget_btn_theme,
+                if (useLight) R.drawable.ic_widget_theme_ink else R.drawable.ic_widget_theme_light
+            )
+            views.setImageViewResource(
+                R.id.widget_btn_prev,
+                if (useLight) R.drawable.ic_widget_prev_ink else R.drawable.ic_widget_prev
+            )
+            views.setImageViewResource(
+                R.id.widget_btn_next,
+                if (useLight) R.drawable.ic_widget_next_ink else R.drawable.ic_widget_next
+            )
+            val likeIcon = when {
+                snap.isLiked -> R.drawable.ic_widget_like_filled
+                useLight -> R.drawable.ic_widget_like_outline_ink
+                else -> R.drawable.ic_widget_like_outline
+            }
+            views.setImageViewResource(R.id.widget_btn_like, likeIcon)
+            views.setViewVisibility(R.id.widget_btn_like, if (snap.hasTrack) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.widget_btn_prev, if (snap.hasTrack) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.widget_btn_next, if (snap.hasTrack) View.VISIBLE else View.GONE)
+
+            val openPending = openAppPendingIntent(context)
+            views.setOnClickPendingIntent(R.id.widget_text_container, openPending)
+            views.setOnClickPendingIntent(R.id.widget_vinyl_icon, openPending)
+            views.setOnClickPendingIntent(R.id.widget_lyric_stage, openPending)
+            views.setOnClickPendingIntent(R.id.widget_btn_theme, broadcastActionPendingIntent(context, ACTION_CYCLE_THEME, 105))
+            views.setOnClickPendingIntent(R.id.widget_btn_like, broadcastActionPendingIntent(context, ACTION_TOGGLE_LIKE, 104))
+            views.setOnClickPendingIntent(R.id.widget_btn_prev, broadcastActionPendingIntent(context, ACTION_PREV, 101))
+            views.setOnClickPendingIntent(
+                R.id.widget_btn_play,
+                if (snap.hasTrack) broadcastActionPendingIntent(context, ACTION_PLAY_PAUSE, 102) else openPending
+            )
+            views.setOnClickPendingIntent(R.id.widget_btn_next, broadcastActionPendingIntent(context, ACTION_NEXT, 103))
+
+            return views
+        }
+
+        private fun openAppPendingIntent(context: Context): PendingIntent {
+            val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            return PendingIntent.getActivity(
+                context,
+                100,
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         }
 
         private fun buildVisualBundle(squareArt: Bitmap): WidgetVisualBundle {
@@ -319,20 +653,26 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
             val darkRgb = palette?.darkMutedSwatch?.rgb
                 ?: palette?.darkVibrantSwatch?.rgb
                 ?: 0xFF122131.toInt()
+            val lightRgb = palette?.lightVibrantSwatch?.rgb
+                ?: palette?.lightMutedSwatch?.rgb
+                ?: primaryRgb
 
             return WidgetVisualBundle(
                 rawSquare = squareArt,
                 sleevePlaying = renderSleeveWithVinylBitmap(squareArt, showVinyl = true, accentRgb = primaryRgb),
                 sleevePaused = renderSleeveWithVinylBitmap(squareArt, showVinyl = false, accentRgb = primaryRgb),
-                adaptiveBackdrop = renderAdaptiveBackdropBitmap(primaryRgb, darkRgb)
+                darkBackdrop = renderAdaptiveBackdropBitmap(primaryRgb, darkRgb, isDark = true),
+                lightBackdrop = renderAdaptiveBackdropBitmap(lightRgb, primaryRgb, isDark = false)
             )
         }
 
-        /**
-         * Renders the signature YonSound square rounded album sleeve with a dark grooved vinyl disc
-         * peeking smoothly from behind the right edge when [showVinyl] is true.
-         * Compact 210x168 px footprint keeps RemoteViews memory well below Android 17 limits.
-         */
+        private fun renderIdleBackdropBitmap(isDark: Boolean): Bitmap =
+            if (isDark) {
+                renderAdaptiveBackdropBitmap(0xFF345773.toInt(), 0xFF101F2E.toInt(), isDark = true)
+            } else {
+                renderAdaptiveBackdropBitmap(0xFF9AC2DC.toInt(), 0xFF6B97B4.toInt(), isDark = false)
+            }
+
         private fun renderSleeveWithVinylBitmap(
             squareArt: Bitmap,
             showVinyl: Boolean,
@@ -351,7 +691,6 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
                 val discCx = left + sleeveSize - 10f
                 val discCy = h / 2f
 
-                // Outer glossy vinyl body
                 val vinylPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = RadialGradient(
                         discCx,
@@ -364,7 +703,6 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
                 }
                 canvas.drawCircle(discCx, discCy, discRadius, vinylPaint)
 
-                // Subtle concentric vinyl grooves
                 val groovePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
                     strokeWidth = 1.4f
@@ -373,13 +711,11 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
                 canvas.drawCircle(discCx, discCy, discRadius * 0.80f, groovePaint)
                 canvas.drawCircle(discCx, discCy, discRadius * 0.62f, groovePaint)
 
-                // Center label tinted with track accent
                 val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = blendRgb(accentRgb, 0xFF93BCD6.toInt(), 0.35f) }
                 canvas.drawCircle(discCx, discCy, 22f, labelPaint)
                 val spindlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0A131D.toInt() }
                 canvas.drawCircle(discCx, discCy, 7f, spindlePaint)
 
-                // Crisp rim highlight
                 val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
                     strokeWidth = 2f
@@ -388,7 +724,6 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
                 canvas.drawCircle(discCx, discCy, discRadius - 1f, rimPaint)
             }
 
-            // Rounded album sleeve on top
             val dstRect = RectF(left, top, left + sleeveSize, top + sleeveSize)
             val cornerRadius = sleeveSize * 0.19f
             canvas.save()
@@ -405,58 +740,55 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
             )
             canvas.restore()
 
-            // Specular sleeve outline
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 2.2f
                 color = Color.argb(90, 255, 255, 255)
             }
             canvas.drawRoundRect(dstRect, cornerRadius, cornerRadius, borderPaint)
-
             return out
         }
 
-        /**
-         * Renders a lightweight 320x160 adaptive ambient backdrop from the track's artwork palette.
-         */
-        private fun renderAdaptiveBackdropBitmap(primaryRgb: Int, darkRgb: Int): Bitmap {
+        private fun renderAdaptiveBackdropBitmap(primaryRgb: Int, secondaryRgb: Int, isDark: Boolean): Bitmap {
             val w = 320
             val h = 160
             val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
 
-            val startColor = blendRgb(primaryRgb, 0xFF152536.toInt(), 0.42f)
-            val midColor = blendRgb(darkRgb, 0xFF0E1B28.toInt(), 0.56f)
-            val endColor = blendRgb(darkRgb, 0xFF08101A.toInt(), 0.78f)
+            val colors = if (isDark) {
+                intArrayOf(
+                    blendRgb(primaryRgb, 0xFF152536.toInt(), 0.44f),
+                    blendRgb(secondaryRgb, 0xFF0E1B28.toInt(), 0.58f),
+                    blendRgb(secondaryRgb, 0xFF08101A.toInt(), 0.78f)
+                )
+            } else {
+                // Calm Porcelain luminous pastel wash for Light Mode widgets
+                intArrayOf(
+                    blendRgb(primaryRgb, 0xFFFAFDFF.toInt(), 0.76f),
+                    blendRgb(secondaryRgb, 0xFFF0F6FB.toInt(), 0.80f),
+                    blendRgb(secondaryRgb, 0xFFE4EFF7.toInt(), 0.76f)
+                )
+            }
 
             val gradPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
-                    0f,
-                    0f,
-                    w.toFloat(),
-                    h.toFloat(),
-                    intArrayOf(startColor, midColor, endColor),
-                    floatArrayOf(0f, 0.52f, 1f),
-                    Shader.TileMode.CLAMP
+                    0f, 0f, w.toFloat(), h.toFloat(),
+                    colors, floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
                 )
             }
             canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), gradPaint)
 
-            // Soft top-left artwork glow bloom
             val bloomColor = Color.argb(
-                92,
+                if (isDark) 88 else 56,
                 Color.red(primaryRgb),
                 Color.green(primaryRgb),
                 Color.blue(primaryRgb)
             )
             val bloomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = RadialGradient(
-                    w * 0.22f,
-                    h * 0.12f,
-                    w * 0.65f,
+                    w * 0.22f, h * 0.14f, w * 0.65f,
                     intArrayOf(bloomColor, Color.TRANSPARENT),
-                    floatArrayOf(0f, 1f),
-                    Shader.TileMode.CLAMP
+                    floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
                 )
             }
             canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bloomPaint)
@@ -645,44 +977,62 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
 }
 
 /**
- * Non-exported internal receiver handling widget playback controls and state-change broadcasts
- * from [YonsoundMediaService] so external apps cannot spoof widget state or media actions.
+ * Dedicated Live Synced Lyrics & Mini Player home screen widget (`YonSound Live Lyrics`).
+ * Supports offline `.lrc` / embedded FLAC/MP3/M4A lyrics and LRCLIB online lyrics,
+ * plus automatic Light/Dark theme sync and 1-tap theme toggle.
+ */
+class YonsoundLyricsWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
+        YonsoundWidgetProvider.refreshAllWidgets(context, goAsyncProvider = ::goAsync)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        YonsoundWidgetProvider.refreshAllWidgets(context, goAsyncProvider = ::goAsync)
+    }
+}
+
+/**
+ * Non-exported internal receiver handling widget playback controls, theme switching,
+ * and state-change broadcasts from [YonsoundMediaService].
  */
 class YonsoundWidgetActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             YonsoundWidgetProvider.ACTION_WIDGET_STATE_CHANGED -> {
-                val title = intent.getStringExtra("title").orEmpty()
-                val artist = intent.getStringExtra("artist").orEmpty()
-                val artworkUrl = intent.getStringExtra("artworkUrl").orEmpty()
-                val isPlaying = intent.getBooleanExtra("isPlaying", false)
-                val hasTrack = intent.getBooleanExtra("hasTrack", false)
-                val isLiked = intent.getBooleanExtra("isLiked", false)
-
+                val positionTickOnly = intent.getBooleanExtra("positionTickOnly", false)
                 context.getSharedPreferences(YonsoundWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
-                    .putString(YonsoundWidgetProvider.KEY_TITLE, title)
-                    .putString(YonsoundWidgetProvider.KEY_ARTIST, artist)
-                    .putString(YonsoundWidgetProvider.KEY_ARTWORK_URL, artworkUrl)
-                    .putBoolean(YonsoundWidgetProvider.KEY_IS_PLAYING, isPlaying)
-                    .putBoolean(YonsoundWidgetProvider.KEY_HAS_TRACK, hasTrack)
-                    .putBoolean(YonsoundWidgetProvider.KEY_IS_LIKED, isLiked)
+                    .putString(YonsoundWidgetProvider.KEY_TRACK_ID, intent.getStringExtra("trackId").orEmpty())
+                    .putString(YonsoundWidgetProvider.KEY_TITLE, intent.getStringExtra("title").orEmpty())
+                    .putString(YonsoundWidgetProvider.KEY_ARTIST, intent.getStringExtra("artist").orEmpty())
+                    .putString(YonsoundWidgetProvider.KEY_ALBUM, intent.getStringExtra("album").orEmpty())
+                    .putString(YonsoundWidgetProvider.KEY_ARTWORK_URL, intent.getStringExtra("artworkUrl").orEmpty())
+                    .putBoolean(YonsoundWidgetProvider.KEY_IS_PLAYING, intent.getBooleanExtra("isPlaying", false))
+                    .putBoolean(YonsoundWidgetProvider.KEY_HAS_TRACK, intent.getBooleanExtra("hasTrack", false))
+                    .putBoolean(YonsoundWidgetProvider.KEY_IS_LIKED, intent.getBooleanExtra("isLiked", false))
+                    .putLong(YonsoundWidgetProvider.KEY_POSITION_MS, intent.getLongExtra("positionMs", 0L))
+                    .putLong(YonsoundWidgetProvider.KEY_DURATION_MS, intent.getLongExtra("durationMs", 0L))
+                    .putString(YonsoundWidgetProvider.KEY_LOCAL_URI, intent.getStringExtra("localUri").orEmpty())
+                    .putString(YonsoundWidgetProvider.KEY_AUDIO_FORMAT, intent.getStringExtra("audioFormat").orEmpty())
                     .apply()
 
-                val manager = AppWidgetManager.getInstance(context)
-                val ids = manager.getAppWidgetIds(ComponentName(context, YonsoundWidgetProvider::class.java))
-                YonsoundWidgetProvider.refreshWidgets(
+                YonsoundWidgetProvider.refreshAllWidgets(
                     context = context,
-                    manager = manager,
-                    widgetIds = ids,
-                    title = title,
-                    artist = artist,
-                    artworkUrl = artworkUrl,
-                    isPlaying = isPlaying,
-                    hasTrack = hasTrack,
-                    isLiked = isLiked,
+                    positionTickOnly = positionTickOnly,
                     goAsyncProvider = ::goAsync
                 )
+            }
+            YonsoundWidgetProvider.ACTION_CYCLE_THEME -> {
+                YonsoundWidgetProvider.cycleWidgetThemeOverride(context)
             }
             YonsoundWidgetProvider.ACTION_PLAY_PAUSE,
             YonsoundWidgetProvider.ACTION_NEXT,

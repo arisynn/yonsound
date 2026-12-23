@@ -82,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yonsound.app.R
 import com.yonsound.app.ui.theme.DualStateIcon
+import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.PastelClickableSurface
 import com.yonsound.app.ui.theme.PressableDualStateIcon
@@ -679,7 +680,7 @@ internal fun SupportScreen(
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(14.dp + LocalBottomDockInset.current))
             }
         }
 

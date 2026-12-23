@@ -66,6 +66,21 @@ class LocalLyricsReaderTest {
         assertEquals("Baris polos satu\nBaris polos dua", parsed.text)
     }
 
+    @Test
+    fun `strips Enhanced LRC word timestamps and v1 speaker prefixes`() {
+        val enhanced = """
+            [00:03.319]<00:03.319><00:03.319>into <00:03.887><00:03.887>you, <00:04.735><00:04.986>I <00:05.269>can <00:05.519>barely <00:06.37>breathe<00:07.94>
+            [00:10.786]v1:<00:10.786>And <00:11.174><00:11.174>all <00:11.733>I <00:12.037>wanna <00:12.882>do <00:13.57><00:13.86>is <00:14.108>to <00:14.393>fall <00:14.809>in <00:15.292>deep<00:16.43>
+        """.trimIndent()
+        val parsed = LyricsClient.parseRawLyrics(enhanced)
+        assertNotNull(parsed)
+        assertEquals(2, parsed!!.lines.size)
+        assertEquals(3_319L, parsed.lines[0].startsAtMs)
+        assertEquals("into you, I can barely breathe", parsed.lines[0].text)
+        assertEquals(10_786L, parsed.lines[1].startsAtMs)
+        assertEquals("And all I wanna do is to fall in deep", parsed.lines[1].text)
+    }
+
     private fun buildMinimalFlacWithLyrics(lyrics: String): ByteArray {
         val out = ByteArrayOutputStream()
         out.write("fLaC".toByteArray(Charsets.US_ASCII))

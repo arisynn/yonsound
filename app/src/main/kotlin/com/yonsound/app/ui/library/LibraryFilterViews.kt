@@ -6,6 +6,7 @@ package com.yonsound.app.ui.library
 import com.yonsound.app.ui.components.CatalogMessage
 import com.yonsound.app.ui.components.GroupedGlassRowContainer
 import com.yonsound.app.ui.components.GroupedTrackRow
+import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.app.ui.components.LocalPlaylistAddMode
 import com.yonsound.app.ui.components.QuickInListFilterBar
 import com.yonsound.app.ui.components.TrackArtwork
@@ -165,7 +166,7 @@ internal fun LibraryPlaylistsFilterContent(
     val isSingleColumnList = !gridLayout && !layout.isExpandedWidth
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp + LocalBottomDockInset.current),
         verticalArrangement = Arrangement.spacedBy(if (isSingleColumnList && entries.isNotEmpty()) 0.dp else 10.dp)
     ) {
         if (entries.isEmpty()) {
@@ -383,7 +384,7 @@ internal fun LibraryFoldersFilterContent(
     val isSingleColumnList = !gridLayout && !layout.isExpandedWidth
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp + LocalBottomDockInset.current),
         verticalArrangement = Arrangement.spacedBy(if (isSingleColumnList && sortedFolders.isNotEmpty()) 0.dp else 10.dp)
     ) {
         if (sortedFolders.isEmpty()) {
@@ -523,7 +524,7 @@ internal fun LibraryArtistsFilterContent(
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp + LocalBottomDockInset.current),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (artists.isEmpty()) {
@@ -583,7 +584,7 @@ internal fun LibraryAlbumsFilterContent(
     val cols = layout.gridColumns
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp + LocalBottomDockInset.current),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (albums.isEmpty()) {
@@ -704,7 +705,7 @@ internal fun LibraryTrackListFilterContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp + LocalBottomDockInset.current),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             if (tracks.isEmpty()) {

@@ -1,5 +1,34 @@
 # Catatan rilis YonSound
 
+## [1.2.0](https://github.com/arisynn/yonsound/releases/tag/v1.2.0) · Android
+
+Rilis resmi **YonSound v1.2.0** (`versionCode 40`) — pembaruan antarmuka & mesin pemutar terbesar sejak `v1.1.0`, menghadirkan **Bottom Dock Morphing** dengan animasi piringan vinyl kontinu, **dukungan penuh Android 17 (HyperOS 4)**, **lirik offline `.lrc` & tertanam (FLAC/MP3/M4A)**, **mode offline instan**, **desain ulang widget adaptif Terang/Gelap + Live Lyrics**, serta rangkaian pembaruan keamanan, rute streaming, dan cadangan `.yonsound` yang jauh lebih ringkas.
+
+### Antarmuka, Navigasi & Animasi Baru
+
+- **Morphing Bottom Dock & Vinyl Kontinu**: bilah navigasi bawah baru dengan 2 tab utama (**Beranda** | **Pustaka**) + tombol bulat **Cari** di kanan yang menyusut mulus ke mode ringkas 1 baris saat menggulir, lengkap dengan *gesture* tahan/geser untuk memilih 3 tab tanpa memutus animasi sampul & piringan vinyl YonSound yang berputar.
+- **Tampilan Mode Terang *Calm Porcelain* & Scroll Tembus Dock**: gradasi adaptif sampul di Mini-Player kini mendukung Mode Terang pastel lembut dan Mode Gelap sinematik, dengan konten daftar lagu yang benar-benar mengalir halus di belakang dock mengambang tanpa garis potong.
+- **Kartu Tambah ke Playlist Mengembang ke Atas**: saat menambah lagu ke playlist, header setiap layar tetap bersih dan normal; kartu kontrol melayang tepat di atas Mini-Player ringkas dan dapat diketuk untuk mengembang ke atas menampilkan daftar lagu yang sudah masuk lengkap dengan tombol hapus cepat.
+- **Widget Layar Utama Baru (Adaptif Terang/Gelap & Ubah Ukuran Bebas)**:
+  - **YonSound Vinyl**: mendukung ubah ukuran bebas ke 4 tampilan (`4×1` kapsul tipis, `2×2` kotak sampul, `4×2` vinyl editorial dengan tombol **Suka**, dan `4×3+` vinyl + lirik tersinkronisasi langsung).
+  - **YonSound Live Lyrics**: widget khusus lirik tersinkronisasi real-time (mendukung lirik offline `.lrc`/tertanam maupun online).
+  - Keduanya otomatis mengikuti tema Terang/Gelap perangkat & pengaturan YonSound, dilengkapi tombol ganti tema langsung di widget (`Auto → Terang → Gelap`) serta pratinjau Day/Night yang rapi.
+- **Splash Screen 2,2× Lebih Cepat**: animasi pembuka kini selesai dalam ~1,6 detik dengan tempo audio pembuka yang selaras.
+- **Dialog Dukungan Pengembang yang Sopan**: muncul secara tidak mengganggu hanya setelah pemakaian rutin, dapat ditutup kapan saja, dan langsung membuka halaman Dukungan di dalam aplikasi.
+
+### Audio Lokal, Lirik Offline & Mode Offline
+
+- **Deteksi Lirik Offline (`.lrc` & Lirik Tertanam)**: otomatis membaca berkas `.lrc` pendamping satu folder maupun tag lirik tertanam di `.flac` (`VORBIS_COMMENT`), `.mp3` (ID3v2 `USLT`/`SYLT`), dan `.m4a` (`©lyr`), termasuk pembersihan format *Enhanced LRC* (`<mm:ss.xxx>` & prefix `v1:`/`bg:`) agar lirik tampil bersih dan sinkron 100% offline.
+- **Metadata FLAC & Sampul Lokal Persisten**: pembacaan metadata native FLAC (`STREAMINFO`, `VORBIS_COMMENT`, `PICTURE`) dengan penyimpanan sampul permanen di penyimpanan internal serta fallback *cover* folder, tampil tajam di Mini-Player, Layar Pemutar, notifikasi media, hingga Widget.
+- **Deteksi Offline Instan & Pil Sementara**: kegagalan koneksi langsung terdeteksi (*fail-fast*) tanpa menunggu *timeout* panjang atau merusak skor rute streaming, dengan pil status offline yang tampil sebentar (~3 detik) lalu menghilang otomatis.
+
+### Android 17, Streaming, Cadangan & Keamanan
+
+- **Dukungan Android 17 & HyperOS 4**: permintaan izin notifikasi media (`POST_NOTIFICATIONS`) secara eksplisit, kanal notifikasi pemutaran senyap yang tampil di layar kunci, serta pintasan pengaturan cepat jika notifikasi dinonaktifkan.
+- **Pemilih Jalur Streaming & SABR Anonim (Beta)**: sakelar opt-in **Jalur backup SABR (Beta)**, pembaruan pemilih rute reaktif (*Route Picker*), serta manajemen cache 3 kategori (`Audio`, `Sampul`, `Lainnya`) dengan batas cache audio terkonfigurasi (`Mati` / `50` / `150` / `300 MB`).
+- **Cadangan `.yonsound` GZIP & Lisensi Open Source**: kompresi GZIP (hemat ~80–90%), buka langsung dari File Manager, dan halaman **Lisensi Open Source** lengkap di *Pengaturan → Tentang*.
+- **Pengerasan Keamanan & Play Protect**: alur verifikasi *opt-in* aman, isolasi receiver broadcast widget (`exported="false"`), dan hardening WebView login.
+
 ## [1.2.0-beta2] · Android
 
 Pembaruan pra-rilis **YonSound v1.2.0-beta2** (`versionCode 37`) yang memoles seluruh temuan audit `v1.2.0-beta`, memperkenalkan jalur cadangan **SABR Anonim (Beta)**, alur verifikasi *opt-in* aman Google Play Protect, kompresi cadangan `.yonsound` GZIP + buka langsung dari File Manager, serta halaman **Lisensi Open Source** lengkap di aplikasi.

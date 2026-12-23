@@ -33,6 +33,9 @@ object LyricsClient {
     )
     private val punctuation = Regex("""[^\p{L}\p{N}]+""")
     private val timestamp = Regex("""\[(\d{1,4}):([0-5]\d)(?:[.:](\d{1,3}))?]""")
+    private val inlineWordTimestamp = Regex("""<\d{1,4}:[0-5]\d(?:[.:]\d{1,3})?>""")
+    private val speakerPrefix = Regex("""^(?:v\d+|bg|f|m|d)\s*:\s*""", RegexOption.IGNORE_CASE)
+    private val multiSpace = Regex("""\s{2,}""")
     private val offsetTag = Regex("""(?im)^\s*\[offset:\s*([+-]?\d{1,7})]""")
     private val metadataTagLine = Regex("""^\s*\[(?:ar|ti|al|au|by|length|offset|re|ve):[^]]*]\s*$""", RegexOption.IGNORE_CASE)
 
@@ -107,13 +110,20 @@ object LyricsClient {
         val offset = offsetTag.find(lrc)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         return lrc.lineSequence().flatMap { line ->
             val tags = timestamp.findAll(line).toList()
-            val text = tags.lastOrNull()?.let { line.substring(it.range.last + 1).trim() }.orEmpty()
+            val rawText = tags.lastOrNull()?.let { line.substring(it.range.last + 1) }.orEmpty()
+            val text = cleanLyricLineText(rawText)
             if (text.isEmpty()) emptySequence() else tags.asSequence().map { tag ->
                 val (_, minutes, seconds, fraction) = tag.groupValues
                 val ms = minutes.toLong() * 60_000 + seconds.toLong() * 1000 + fraction.padEnd(3, '0').toLong()
                 LyricLine((ms + offset).coerceAtLeast(0), text)
             }
         }.sortedBy { it.startsAtMs }.toList()
+    }
+
+    internal fun cleanLyricLineText(raw: String): String {
+        val withoutInlineTs = inlineWordTimestamp.replace(raw, " ")
+        val withoutSpeaker = speakerPrefix.replace(withoutInlineTs.trimStart(), "")
+        return multiSpace.replace(withoutSpeaker, " ").trim()
     }
 
     private fun normalize(text: String): String =

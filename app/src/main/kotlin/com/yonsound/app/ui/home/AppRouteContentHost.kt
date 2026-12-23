@@ -13,10 +13,13 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,6 +30,7 @@ import com.yonsound.app.share.publishSharedPlaylistSnapshot
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import coil.imageLoader
 import com.yonsound.app.YonsoundApplication
 import com.yonsound.app.YonsoundWidgetProvider
@@ -37,6 +41,7 @@ import com.yonsound.app.state.CatalogState
 import com.yonsound.app.state.PlayerViewModel
 import com.yonsound.app.state.SearchTab
 import com.yonsound.app.state.normalizeArtistKey
+import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.app.ui.detail.RedesignedAlbumDetailScreen
 import com.yonsound.app.ui.detail.RedesignedArtistDetailScreen
 import com.yonsound.app.ui.library.FolderDetailScreen
@@ -137,9 +142,20 @@ internal fun AppRouteContentHost(
 ) {
     val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
+    val layoutDirection = LocalLayoutDirection.current
+    val bottomDockInset = innerPadding.calculateBottomPadding()
 
     val tabState = rememberSaveableStateHolder()
-    Box(Modifier.fillMaxSize().padding(innerPadding)) {
+    CompositionLocalProvider(LocalBottomDockInset provides bottomDockInset) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(
+                    start = innerPadding.calculateStartPadding(layoutDirection),
+                    top = innerPadding.calculateTopPadding(),
+                    end = innerPadding.calculateEndPadding(layoutDirection)
+                )
+        ) {
         AnimatedContent(
             targetState = activeRoute,
             transitionSpec = {
@@ -417,6 +433,7 @@ internal fun AppRouteContentHost(
                 }
             }
         }
+    }
     }
 }
 

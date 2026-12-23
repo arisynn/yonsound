@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
                     }.getOrDefault(ThemeMode.AUTO),
                     onPersistThemeMode = { mode ->
                         prefs.edit().putString("theme_mode", mode.name).apply()
+                        YonsoundWidgetProvider.refreshAllWidgets(applicationContext)
                     },
                     initialFontPreference = runCatching {
                         FontPreference.valueOf(

@@ -20,15 +20,18 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,6 +82,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -108,6 +112,7 @@ internal data class PlaylistAddModeContext(
     val activePlaylistId: String? = null,
     val activePlaylistName: String = "",
     val activeTrackIds: Set<String> = emptySet(),
+    val activeTracks: List<TrackItem> = emptyList(),
     val trackCount: Int = 0,
     val onToggleTrack: (TrackItem) -> Unit = {},
     val onDone: () -> Unit = {}
@@ -116,6 +121,13 @@ internal data class PlaylistAddModeContext(
 }
 
 internal val LocalPlaylistAddMode = compositionLocalOf { PlaylistAddModeContext() }
+
+/**
+ * Ambient bottom dock inset provided by [AppRouteContentHost] so scrollable screens can
+ * let list items glide cleanly BEHIND the floating glass Bottom Dock while keeping the
+ * final item fully reachable above it.
+ */
+internal val LocalBottomDockInset = compositionLocalOf { 0.dp }
 
 /**
  * Optional ambient offline download lookup & actions (A.3) so [GroupedTrackRow] can
@@ -151,95 +163,255 @@ internal fun formatStorageBytes(bytes: Long): String {
 }
 
 /**
- * Temporary in-place header used across screens while Cross-Screen Add-to-Playlist Mode (A.14)
- * is active. Matches standard header height so [AnimatedContent] swaps with zero extra bar.
+ * Upward-expanding Liquid Glass card positioned directly above the locked compact Bottom Dock
+ * while Cross-Screen Add-to-Playlist Mode is active.
+ *
+ * Tapping the card header smoothly expands a scrollable list of songs currently in the target
+ * playlist upward inside the same glass card (with quick `×` removal), while keeping the bottom
+ * Mini-Player + tab orb intact underneath.
  */
 @Composable
-internal fun PlaylistAddModeHeader(
-    playlistName: String,
-    trackCount: Int,
-    onDone: () -> Unit,
+internal fun ExpandingPlaylistAddDockCard(
+    addMode: PlaylistAddModeContext,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (!addMode.isActive) return
     val strings = LocalYonsoundStrings.current
     val palette = rememberGlassPalette(emphasized = true)
+    val isDark = palette.isDark
     val doneInteraction = remember { MutableInteractionSource() }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "add_card_chevron"
+    )
+    val cardShape = RoundedCornerShape(25.dp)
+    val shadowColor = if (isDark) {
+        Color(0xFF040A12).copy(alpha = 0.46f)
+    } else {
+        Color(0xFF3E607A).copy(alpha = 0.18f)
+    }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = palette.fillBase,
-        border = BorderStroke(0.95.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        shape = cardShape,
+        color = palette.fillBase.copy(alpha = if (isDark) 0.94f else 0.95f),
+        border = BorderStroke(
+            width = 0.95.dp,
+            brush = Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = if (isDark) 0.20f else 0.96f),
+                0.5f to MaterialTheme.colorScheme.primary.copy(alpha = 0.32f),
+                1.0f to palette.borderColor.copy(alpha = 0.55f)
+            )
+        ),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .shadow(
+                elevation = if (expanded) 18.dp else 10.dp,
+                shape = cardShape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor
+            )
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
+                    expandFrom = Alignment.Bottom
+                ) + fadeIn(tween(200)),
+                exit = shrinkVertically(
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                    shrinkTowards = Alignment.Bottom
+                ) + fadeOut(tween(150))
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Subtle handle at top of expanded card
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(top = 9.dp, bottom = 5.dp)
+                            .width(34.dp)
+                            .height(3.5.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                    )
+                    if (addMode.activeTracks.isEmpty()) {
+                        Text(
+                            text = strings.t(
+                                "Belum ada lagu di \"${addMode.activePlaylistName}\". Ketuk tombol + pada lagu untuk menambahkan.",
+                                "No songs in \"${addMode.activePlaylistName}\" yet. Tap + on any song to add it."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 18.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(addMode.activeTracks, key = { it.id }) { track ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.55f else 0.65f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        TrackArtwork(
+                                            url = track.thumbnailUrl,
+                                            contentDescription = track.title,
+                                            modifier = Modifier.size(36.dp),
+                                            cornerRadius = 9.dp,
+                                            decodeSizePx = 128
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                        ) {
+                                            Text(
+                                                text = track.title,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = track.artist,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        val rmInteraction = remember { MutableInteractionSource() }
+                                        PastelClickableSurface(
+                                            onClick = { addMode.onToggleTrack(track) },
+                                            interactionSource = rmInteraction,
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            pressedScale = 0.88f,
+                                            hapticOnTap = true,
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = YonsoundIcons.Close,
+                                                contentDescription = strings.t("Hapus dari playlist", "Remove from playlist"),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(
+                        color = palette.borderColor.copy(alpha = 0.55f),
+                        thickness = 0.75.dp
+                    )
+                }
+            }
+
+            // Anchored bottom bar of the card (always visible at the bottom of the card)
+            Row(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpanded)
+                    .padding(start = 10.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = YonsoundIcons.PlaylistAdd,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
-            ) {
-                Text(
-                    text = strings.t("Menambah ke \"$playlistName\"", "Adding to \"$playlistName\""),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "· ${strings.songCount(trackCount)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            PastelClickableSurface(
-                onClick = onDone,
-                interactionSource = doneInteraction,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                pressedScale = 0.93f,
-                hapticOnTap = true
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = YonsoundIcons.CheckSolid,
+                        imageVector = YonsoundIcons.PlaylistAdd,
                         contentDescription = null,
-                        modifier = Modifier.size(14.dp)
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(17.dp)
                     )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
                     Text(
-                        text = strings.done,
-                        style = MaterialTheme.typography.labelMedium,
+                        text = strings.t(
+                            "Menambah ke \"${addMode.activePlaylistName}\"",
+                            "Adding to \"${addMode.activePlaylistName}\""
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "· ${strings.songCount(addMode.trackCount)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = YonsoundIcons.ChevronUp,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .rotate(chevronRotation)
+                        )
+                    }
+                }
+                PastelClickableSurface(
+                    onClick = addMode.onDone,
+                    interactionSource = doneInteraction,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    pressedScale = 0.93f,
+                    hapticOnTap = true
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = YonsoundIcons.CheckSolid,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = strings.done,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -824,7 +996,7 @@ internal fun DetailStickyCollapsibleHeader(
     var menuExpanded by remember { mutableStateOf(false) }
 
     val barBg by animateColorAsState(
-        targetValue = if (isScrolled || addMode.isActive) palette.fillBase.copy(alpha = 0.96f) else Color.Transparent,
+        targetValue = if (isScrolled) palette.fillBase.copy(alpha = 0.96f) else Color.Transparent,
         animationSpec = tween(220),
         label = "detail_sticky_bg"
     )
@@ -839,18 +1011,6 @@ internal fun DetailStickyCollapsibleHeader(
             .fillMaxWidth()
             .background(barBg)
     ) {
-        AnimatedContent(
-            targetState = addMode.isActive,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-            label = "detail_header_add_mode"
-        ) { inAddMode ->
-            if (inAddMode) {
-                PlaylistAddModeHeader(
-                    playlistName = addMode.activePlaylistName,
-                    trackCount = addMode.trackCount,
-                    onDone = addMode.onDone
-                )
-            } else {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -947,8 +1107,6 @@ internal fun DetailStickyCollapsibleHeader(
                         menuContent { menuExpanded = false }
                     }
                 }
-            }
-        }
             }
         }
         if (dividerAlpha > 0.01f) {

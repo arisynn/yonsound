@@ -8,4 +8,9 @@
     <string name="widget_pause">Pause</string>
     <string name="widget_next">Next song</string>
     <string name="widget_like">Like song</string>
+    <string name="widget_theme">Switch widget theme</string>
+    <string name="widget_vinyl_label">YonSound Vinyl</string>
+    <string name="widget_lyrics_label">YonSound Live Lyrics</string>
+    <string name="widget_lyrics_description">Aesthetic live synced lyrics &amp; mini player</string>
+    <string name="widget_lyrics_idle">Play a song to view live lyrics</string>
 </resources>

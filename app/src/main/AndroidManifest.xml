@@ -65,6 +65,7 @@
         </activity>
         <receiver
             android:name=".YonsoundWidgetProvider"
+            android:label="@string/widget_vinyl_label"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -74,10 +75,22 @@
                 android:resource="@xml/yonsound_widget_info" />
         </receiver>
         <receiver
+            android:name=".YonsoundLyricsWidgetProvider"
+            android:label="@string/widget_lyrics_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/yonsound_lyrics_widget_info" />
+        </receiver>
+        <receiver
             android:name=".YonsoundWidgetActionReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.yonsound.app.WIDGET_STATE_CHANGED" />
+                <action android:name="com.yonsound.app.WIDGET_CYCLE_THEME" />
                 <action android:name="com.yonsound.engine.WIDGET_PLAY_PAUSE" />
                 <action android:name="com.yonsound.engine.WIDGET_NEXT" />
                 <action android:name="com.yonsound.engine.WIDGET_PREV" />

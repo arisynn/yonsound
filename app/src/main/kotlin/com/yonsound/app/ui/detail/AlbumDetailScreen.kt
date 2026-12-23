@@ -5,6 +5,7 @@ import com.yonsound.app.ui.components.CatalogMessage
 import com.yonsound.app.ui.components.DetailStickyCollapsibleHeader
 import com.yonsound.app.ui.components.GroupedTrackRow
 import com.yonsound.app.ui.components.HeartToggleCircleButton
+import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.app.ui.components.TrackArtwork
 import com.yonsound.app.ui.player.CollapsibleMenuContainer
 import com.yonsound.app.ui.player.TrackInfoSheet
@@ -372,7 +373,7 @@ internal fun RedesignedAlbumDetailScreen(
         LazyColumn(
             state = listState,
             modifier = mod,
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 24.dp + LocalBottomDockInset.current),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (!layout.isTwoColumnDetail) {

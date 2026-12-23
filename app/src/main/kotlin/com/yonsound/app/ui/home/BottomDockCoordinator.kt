@@ -9,12 +9,21 @@ package com.yonsound.app.ui.home
 
 import android.os.SystemClock
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -41,7 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yonsound.app.state.AlbumCatalogState
 import com.yonsound.app.state.ArtistCatalogState
+import com.yonsound.app.ui.components.ExpandingPlaylistAddDockCard
 import com.yonsound.app.ui.components.MorphingYonsoundBottomDock
+import com.yonsound.app.ui.components.PlaylistAddModeContext
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.PressableDualStateIcon
 import com.yonsound.app.ui.theme.ProvideClampedFontScale
@@ -252,6 +263,9 @@ internal fun YonsoundBottomDockBar(
     sideNavigation: Boolean,
     currentTab: YonsoundTab,
     dockState: DockCollapseState,
+    addModeContext: PlaylistAddModeContext = PlaylistAddModeContext(),
+    addCardExpanded: Boolean = false,
+    onToggleAddCardExpanded: () -> Unit = {},
     onSelectTab: (YonsoundTab) -> Unit,
     onOpenPlayer: () -> Unit,
     onToggleLike: (TrackItem) -> Unit,
@@ -259,12 +273,25 @@ internal fun YonsoundBottomDockBar(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit
 ) {
-    if (hasTrack || !sideNavigation) {
+    if (hasTrack || !sideNavigation || addModeContext.isActive) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
         ) {
+            AnimatedVisibility(
+                visible = addModeContext.isActive,
+                enter = slideInVertically(spring(dampingRatio = 0.82f, stiffness = 360f)) { it / 2 } + fadeIn(tween(180)),
+                exit = slideOutVertically(tween(160)) { it / 2 } + fadeOut(tween(140))
+            ) {
+                ExpandingPlaylistAddDockCard(
+                    addMode = addModeContext,
+                    expanded = addCardExpanded,
+                    onToggleExpanded = onToggleAddCardExpanded,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 0.dp)
+                )
+            }
             MorphingYonsoundBottomDock(
                 playback = playback,
                 isResolving = isResolvingStream,
@@ -273,6 +300,7 @@ internal fun YonsoundBottomDockBar(
                 sideNavigation = sideNavigation,
                 currentTab = currentTab,
                 isCollapsed = dockState.dockCollapsed,
+                lockCompactMode = addModeContext.isActive,
                 onSelectTab = onSelectTab,
                 onExpandDock = dockState::expand,
                 onOpenPlayer = onOpenPlayer,

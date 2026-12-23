@@ -222,6 +222,7 @@ internal fun MorphingYonsoundBottomDock(
     sideNavigation: Boolean,
     currentTab: YonsoundTab,
     isCollapsed: Boolean,
+    lockCompactMode: Boolean = false,
     onSelectTab: (YonsoundTab) -> Unit,
     onExpandDock: () -> Unit,
     onOpenPlayer: () -> Unit,
@@ -235,7 +236,7 @@ internal fun MorphingYonsoundBottomDock(
     val animEnabled = remember { areSystemAnimatorsEnabled() }
     val density = LocalDensity.current
 
-    val effectiveCollapsed = !sideNavigation && hasTrack && isCollapsed
+    val effectiveCollapsed = !sideNavigation && hasTrack && (isCollapsed || lockCompactMode)
     var isPickerOpen by remember { mutableStateOf(false) }
     var hoveredTabIndex by remember { mutableIntStateOf(currentTab.ordinal) }
 
@@ -400,6 +401,7 @@ internal fun MorphingYonsoundBottomDock(
         if (!sideNavigation) {
             val latestCurrentTab by rememberUpdatedState(currentTab)
             val latestCollapsed by rememberUpdatedState(effectiveCollapsed)
+            val latestLockCompact by rememberUpdatedState(lockCompactMode)
             val latestOnSelectTab by rememberUpdatedState(onSelectTab)
             val latestOnExpandDock by rememberUpdatedState(onExpandDock)
             val pickerWidthPx = with(density) { pickerExpandedWidth.toPx() }
@@ -539,8 +541,10 @@ internal fun MorphingYonsoundBottomDock(
                                     latestOnSelectTab(chosenTab)
                                 }
                             } else if (!cancelled) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                latestOnExpandDock()
+                                if (!latestLockCompact) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestOnExpandDock()
+                                }
                             }
                         }
                     },

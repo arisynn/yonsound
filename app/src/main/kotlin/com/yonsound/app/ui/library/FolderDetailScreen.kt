@@ -3,6 +3,7 @@
 package com.yonsound.app.ui.library
 
 import androidx.activity.compose.BackHandler
+import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.engine.core.withArtworkSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -436,7 +437,7 @@ internal fun FolderDetailScreen(
 
         LazyColumn(
             modifier = mod,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp + LocalBottomDockInset.current),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             if (!layout.isTwoColumnDetail) {

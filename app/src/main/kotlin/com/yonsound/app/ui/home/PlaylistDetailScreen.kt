@@ -226,8 +226,8 @@ import kotlin.math.exp
 import com.yonsound.app.ui.components.CatalogMessage
 import com.yonsound.app.ui.components.GroupedGlassRowContainer
 import com.yonsound.app.ui.components.GroupedTrackRow
+import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.app.ui.components.LocalPlaylistAddMode
-import com.yonsound.app.ui.components.PlaylistAddModeHeader
 import com.yonsound.app.ui.components.QuickInListFilterBar
 import com.yonsound.app.ui.components.TextInputDialog
 import com.yonsound.app.ui.components.TrackArtwork
@@ -605,7 +605,12 @@ internal fun PlaylistDetailScreen(
 
         LazyColumn(
             modifier = mod,
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 8.dp,
+                bottom = 16.dp + LocalBottomDockInset.current
+            ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             if (!layout.isTwoColumnDetail) {
@@ -1007,18 +1012,6 @@ internal fun PlaylistDetailScreen(
     }
 
     CollapsibleMenuContainer(collapsed, onCollapsedChange = { collapsed = it }) {
-        AnimatedContent(
-            targetState = addMode.isActive,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-            label = "playlist_detail_add_mode_header"
-        ) { isAddMode ->
-            if (isAddMode) {
-                PlaylistAddModeHeader(
-                    playlistName = addMode.activePlaylistName,
-                    trackCount = addMode.trackCount,
-                    onDone = addMode.onDone
-                )
-            } else {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1218,8 +1211,6 @@ internal fun PlaylistDetailScreen(
                         }
                     }
                 }
-            }
-        }
 
         QuickInListFilterBar(
             visible = filterOpen,

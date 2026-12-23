@@ -6,6 +6,7 @@ package com.yonsound.app.ui.library
 import com.yonsound.app.ui.components.CatalogMessage
 import com.yonsound.app.ui.components.GroupedGlassRowContainer
 import com.yonsound.app.ui.components.GroupedTrackRow
+import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.app.ui.components.LocalPlaylistAddMode
 import com.yonsound.app.ui.components.QuickInListFilterBar
 import com.yonsound.app.ui.components.TrackArtwork
@@ -189,7 +190,7 @@ internal fun DownloadsLibraryView(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp + LocalBottomDockInset.current),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             if (offlineDownloads.entries.isEmpty()) {

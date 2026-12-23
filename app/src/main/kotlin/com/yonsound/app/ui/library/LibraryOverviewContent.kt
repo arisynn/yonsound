@@ -3,6 +3,7 @@ package com.yonsound.app.ui.library
 import com.yonsound.app.R
 import com.yonsound.engine.core.withArtworkSize
 import com.yonsound.app.ui.components.GroupedTrackRow
+import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.app.ui.components.formatStorageBytes
 import com.yonsound.app.ui.player.YonsoundLayoutSpec
 import com.yonsound.app.ui.theme.AnimatedDualStateIcon
@@ -145,7 +146,7 @@ internal fun LibraryOverviewContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp + LocalBottomDockInset.current),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 1. Compact 2-Column Shortcut Row: Suka/Liked + Rekap/Recap (adaptive proportional layout — never truncates!)

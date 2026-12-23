@@ -19,6 +19,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.app.ui.components.MediaNotificationStatusBanner
 import com.yonsound.app.ui.components.checkMediaNotificationStatus
 import com.yonsound.app.ui.components.hasRequestedMediaNotificationPermission
@@ -1340,7 +1341,7 @@ internal fun SettingsScreen(
                 checkingUpdate = checkingUpdate,
                 onCheckForUpdates = onCheckForUpdates
             )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(20.dp + LocalBottomDockInset.current))
         }
     }
 

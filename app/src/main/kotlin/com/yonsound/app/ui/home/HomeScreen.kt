@@ -228,8 +228,8 @@ import com.yonsound.app.ui.components.AlbumCardItem
 import com.yonsound.app.ui.components.GroupedTrackRow
 import com.yonsound.app.ui.components.TrackArtwork
 import com.yonsound.app.ui.player.CollapsibleMenuContainer
+import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.app.ui.components.LocalPlaylistAddMode
-import com.yonsound.app.ui.components.PlaylistAddModeHeader
 import com.yonsound.app.ui.player.SmartMixCard
 import com.yonsound.app.ui.player.YonsoundLayoutSpec
 import com.yonsound.app.ui.theme.ExploreLoadingSkeleton
@@ -563,18 +563,6 @@ internal fun HomeScreen(
         collapsed = collapsed,
         onCollapsedChange = { collapsed = it }
     ) {
-        AnimatedContent(
-            targetState = addMode.isActive,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-            label = "home_header_add_mode"
-        ) { inAddMode ->
-            if (inAddMode) {
-                PlaylistAddModeHeader(
-                    playlistName = addMode.activePlaylistName,
-                    trackCount = addMode.trackCount,
-                    onDone = addMode.onDone
-                )
-            } else {
                 // Header: YonSound Wordmark on left + round pastel Settings icon on top right (hidden when NavigationRail already shows Settings)
                 Row(
                     modifier = Modifier
@@ -686,13 +674,16 @@ internal fun HomeScreen(
                         }
                     }
                 }
-            }
-        }
 
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(
+                start = 20.dp,
+                end = 20.dp,
+                top = 8.dp,
+                bottom = 16.dp + LocalBottomDockInset.current
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 1. Pinned Playlists Quick Access (only shown when user pinned >= 1 playlist)

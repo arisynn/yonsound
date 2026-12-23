@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_text_primary">#F6FAFE</color>
+    <color name="widget_text_secondary">#C4D8E7</color>
+    <color name="widget_brand_tint">#A8CDE6</color>
+    <color name="widget_lyric_dim">#8BA5B9</color>
+    <color name="widget_pill_bg">#F4F9FD</color>
+    <color name="widget_pill_fg">#102030</color>
+</resources>

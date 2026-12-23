@@ -42,17 +42,35 @@
                 android:layout_weight="1"
                 android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/widget_brand_tag"
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:letterSpacing="0.1"
-                    android:maxLines="1"
-                    android:text="YONSOUND"
-                    android:textColor="#BBD7EB"
-                    android:textSize="9.5sp"
-                    android:textStyle="bold" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/widget_brand_tag"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:letterSpacing="0.1"
+                        android:maxLines="1"
+                        android:text="YONSOUND"
+                        android:textColor="@color/widget_brand_tint"
+                        android:textSize="9.5sp"
+                        android:textStyle="bold" />
+
+                    <ImageButton
+                        android:id="@+id/widget_btn_theme"
+                        android:layout_width="26dp"
+                        android:layout_height="26dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/widget_theme"
+                        android:padding="4dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_widget_theme_light" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/widget_title"
@@ -62,7 +80,7 @@
                     android:ellipsize="end"
                     android:maxLines="2"
                     android:text="@string/app_name"
-                    android:textColor="#F8FBFE"
+                    android:textColor="@color/widget_text_primary"
                     android:textSize="16sp"
                     android:textStyle="bold" />
 
@@ -74,12 +92,13 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="@string/widget_idle"
-                    android:textColor="#C8DCEB"
+                    android:textColor="@color/widget_text_secondary"
                     android:textSize="12.5sp" />
             </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/widget_controls_strip"
             android:layout_width="match_parent"
             android:layout_height="46dp"
             android:layout_marginTop="8dp"

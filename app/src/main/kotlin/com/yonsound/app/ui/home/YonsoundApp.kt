@@ -20,6 +20,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -710,6 +712,7 @@ internal fun YonsoundApp(
                 activePlaylistId = activeAddPlaylist.id,
                 activePlaylistName = activeAddPlaylist.title,
                 activeTrackIds = activeAddPlaylist.tracks.mapTo(HashSet()) { it.id },
+                activeTracks = activeAddPlaylist.tracks,
                 trackCount = activeAddPlaylist.tracks.size,
                 onToggleTrack = viewModel::toggleTrackInActivePlaylist,
                 onDone = {
@@ -728,6 +731,22 @@ internal fun YonsoundApp(
                     }
                 }
             )
+        }
+    }
+    var addCardExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(addModeContext.isActive) {
+        if (!addModeContext.isActive) addCardExpanded = false
+    }
+
+    // Transient Offline indicator pill: appears briefly (~3s) when connectivity drops, never sticks permanently
+    var showOfflinePill by remember { mutableStateOf(false) }
+    LaunchedEffect(flags.isOffline, uiState.showSplash) {
+        if (flags.isOffline && !uiState.showSplash) {
+            showOfflinePill = true
+            kotlinx.coroutines.delay(3_200L)
+            showOfflinePill = false
+        } else {
+            showOfflinePill = false
         }
     }
     val offlineDownloadContext = remember(offlineDownloads) {
@@ -831,6 +850,9 @@ internal fun YonsoundApp(
                             sideNavigation = sideNavigation,
                             currentTab = uiState.currentTab,
                             dockState = dockState,
+                            addModeContext = addModeContext,
+                            addCardExpanded = addCardExpanded,
+                            onToggleAddCardExpanded = { addCardExpanded = !addCardExpanded },
                             onSelectTab = selectTab,
                             onOpenPlayer = { uiState.showNowPlaying = true },
                             onToggleLike = viewModel::toggleLike,
@@ -840,82 +862,102 @@ internal fun YonsoundApp(
                         )
                     }
                 ) { innerPadding ->
-                    AppRouteContentHost(
-                        innerPadding = innerPadding,
-                        activeRoute = uiState.activeRoute(artistCatalog, albumCatalog),
-                        layout = layout,
-                        uiState = uiState,
-                        viewModel = viewModel,
-                        playback = playback,
-                        flags = flags,
-                        library = library,
-                        auth = auth,
-                        likedIds = likedIds,
-                        listeningHistory = listeningHistory,
-                        exploreListState = exploreListState,
-                        searchResultsListState = searchResultsListState,
-                        discoverListState = discoverListState,
-                        query = query,
-                        searchTab = searchTab,
-                        results = results,
-                        searchHistory = searchHistory,
-                        searchSuggestions = searchSuggestions,
-                        topResult = topResult,
-                        localFuzzyTracks = localFuzzyTracks,
-                        localAudio = localAudio,
-                        syncingPlaylistIds = syncingPlaylistIds,
-                        backupBusy = backupBusy,
-                        artistCatalog = artistCatalog,
-                        albumCatalog = albumCatalog,
-                        homeRecs = homeRecs,
-                        homeLoading = homeLoading,
-                        discoverFeed = discoverFeed,
-                        discoverLoading = discoverLoading,
-                        loadedCharts = loadedCharts,
-                        loadingChartId = loadingChartId,
-                        themeMode = themeMode,
-                        fontPreference = fontPreference,
-                        aodEnabled = aodEnabled,
-                        appLanguage = appLanguage,
-                        proxySettings = proxySettings,
-                        proxySettingsBusy = proxySettingsBusy,
-                        streamingSettings = streamingSettings,
-                        streamingMetrics = streamingMetrics,
-                        streamSourceHealth = streamSourceHealth,
-                        isRefreshingRoutes = isProbingStreamRoutes,
-                        offlineDownloads = offlineDownloads,
-                        cacheSizeBytes = cacheSizeBytes,
-                        cacheBreakdown = cacheBreakdown,
-                        openRewindStory = openRewindStory,
-                        onLaunchImportPlaylistFile = {
-                            importPlaylistFileLauncher.launch(PLAYLIST_IMPORT_MIME_TYPES)
-                        },
-                        onLaunchExportBackup = {
-                            val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-                            libraryExportBackupLauncher.launch("yonsound-backup-$stamp.yonsound")
-                        },
-                        onLaunchRestoreBackup = {
-                            libraryRestoreBackupLauncher.launch(
-                                arrayOf("application/octet-stream", "application/json", "*/*")
+                    Box(Modifier.fillMaxSize()) {
+                        AppRouteContentHost(
+                            innerPadding = innerPadding,
+                            activeRoute = uiState.activeRoute(artistCatalog, albumCatalog),
+                            layout = layout,
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            playback = playback,
+                            flags = flags,
+                            library = library,
+                            auth = auth,
+                            likedIds = likedIds,
+                            listeningHistory = listeningHistory,
+                            exploreListState = exploreListState,
+                            searchResultsListState = searchResultsListState,
+                            discoverListState = discoverListState,
+                            query = query,
+                            searchTab = searchTab,
+                            results = results,
+                            searchHistory = searchHistory,
+                            searchSuggestions = searchSuggestions,
+                            topResult = topResult,
+                            localFuzzyTracks = localFuzzyTracks,
+                            localAudio = localAudio,
+                            syncingPlaylistIds = syncingPlaylistIds,
+                            backupBusy = backupBusy,
+                            artistCatalog = artistCatalog,
+                            albumCatalog = albumCatalog,
+                            homeRecs = homeRecs,
+                            homeLoading = homeLoading,
+                            discoverFeed = discoverFeed,
+                            discoverLoading = discoverLoading,
+                            loadedCharts = loadedCharts,
+                            loadingChartId = loadingChartId,
+                            themeMode = themeMode,
+                            fontPreference = fontPreference,
+                            aodEnabled = aodEnabled,
+                            appLanguage = appLanguage,
+                            proxySettings = proxySettings,
+                            proxySettingsBusy = proxySettingsBusy,
+                            streamingSettings = streamingSettings,
+                            streamingMetrics = streamingMetrics,
+                            streamSourceHealth = streamSourceHealth,
+                            isRefreshingRoutes = isProbingStreamRoutes,
+                            offlineDownloads = offlineDownloads,
+                            cacheSizeBytes = cacheSizeBytes,
+                            cacheBreakdown = cacheBreakdown,
+                            openRewindStory = openRewindStory,
+                            onLaunchImportPlaylistFile = {
+                                importPlaylistFileLauncher.launch(PLAYLIST_IMPORT_MIME_TYPES)
+                            },
+                            onLaunchExportBackup = {
+                                val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                                libraryExportBackupLauncher.launch("yonsound-backup-$stamp.yonsound")
+                            },
+                            onLaunchRestoreBackup = {
+                                libraryRestoreBackupLauncher.launch(
+                                    arrayOf("application/octet-stream", "application/json", "*/*")
+                                )
+                            },
+                            onExportBackupToUri = handleExportBackupToUri,
+                            onRestoreBackupFromUri = handleRestoreBackupFromUri,
+                            sessionDisplayName = sessionDisplayName,
+                            onUpdateSessionDisplayName = viewModel::updateSessionDisplayName,
+                            isSessionActive = sesiState.isActive,
+                            sessionParticipantCount = sesiState.participants.size,
+                            onOpenSession = { showSesiSheet = true },
+                            checkingUpdate = checkingUpdate,
+                            onCheckForUpdates = onCheckForUpdates,
+                            initialSettingsAdvancedExpanded = openSettingsAdvanced
+                        )
+                        // Subtle dim dismiss backdrop behind the upward-expanding Add-to-Playlist card
+                        AnimatedVisibility(
+                            visible = addModeContext.isActive && addCardExpanded,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = if (isDark) 0.44f else 0.24f))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { addCardExpanded = false }
+                                    )
                             )
-                        },
-                        onExportBackupToUri = handleExportBackupToUri,
-                        onRestoreBackupFromUri = handleRestoreBackupFromUri,
-                        sessionDisplayName = sessionDisplayName,
-                        onUpdateSessionDisplayName = viewModel::updateSessionDisplayName,
-                        isSessionActive = sesiState.isActive,
-                        sessionParticipantCount = sesiState.participants.size,
-                        onOpenSession = { showSesiSheet = true },
-                        checkingUpdate = checkingUpdate,
-                        onCheckForUpdates = onCheckForUpdates,
-                        initialSettingsAdvancedExpanded = openSettingsAdvanced
-                    )
+                        }
+                    }
                 }
             }
 
-            // Non-intrusive top "Offline" indicator pill when connectivity is lost
+            // Transient top "Offline" pill (auto-hides after ~3s or on tap, never stays permanently)
             AnimatedVisibility(
-                visible = flags.isOffline && !uiState.showSplash,
+                visible = showOfflinePill && !uiState.showSplash,
                 enter = slideInVertically { -it } + fadeIn(),
                 exit = slideOutVertically { -it } + fadeOut(),
                 modifier = Modifier
@@ -928,7 +970,12 @@ internal fun YonsoundApp(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f),
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                    shadowElevation = 6.dp
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showOfflinePill = false }
+                    )
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),

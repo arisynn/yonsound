@@ -7,9 +7,9 @@ import com.yonsound.app.ui.components.AlbumCardItem
 import com.yonsound.app.ui.components.CatalogMessage
 import com.yonsound.app.ui.components.CatalogSectionTitle
 import com.yonsound.app.ui.components.GroupedTrackRow
+import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.app.ui.components.LocalPlaylistAddMode
 import com.yonsound.app.ui.components.PagerDotIndicator
-import com.yonsound.app.ui.components.PlaylistAddModeHeader
 import com.yonsound.app.ui.player.CollapsibleMenuContainer
 import com.yonsound.app.ui.player.SmartMixCard
 import com.yonsound.app.ui.player.TrackInfoSheet
@@ -304,18 +304,6 @@ internal fun SearchDiscoverScreen(
         collapsed = collapsed,
         onCollapsedChange = { collapsed = it }
     ) {
-        AnimatedContent(
-            targetState = addMode.isActive,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-            label = "search_header_add_mode"
-        ) { inAddMode ->
-            if (inAddMode) {
-                PlaylistAddModeHeader(
-                    playlistName = addMode.activePlaylistName,
-                    trackCount = addMode.trackCount,
-                    onDone = addMode.onDone
-                )
-            } else {
                 // Header "Cari" + Refresh button in discovery mode
                 Row(
                     modifier = Modifier
@@ -355,8 +343,6 @@ internal fun SearchDiscoverScreen(
                         }
                     }
                 }
-            }
-        }
 
         // Full CircleShape Capsule Search Bar
         Row(
@@ -504,7 +490,12 @@ internal fun SearchDiscoverScreen(
                 LazyColumn(
                     state = discoverListState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = 8.dp,
+                        bottom = 16.dp + LocalBottomDockInset.current
+                    ),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     if (!hasDiscoverContent && discoverLoading) {
@@ -777,7 +768,12 @@ internal fun SearchDiscoverScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = 6.dp,
+                        bottom = 16.dp + LocalBottomDockInset.current
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // Iconed Category Chip Pills + Compact Sort Control

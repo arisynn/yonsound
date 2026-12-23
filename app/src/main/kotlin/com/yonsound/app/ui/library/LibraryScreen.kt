@@ -2,7 +2,6 @@ package com.yonsound.app.ui.library
 
 import com.yonsound.app.state.normalizeArtistKey
 import com.yonsound.app.ui.components.LocalPlaylistAddMode
-import com.yonsound.app.ui.components.PlaylistAddModeHeader
 import com.yonsound.app.ui.components.TextInputDialog
 import com.yonsound.app.ui.home.extractPrimaryArtistName
 import com.yonsound.app.ui.player.CollapsibleMenuContainer
@@ -461,19 +460,6 @@ internal fun MinimalLibraryScreen(
         collapsed = collapsed,
         onCollapsedChange = { collapsed = it }
     ) {
-        // Uniform compact header (seamlessly morphs into PlaylistAddModeHeader when A.14 Add Mode is active)
-        AnimatedContent(
-            targetState = addMode.isActive,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-            label = "library_header_add_mode"
-        ) { isAddMode ->
-            if (isAddMode) {
-                PlaylistAddModeHeader(
-                    playlistName = addMode.activePlaylistName,
-                    trackCount = addMode.trackCount,
-                    onDone = addMode.onDone
-                )
-            } else {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -694,8 +680,6 @@ internal fun MinimalLibraryScreen(
                         }
                     }
                 }
-            }
-        }
 
         // Quick Filter Chips (Blue Mist capsules; Folder & Downloads chips appear automatically when non-empty)
         LazyRow(
