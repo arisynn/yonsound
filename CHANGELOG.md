@@ -2,32 +2,38 @@
 
 ## [1.2.0](https://github.com/arisynn/yonsound/releases/tag/v1.2.0) · Android
 
-Rilis resmi **YonSound v1.2.0** (`versionCode 40`) — pembaruan antarmuka & mesin pemutar terbesar sejak `v1.1.0`, menghadirkan **Bottom Dock Morphing** dengan animasi piringan vinyl kontinu, **dukungan penuh Android 17 (HyperOS 4)**, **lirik offline `.lrc` & tertanam (FLAC/MP3/M4A)**, **mode offline instan**, **desain ulang widget adaptif Terang/Gelap + Live Lyrics**, serta rangkaian pembaruan keamanan, rute streaming, dan cadangan `.yonsound` yang jauh lebih ringkas.
+Pembaruan besar **YonSound v1.2.0** — **sangat disarankan segera memperbarui!** Dibanding versi resmi sebelumnya (`v1.1.2`), pembaruan ini jauh lebih hemat kuota internet (**hemat ~40–65%**), membawa tampilan navigasi bawah dan widget layar utama yang sepenuhnya baru, lirik otomatis untuk musik lokal, serta pemutaran yang makin stabil.
 
-### Antarmuka, Navigasi & Animasi Baru
+### Hemat Kuota Internet hingga 40–65%
 
-- **Morphing Bottom Dock & Vinyl Kontinu**: bilah navigasi bawah baru dengan 2 tab utama (**Beranda** | **Pustaka**) + tombol bulat **Cari** di kanan yang menyusut mulus ke mode ringkas 1 baris saat menggulir, lengkap dengan *gesture* tahan/geser untuk memilih 3 tab tanpa memutus animasi sampul & piringan vinyl YonSound yang berputar.
-- **Tampilan Mode Terang *Calm Porcelain* & Scroll Tembus Dock**: gradasi adaptif sampul di Mini-Player kini mendukung Mode Terang pastel lembut dan Mode Gelap sinematik, dengan konten daftar lagu yang benar-benar mengalir halus di belakang dock mengambang tanpa garis potong.
-- **Kartu Tambah ke Playlist Mengembang ke Atas**: saat menambah lagu ke playlist, header setiap layar tetap bersih dan normal; kartu kontrol melayang tepat di atas Mini-Player ringkas dan dapat diketuk untuk mengembang ke atas menampilkan daftar lagu yang sudah masuk lengkap dengan tombol hapus cepat.
-- **Widget Layar Utama Baru (Adaptif Terang/Gelap & Ubah Ukuran Bebas)**:
-  - **YonSound Vinyl**: mendukung ubah ukuran bebas ke 4 tampilan (`4×1` kapsul tipis, `2×2` kotak sampul, `4×2` vinyl editorial dengan tombol **Suka**, dan `4×3+` vinyl + lirik tersinkronisasi langsung).
-  - **YonSound Live Lyrics**: widget khusus lirik tersinkronisasi real-time (mendukung lirik offline `.lrc`/tertanam maupun online).
-  - Keduanya otomatis mengikuti tema Terang/Gelap perangkat & pengaturan YonSound, dilengkapi tombol ganti tema langsung di widget (`Auto → Terang → Gelap`) serta pratinjau Day/Night yang rapi.
-- **Splash Screen 2,2× Lebih Cepat**: animasi pembuka kini selesai dalam ~1,6 detik dengan tempo audio pembuka yang selaras.
-- **Dialog Dukungan Pengembang yang Sopan**: muncul secara tidak mengganggu hanya setelah pemakaian rutin, dapat ditutup kapan saja, dan langsung membuka halaman Dukungan di dalam aplikasi.
+- **Jauh Lebih Hemat Kuota**: pemakaian data saat memutar musik dipangkas **40–65% lebih hemat** dibanding versi sebelumnya.
+- **Putar Ulang Lagu Tanpa Boros Kuota**: lagu yang baru diputar disimpan otomatis di *cache* sementara (batasnya bisa kamu atur di Pengaturan: `Mati`, `50 MB`, `150 MB`, atau `300 MB`), jadi memutar ulang lagu atau menggeser detik ke belakang tidak perlu mengunduh ulang.
+- **Lebih Cerdas Saat *Skip* & Buka Halaman**: YonSound tidak lagi mengunduh kualitas gambar atau *buffer* berlebihan saat kamu sering ganti lagu atau menjelajahi katalog, dan kini kamu bisa membersihkan *cache* per kategori (`Audio`, `Sampul`, `Lainnya`) dengan rapi di Pengaturan.
 
-### Audio Lokal, Lirik Offline & Mode Offline
+### Tampilan, Navigasi & Animasi Baru
 
-- **Deteksi Lirik Offline (`.lrc` & Lirik Tertanam)**: otomatis membaca berkas `.lrc` pendamping satu folder maupun tag lirik tertanam di `.flac` (`VORBIS_COMMENT`), `.mp3` (ID3v2 `USLT`/`SYLT`), dan `.m4a` (`©lyr`), termasuk pembersihan format *Enhanced LRC* (`<mm:ss.xxx>` & prefix `v1:`/`bg:`) agar lirik tampil bersih dan sinkron 100% offline.
-- **Metadata FLAC & Sampul Lokal Persisten**: pembacaan metadata native FLAC (`STREAMINFO`, `VORBIS_COMMENT`, `PICTURE`) dengan penyimpanan sampul permanen di penyimpanan internal serta fallback *cover* folder, tampil tajam di Mini-Player, Layar Pemutar, notifikasi media, hingga Widget.
-- **Deteksi Offline Instan & Pil Sementara**: kegagalan koneksi langsung terdeteksi (*fail-fast*) tanpa menunggu *timeout* panjang atau merusak skor rute streaming, dengan pil status offline yang tampil sebentar (~3 detik) lalu menghilang otomatis.
+- **Navigasi Bawah Baru & Piringan Vinyl Mulus**: bilah bawah kini tampil lebih lega dengan 2 tab utama (**Beranda** & **Pustaka**) plus tombol bulat **Cari** di kanan, dan otomatis menyusut ringkas saat menggulir layar tanpa memutus putaran piringan vinyl Mini-Player. Tahan dan geser tombol kanan untuk berpindah menu dengan cepat.
+- **Mode Terang Lebih Lembut & Layar Lebih Luas**: warna Mini-Player kini konsisten dengan tema **Blue Mist** yang lembut baik di Mode Terang maupun Mode Gelap, daftar lagu mengalir mulus di belakang bilah bawah, dan tombol **Suka** tersedia langsung di Mini-Player.
+- **Tambah Lagu ke Playlist Lebih Nyaman**: saat menambah lagu ke playlist, bagian atas layar tetap bersih seperti biasa; panel tambah lagu kini berada di bawah dan bisa diketuk untuk langsung melihat atau menghapus lagu yang sudah kamu pilih.
+- **Layar Pembuka Lebih Cepat**: animasi pembuka kini lebih dari 2× lebih singkat sehingga kamu bisa langsung mendengar musik tanpa menunggu lama.
 
-### Android 17, Streaming, Cadangan & Keamanan
+### Widget Layar Utama Baru (Bisa Ubah Ukuran & Ada Lirik!)
 
-- **Dukungan Android 17 & HyperOS 4**: permintaan izin notifikasi media (`POST_NOTIFICATIONS`) secara eksplisit, kanal notifikasi pemutaran senyap yang tampil di layar kunci, serta pintasan pengaturan cepat jika notifikasi dinonaktifkan.
-- **Pemilih Jalur Streaming & SABR Anonim (Beta)**: sakelar opt-in **Jalur backup SABR (Beta)**, pembaruan pemilih rute reaktif (*Route Picker*), serta manajemen cache 3 kategori (`Audio`, `Sampul`, `Lainnya`) dengan batas cache audio terkonfigurasi (`Mati` / `50` / `150` / `300 MB`).
-- **Cadangan `.yonsound` GZIP & Lisensi Open Source**: kompresi GZIP (hemat ~80–90%), buka langsung dari File Manager, dan halaman **Lisensi Open Source** lengkap di *Pengaturan → Tentang*.
-- **Pengerasan Keamanan & Play Protect**: alur verifikasi *opt-in* aman, isolasi receiver broadcast widget (`exported="false"`), dan hardening WebView login.
+- **Widget YonSound Vinyl**: bisa diubah ukurannya bebas sesuai selera — mulai dari bentuk tipis ringkas, kotak sampul album, pemutar lengkap dengan tombol **Suka**, sampai ukuran besar yang otomatis menampilkan **lirik lagu langsung**.
+- **Widget YonSound Live Lyrics**: widget khusus yang menampilkan lirik berjalan langsung di layar utama lengkap dengan tombol putar cepat.
+- **Otomatis Terang/Gelap + Tombol Ganti Tema**: widget otomatis mengikuti tema HP atau Pengaturan YonSound, dan kamu juga bisa mengganti tema Terang/Gelap langsung dari tombol di widget.
+
+### Musik Lokal, Lirik Offline & Mode Offline
+
+- **Lirik Otomatis untuk Musik Lokal**: YonSound kini bisa membaca lirik offline dari file `.lrc` di folder yang sama maupun lirik yang tersimpan di dalam file lagu (`.flac`, `.mp3`, `.m4a`) dengan tampilan teks yang bersih dan sinkron.
+- **Sampul & Info Lagu FLAC Lebih Akurat**: membaca judul, artis, album, dan gambar sampul lagu lokal (termasuk FLAC) secara langsung, serta otomatis memakai gambar sampul folder bila tersedia.
+- **Mode Offline Lebih Responsif**: saat tidak ada internet, YonSound langsung mengenalinya tanpa menunggu lama, dan penanda status *Offline* di atas layar otomatis menghilang setelah beberapa detik agar tidak mengganggu.
+
+### Pemutaran Lebih Stabil, Cadangan Lebih Ringkas & Android 17
+
+- **Pilihan Jalur Pemutaran Lebih Lengkap**: ketuk **Ganti jalur** di Info Lagu untuk melihat jalur yang sedang sehat (hijau/kuning/merah), menyegarkan jalur, atau berpindah jalur langsung tanpa mengulang lagu dari awal. Tersedia juga jalur cadangan tambahan di Pengaturan bila dibutuhkan.
+- **Cadangan `.yonsound` 80–90% Lebih Kecil**: ukuran berkas cadangan pustaka jauh lebih ringkas dan sekarang bisa langsung diketuk dari pengelola file untuk memulihkan data (tetap kompatibel dengan cadangan lama).
+- **Siap untuk Android 17 & Login Lebih Nyaman**: dukungan penuh notifikasi pemutar musik di Android 17 / HyperOS terbaru, masuk akun Google kini menampilkan nama HP aslimu, serta tambahan halaman informasi lisensi di *Pengaturan → Tentang*.
 
 ## [1.2.0-beta2] · Android
 

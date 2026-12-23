@@ -5,7 +5,6 @@
 
 package com.yonsound.app.ui.components
 
-import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -71,12 +70,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -91,10 +88,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import androidx.palette.graphics.Palette
-import coil.imageLoader
-import coil.request.ImageRequest
-import coil.request.SuccessResult
 import com.yonsound.app.R
 import com.yonsound.app.ui.home.YonsoundTab
 import com.yonsound.app.ui.player.AnimatedEqualizerBars
@@ -112,10 +105,8 @@ import com.yonsound.app.ui.theme.rememberGlassPalette
 import com.yonsound.engine.api.PlaybackState
 import com.yonsound.engine.api.PlaybackStatus
 import com.yonsound.engine.api.TrackItem
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.exp
 
@@ -126,80 +117,27 @@ private data class MiniPlayerPalette(
     val progressTint: Color
 )
 
-private val DefaultDarkMiniPalette = MiniPlayerPalette(
-    start = Color(0xFF476C88),
-    mid = Color(0xFF264057),
-    end = Color(0xFF132232),
+private val BlueMistDarkMiniPalette = MiniPlayerPalette(
+    start = Color(0xFF28435C),
+    mid = Color(0xFF1D3246),
+    end = Color(0xFF142434),
     progressTint = Color(0xFF93BCD6)
 )
 
-private val DefaultLightMiniPalette = MiniPlayerPalette(
+private val BlueMistLightMiniPalette = MiniPlayerPalette(
     start = Color(0xFFF6FAFD),
     mid = Color(0xFFECF4FA),
-    end = Color(0xFFE3EEF7),
-    progressTint = Color(0xFF5D8AA8)
+    end = Color(0xFFE1EEF7),
+    progressTint = Color(0xFF47687C)
 )
 
 @Composable
-private fun rememberAdaptiveMiniPalette(artworkUrl: String?, isDark: Boolean): MiniPlayerPalette {
-    val context = LocalContext.current
-    val fallback = if (isDark) DefaultDarkMiniPalette else DefaultLightMiniPalette
-    var target by remember(isDark) { mutableStateOf(fallback) }
-
-    LaunchedEffect(artworkUrl, isDark) {
-        if (artworkUrl.isNullOrBlank()) {
-            target = fallback
-            return@LaunchedEffect
-        }
-        val extracted = withContext(Dispatchers.IO) {
-            runCatching {
-                val request = ImageRequest.Builder(context)
-                    .data(artworkUrl)
-                    .size(64)
-                    .allowHardware(false)
-                    .build()
-                val result = context.imageLoader.execute(request) as? SuccessResult ?: return@runCatching null
-                val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
-                val palette = Palette.from(bitmap).maximumColorCount(12).generate()
-                val primarySwatch = palette.vibrantSwatch
-                    ?: palette.mutedSwatch
-                    ?: palette.dominantSwatch
-                    ?: return@runCatching null
-                val darkSwatch = palette.darkMutedSwatch
-                    ?: palette.darkVibrantSwatch
-                    ?: primarySwatch
-                val lightSwatch = palette.lightVibrantSwatch
-                    ?: palette.lightMutedSwatch
-                    ?: primarySwatch
-                val base = Color(primarySwatch.rgb)
-                val dark = Color(darkSwatch.rgb)
-                val light = Color(lightSwatch.rgb)
-
-                if (isDark) {
-                    MiniPlayerPalette(
-                        start = lerpColor(base, Color(0xFF1F3448), 0.14f),
-                        mid = lerpColor(dark, Color(0xFF122030), 0.28f),
-                        end = lerpColor(dark, Color(0xFF0A121C), 0.58f),
-                        progressTint = lerpColor(base, Color.White, 0.25f)
-                    )
-                } else {
-                    // Calm Porcelain frosted pastel artwork wash so Light Mode stays bright & harmonious
-                    MiniPlayerPalette(
-                        start = lerpColor(light, Color(0xFFFAFDFF), 0.72f),
-                        mid = lerpColor(base, Color(0xFFF1F7FB), 0.78f),
-                        end = lerpColor(base, Color(0xFFE8F1F8), 0.74f),
-                        progressTint = lerpColor(base, Color(0xFF3E6884), 0.28f)
-                    )
-                }
-            }.getOrNull()
-        }
-        target = extracted ?: fallback
-    }
-
-    val animStart by animateColorAsState(target.start, tween(360), label = "mini_grad_start")
-    val animMid by animateColorAsState(target.mid, tween(360), label = "mini_grad_mid")
-    val animEnd by animateColorAsState(target.end, tween(360), label = "mini_grad_end")
-    val animTint by animateColorAsState(target.progressTint, tween(360), label = "mini_prog_tint")
+private fun rememberBlueMistMiniPalette(isDark: Boolean): MiniPlayerPalette {
+    val target = if (isDark) BlueMistDarkMiniPalette else BlueMistLightMiniPalette
+    val animStart by animateColorAsState(target.start, tween(280), label = "mini_grad_start")
+    val animMid by animateColorAsState(target.mid, tween(280), label = "mini_grad_mid")
+    val animEnd by animateColorAsState(target.end, tween(280), label = "mini_grad_end")
+    val animTint by animateColorAsState(target.progressTint, tween(280), label = "mini_prog_tint")
     return MiniPlayerPalette(animStart, animMid, animEnd, animTint)
 }
 
@@ -868,12 +806,12 @@ private fun MorphingMiniPlayerCapsule(
     var miniNavForward by remember { mutableStateOf(true) }
 
     val isDarkTheme = MaterialTheme.colorScheme.background.isDarkSurface()
-    val palette = rememberAdaptiveMiniPalette(track.thumbnailUrl, isDark = isDarkTheme)
-    val titleColor = if (isDarkTheme) Color(0xFFF6FAFE) else Color(0xFF152532)
-    val artistColor = if (isDarkTheme) Color.White.copy(alpha = 0.80f) else Color(0xFF476072)
-    val iconNeutralColor = if (isDarkTheme) Color.White else Color(0xFF1E3647)
-    val playBtnBgColor = if (isDarkTheme) Color.White else Color(0xFF1E3647)
-    val playBtnFgColor = if (isDarkTheme) Color(0xFF0E1722) else Color(0xFFF7FBFE)
+    val palette = rememberBlueMistMiniPalette(isDark = isDarkTheme)
+    val titleColor = if (isDarkTheme) Color(0xFFEEF5FA) else Color(0xFF162633)
+    val artistColor = if (isDarkTheme) Color(0xFF9FB8CB) else Color(0xFF526B7C)
+    val iconNeutralColor = if (isDarkTheme) Color(0xFFEEF5FA) else Color(0xFF1D3546)
+    val playBtnBgColor = if (isDarkTheme) Color(0xFFEEF5FA) else Color(0xFF47687C)
+    val playBtnFgColor = if (isDarkTheme) Color(0xFF0E1722) else Color.White
     val likedHeartColor = if (isDarkTheme) Color(0xFFFF8A9B) else Color(0xFFE04F6A)
 
     val effectiveDurationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs.coerceAtLeast(0L)
@@ -977,15 +915,15 @@ private fun MorphingMiniPlayerCapsule(
                 width = 0.95.dp,
                 brush = if (isDarkTheme) {
                     Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.24f),
-                        0.5f to Color.White.copy(alpha = 0.08f),
-                        1.0f to Color.Black.copy(alpha = 0.18f)
+                        0.0f to Color(0xFF3E5E7A).copy(alpha = 0.80f),
+                        0.5f to Color(0xFF2B4158).copy(alpha = 0.65f),
+                        1.0f to Color(0xFF1F3346).copy(alpha = 0.55f)
                     )
                 } else {
                     Brush.verticalGradient(
                         0.0f to Color.White.copy(alpha = 0.95f),
-                        0.5f to Color(0xFFB5CCDC).copy(alpha = 0.65f),
-                        1.0f to Color(0xFF9AB6C9).copy(alpha = 0.45f)
+                        0.5f to Color(0xFFC6D8E6).copy(alpha = 0.80f),
+                        1.0f to Color(0xFFB5CCDC).copy(alpha = 0.65f)
                     )
                 },
                 shape = capsuleShape
@@ -1027,27 +965,27 @@ private fun MorphingMiniPlayerCapsule(
                 )
             }
     ) {
-        // 2-Tone Background Progress Overlay (Dark Mode: cinema scrim; Light Mode: fresh frosted pastel wash)
+        // 2-Tone Blue Mist Background Progress Overlay (consistent with YonSound Blue Mist theme)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val splitX = (size.width * smoothProgress).coerceIn(0f, size.width)
             if (isDarkTheme) {
                 if (splitX > 0f) {
                     drawRect(
-                        color = Color(0xFF060C14).copy(alpha = 0.36f),
+                        color = palette.progressTint.copy(alpha = 0.16f),
                         topLeft = Offset.Zero,
                         size = Size(splitX, size.height)
                     )
                 }
                 if (splitX < size.width) {
                     drawRect(
-                        color = Color(0xFF060C14).copy(alpha = 0.70f),
+                        color = Color(0xFF0A131E).copy(alpha = 0.30f),
                         topLeft = Offset(splitX, 0f),
                         size = Size(size.width - splitX, size.height)
                     )
                 }
                 if (splitX > 2f && splitX < size.width - 2f) {
                     drawLine(
-                        color = Color.White.copy(alpha = 0.22f),
+                        color = palette.progressTint.copy(alpha = 0.34f),
                         start = Offset(splitX, 0f),
                         end = Offset(splitX, size.height),
                         strokeWidth = 1.4f
@@ -1056,21 +994,21 @@ private fun MorphingMiniPlayerCapsule(
             } else {
                 if (splitX > 0f) {
                     drawRect(
-                        color = palette.progressTint.copy(alpha = 0.22f),
+                        color = palette.progressTint.copy(alpha = 0.14f),
                         topLeft = Offset.Zero,
                         size = Size(splitX, size.height)
                     )
                 }
                 if (splitX < size.width) {
                     drawRect(
-                        color = Color.White.copy(alpha = 0.42f),
+                        color = Color.White.copy(alpha = 0.38f),
                         topLeft = Offset(splitX, 0f),
                         size = Size(size.width - splitX, size.height)
                     )
                 }
                 if (splitX > 2f && splitX < size.width - 2f) {
                     drawLine(
-                        color = palette.progressTint.copy(alpha = 0.38f),
+                        color = palette.progressTint.copy(alpha = 0.30f),
                         start = Offset(splitX, 0f),
                         end = Offset(splitX, size.height),
                         strokeWidth = 1.4f
