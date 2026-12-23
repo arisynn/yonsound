@@ -934,7 +934,7 @@ internal fun YonsoundApp(
                             initialSettingsAdvancedExpanded = openSettingsAdvanced
                         )
                         // Subtle dim dismiss backdrop behind the upward-expanding Add-to-Playlist card
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = addModeContext.isActive && addCardExpanded,
                             enter = fadeIn(),
                             exit = fadeOut(),
