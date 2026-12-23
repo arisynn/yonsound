@@ -149,7 +149,7 @@ internal fun YonsoundAppOverlays(
     val playback = if (needsLivePlayback) {
         viewModel.playback.collectAsStateWithLifecycle().value
     } else {
-        viewModel.playback.value
+        PlaybackState()
     }
     val needsRouteOptions = uiState.showNowPlaying || uiState.trackInfoTarget != null
     val streamRouteOptions = if (needsRouteOptions) {

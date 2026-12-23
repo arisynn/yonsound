@@ -139,7 +139,7 @@ internal fun YonsoundApp(
     // Coarse track/playback signals at root: prevents per-second positionMs ticks from recomposing the whole app tree.
     val activeTrackId by remember(viewModel) {
         viewModel.playback.map { it.currentTrack?.id }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = viewModel.playback.value.currentTrack?.id)
+    }.collectAsStateWithLifecycle(initialValue = null)
     val isPlaybackActive by remember(viewModel) {
         viewModel.playback.map { pb ->
             pb.currentTrack != null && (pb.status == PlaybackStatus.PLAYING || pb.status == PlaybackStatus.BUFFERING)

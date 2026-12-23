@@ -2,18 +2,7 @@
 
 ## [1.2.1](https://github.com/arisynn/yonsound/releases/tag/v1.2.1) · Android
 
-Pembaruan penyempurnaan **YonSound v1.2.1** — membuat ukuran aplikasi jauh lebih ramping, pemakaian baterai & layar makin mulus saat memutar musik, serta menyempurnakan tempo layar pembuka.
-
-### Peningkatan Performa & Ukuran Aplikasi
-
-- **Ukuran Aplikasi Lebih Ringan & Buka Lebih Cepat**: mengaktifkan optimasi dan pemangkasan kode/aset rilis (R8) sehingga ukuran APK menyusut signifikan dan aplikasi terbuka lebih responsif.
-- **Animasi & Gulir Lebih Mulus Saat Musik Berputar**: memisahkan pembaruan detik lagu agar halaman Beranda, Pustaka, Cari, dan Pengaturan tidak ikut dirender ulang tiap detik — hasil gulir lebih halus dan lebih hemat baterai.
-- **Tempo Layar Pembuka Lebih Pas (~2 Detik)**: animasi pembuka dan efek suaranya disesuaikan ke durasi 2 detik agar tetap cepat namun terasa lebih elegan.
-- **Keamanan & Aksesibilitas**: menyamakan proteksi WebView di halaman Dukungan serta melengkapi label pembaca layar (TalkBack) pada tombol urutkan lagu di playlist.
-
-## [1.2.0](https://github.com/arisynn/yonsound/releases/tag/v1.2.0) · Android
-
-Pembaruan besar **YonSound v1.2.0** — **sangat disarankan segera memperbarui!** Dibanding versi resmi sebelumnya (`v1.1.2`), pembaruan ini jauh lebih hemat kuota internet (**hemat ~40–65%**), membawa tampilan navigasi bawah dan widget layar utama yang sepenuhnya baru, lirik otomatis untuk musik lokal, serta pemutaran yang makin stabil.
+Pembaruan besar **YonSound v1.2.1** — **sangat disarankan segera memperbarui!** Dibanding seri sebelumnya (`v1.1.2`), pembaruan ini jauh lebih hemat kuota internet (**hemat ~40–65%**), ukuran aplikasi lebih ringan & lebih mulus saat memutar musik, membawa tampilan navigasi bawah dan widget layar utama yang sepenuhnya baru, lirik otomatis untuk musik lokal, serta pemutaran yang makin stabil.
 
 ### Hemat Kuota Internet hingga 40–65%
 
@@ -26,7 +15,7 @@ Pembaruan besar **YonSound v1.2.0** — **sangat disarankan segera memperbarui!*
 - **Navigasi Bawah Baru & Piringan Vinyl Mulus**: bilah bawah kini tampil lebih lega dengan 2 tab utama (**Beranda** & **Pustaka**) plus tombol bulat **Cari** di kanan, dan otomatis menyusut ringkas saat menggulir layar tanpa memutus putaran piringan vinyl Mini-Player. Tahan dan geser tombol kanan untuk berpindah menu dengan cepat.
 - **Mode Terang Lebih Lembut & Layar Lebih Luas**: warna Mini-Player kini konsisten dengan tema **Blue Mist** yang lembut baik di Mode Terang maupun Mode Gelap, daftar lagu mengalir mulus di belakang bilah bawah, dan tombol **Suka** tersedia langsung di Mini-Player.
 - **Tambah Lagu ke Playlist Lebih Nyaman**: saat menambah lagu ke playlist, bagian atas layar tetap bersih seperti biasa; panel tambah lagu kini berada di bawah dan bisa diketuk untuk langsung melihat atau menghapus lagu yang sudah kamu pilih.
-- **Layar Pembuka Lebih Cepat**: animasi pembuka kini lebih dari 2× lebih singkat sehingga kamu bisa langsung mendengar musik tanpa menunggu lama.
+- **Layar Pembuka Lebih Cepat & Pas (~2 Detik)**: animasi pembuka kini dipercepat menjadi sekitar 2 detik dengan efek suara yang selaras sehingga tetap elegan namun tidak membuat menunggu lama.
 
 ### Widget Layar Utama Baru (Bisa Ubah Ukuran & Ada Lirik!)
 
@@ -45,6 +34,12 @@ Pembaruan besar **YonSound v1.2.0** — **sangat disarankan segera memperbarui!*
 - **Pilihan Jalur Pemutaran Lebih Lengkap**: ketuk **Ganti jalur** di Info Lagu untuk melihat jalur yang sedang sehat (hijau/kuning/merah), menyegarkan jalur, atau berpindah jalur langsung tanpa mengulang lagu dari awal. Tersedia juga jalur cadangan tambahan di Pengaturan bila dibutuhkan.
 - **Cadangan `.yonsound` 80–90% Lebih Kecil**: ukuran berkas cadangan pustaka jauh lebih ringkas dan sekarang bisa langsung diketuk dari pengelola file untuk memulihkan data (tetap kompatibel dengan cadangan lama).
 - **Siap untuk Android 17 & Login Lebih Nyaman**: dukungan penuh notifikasi pemutar musik di Android 17 / HyperOS terbaru, masuk akun Google kini menampilkan nama HP aslimu, serta tambahan halaman informasi lisensi di *Pengaturan → Tentang*.
+
+### Penyempurnaan Performa (`v1.2.1`)
+
+- **Ukuran Aplikasi Lebih Ringan & Buka Lebih Cepat**: pemangkasan dan optimasi ukuran aplikasi rilis membuat ukuran APK jauh lebih ramping dan terbuka lebih responsif.
+- **Gulir & Animasi Lebih Mulus Saat Musik Berputar**: halaman Beranda, Pustaka, Cari, dan Pengaturan kini tidak ikut diperbarui tiap detik saat lagu berjalan — lebih halus dan lebih hemat baterai.
+- **Keamanan & Aksesibilitas**: peningkatan perlindungan tampilan halaman Dukungan serta pelengkapan label pembaca layar (TalkBack) pada tombol urutkan lagu di playlist.
 
 ## [1.2.0-beta2] · Android
 
