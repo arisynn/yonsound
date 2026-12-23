@@ -9,6 +9,8 @@ import android.provider.DocumentsContract
 import com.yonsound.engine.api.LocalAudioState
 import com.yonsound.engine.api.LocalFolderEntry
 import com.yonsound.engine.api.TrackItem
+import com.yonsound.engine.lyrics.LyricsClient
+import com.yonsound.engine.lyrics.TrackLyrics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,7 +34,8 @@ data class DiscoveredLocalFile(
     val lastModifiedMs: Long = 0L,
     val sizeBytes: Long = 0L,
     val format: String,
-    val folderArtworkUri: String? = null
+    val folderArtworkUri: String? = null,
+    val lrcUri: String? = null
 )
 
 data class IndexedLocalFile(
@@ -51,7 +54,8 @@ data class IndexedLocalFile(
     val normalizedTitleKey: String = LocalAudioMatcher.normalizeTitle(title, artist),
     val normalizedArtistKey: String = LocalAudioMatcher.extractPrimaryArtist(artist),
     val bitrateKbps: Int? = null,
-    val sampleRateHz: Int? = null
+    val sampleRateHz: Int? = null,
+    val lrcUri: String? = null
 ) {
     fun toTrackItem(): TrackItem = TrackItem(
         id = id,
@@ -229,10 +233,11 @@ object LocalAudioMetadataUtils {
                 existing.sizeBytes == file.sizeBytes &&
                 existing.fileName == file.fileName
             if (unchanged) {
-                reused += if (existing!!.folderTreeUri == file.folderTreeUri) {
-                    existing
+                val baseEntry = existing!!
+                reused += if (baseEntry.folderTreeUri == file.folderTreeUri && baseEntry.lrcUri == file.lrcUri) {
+                    baseEntry
                 } else {
-                    existing.copy(folderTreeUri = file.folderTreeUri)
+                    baseEntry.copy(folderTreeUri = file.folderTreeUri, lrcUri = file.lrcUri)
                 }
             } else {
                 toExtract += file
@@ -395,6 +400,7 @@ class LocalAudioIndexStore(
         put("normalizedArtistKey", normalizedArtistKey)
         bitrateKbps?.takeIf { it > 0 }?.let { put("bitrateKbps", it) }
         sampleRateHz?.takeIf { it > 0 }?.let { put("sampleRateHz", it) }
+        lrcUri?.takeIf { it.isNotBlank() }?.let { put("lrcUri", it) }
     }
 
     private fun JSONObject.toIndexedLocalFile(): IndexedLocalFile? {
@@ -425,7 +431,8 @@ class LocalAudioIndexStore(
             normalizedArtistKey = optString("normalizedArtistKey").takeIf { it.isNotBlank() }
                 ?: LocalAudioMatcher.extractPrimaryArtist(artist),
             bitrateKbps = optInt("bitrateKbps", 0).takeIf { it > 0 },
-            sampleRateHz = optInt("sampleRateHz", 0).takeIf { it > 0 }
+            sampleRateHz = optInt("sampleRateHz", 0).takeIf { it > 0 },
+            lrcUri = optString("lrcUri").takeIf { it.isNotBlank() }
         )
     }
 
@@ -495,6 +502,7 @@ class SafLocalAudioScanner(
                     val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
 
                     val dirAudioFiles = mutableListOf<DiscoveredLocalFile>()
+                    val dirLrcByStem = HashMap<String, String>()
                     var bestFolderCoverUri: String? = null
                     var bestFolderCoverPriority = Int.MAX_VALUE
 
@@ -511,6 +519,17 @@ class SafLocalAudioScanner(
                         if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
                             if (visitedDirs.add(docId)) {
                                 queue.addLast(docId to (depth + 1))
+                            }
+                            continue
+                        }
+
+                        if (displayName.endsWith(".lrc", ignoreCase = true) && displayName.length > 4) {
+                            val stem = displayName.substring(0, displayName.length - 4).trim().lowercase(Locale.ROOT)
+                            if (stem.isNotEmpty()) {
+                                dirLrcByStem.putIfAbsent(
+                                    stem,
+                                    DocumentsContract.buildDocumentUriUsingTree(parsedTreeUri, docId).toString()
+                                )
                             }
                             continue
                         }
@@ -535,10 +554,16 @@ class SafLocalAudioScanner(
                         )
                     }
 
-                    if (bestFolderCoverUri != null) {
-                        dirAudioFiles.forEach { discovered += it.copy(folderArtworkUri = bestFolderCoverUri) }
-                    } else {
-                        discovered += dirAudioFiles
+                    dirAudioFiles.forEach { audio ->
+                        val stem = audio.fileName.substringBeforeLast('.', audio.fileName)
+                            .trim()
+                            .lowercase(Locale.ROOT)
+                        val matchedLrc = dirLrcByStem[stem]
+                        discovered += if (bestFolderCoverUri != null || matchedLrc != null) {
+                            audio.copy(folderArtworkUri = bestFolderCoverUri, lrcUri = matchedLrc)
+                        } else {
+                            audio
+                        }
                     }
                 }
             }
@@ -648,7 +673,8 @@ class SafLocalAudioScanner(
             normalizedTitleKey = LocalAudioMatcher.normalizeTitle(resolvedTitle, resolvedArtist),
             normalizedArtistKey = LocalAudioMatcher.extractPrimaryArtist(resolvedArtist),
             bitrateKbps = bitrateKbps,
-            sampleRateHz = sampleRateHz
+            sampleRateHz = sampleRateHz,
+            lrcUri = file.lrcUri
         )
     }
 
@@ -769,6 +795,7 @@ class LocalAudioLibraryManager(
     bridgeFile: File,
     private val scanner: LocalAudioScanner = SafLocalAudioScanner(appContext.applicationContext)
 ) {
+    private val appCtx = appContext.applicationContext
     private val store = LocalAudioIndexStore(indexFile = indexFile, bridgeFile = bridgeFile)
     private val scanMutex = Mutex()
     private val bridgeLock = Any()
@@ -936,6 +963,51 @@ class LocalAudioLibraryManager(
         if (track.isLocal) return track
         return _matchIndex.match(track)
     }
+
+    /**
+     * Resolves 100% offline local lyrics for [track]:
+     * 1. Sidecar `.lrc` file in the same folder (`entry.lrcUri`)
+     * 2. Embedded lyrics inside `.flac` / `.mp3` / `.m4a` (`entry.uri` / `track.localUri`)
+     */
+    fun resolveLocalLyrics(track: TrackItem): TrackLyrics? {
+        val currentSnap = snapshot
+        val entry = currentSnap.entries.firstOrNull { it.id == track.id }
+            ?: track.localUri?.let { uri -> currentSnap.entries.firstOrNull { it.uri == uri } }
+            ?: resolveLocalMatch(track)?.let { matched ->
+                currentSnap.entries.firstOrNull { it.id == matched.id }
+            }
+
+        // Priority 1: Sidecar .lrc file in the same folder
+        val lrcUri = entry?.lrcUri
+        if (!lrcUri.isNullOrBlank()) {
+            val rawSidecar = openInputStreamForUri(lrcUri)?.use { LocalLyricsReader.readSidecarLrc(it) }
+            if (!rawSidecar.isNullOrBlank()) {
+                LyricsClient.parseRawLyrics(rawSidecar)?.let { return it }
+            }
+        }
+
+        // Priority 2: Embedded lyrics inside the audio file (.flac / .mp3 / .m4a)
+        val audioUri = entry?.uri ?: track.localUri
+        val audioFormat = entry?.format ?: track.audioFormat
+        if (!audioUri.isNullOrBlank()) {
+            val rawEmbedded = openInputStreamForUri(audioUri)?.use {
+                LocalLyricsReader.readEmbeddedLyrics(it, audioFormat)
+            }
+            if (!rawEmbedded.isNullOrBlank()) {
+                LyricsClient.parseRawLyrics(rawEmbedded)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun openInputStreamForUri(rawUri: String): java.io.InputStream? = runCatching {
+        if (rawUri.startsWith("file://", ignoreCase = true)) {
+            val file = File(java.net.URI(rawUri))
+            if (file.isFile && file.length() > 0L) file.inputStream().buffered() else null
+        } else {
+            appCtx.contentResolver.openInputStream(Uri.parse(rawUri))?.buffered()
+        }
+    }.getOrNull()
 
     /**
      * Matches a playlist query `(title, artist, durationMs)` against indexed local tracks.

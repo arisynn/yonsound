@@ -34,8 +34,17 @@ object LyricsClient {
     private val punctuation = Regex("""[^\p{L}\p{N}]+""")
     private val timestamp = Regex("""\[(\d{1,4}):([0-5]\d)(?:[.:](\d{1,3}))?]""")
     private val offsetTag = Regex("""(?im)^\s*\[offset:\s*([+-]?\d{1,7})]""")
+    private val metadataTagLine = Regex("""^\s*\[(?:ar|ti|al|au|by|length|offset|re|ve):[^]]*]\s*$""", RegexOption.IGNORE_CASE)
+
+    @Volatile
+    private var localLyricsResolver: ((TrackItem) -> TrackLyrics?)? = null
+
+    internal fun setLocalLyricsResolver(resolver: ((TrackItem) -> TrackLyrics?)?) {
+        localLyricsResolver = resolver
+    }
 
     suspend fun find(track: TrackItem): TrackLyrics? = withContext(Dispatchers.IO) {
+        runCatching { localLyricsResolver?.invoke(track) }.getOrNull()?.let { return@withContext it }
         val title = track.title.replace(videoSuffix, "").trim()
         val artist = track.artist.replace(topicSuffix, "").trim()
         if (title.isEmpty() || artist.isEmpty()) return@withContext null
@@ -48,6 +57,25 @@ object LyricsClient {
             val results = JSONArray(response.body?.string() ?: "[]")
             choose(results, title, artist, track)
         }
+    }
+
+    /**
+     * Parses raw LRC (synced `[mm:ss.xx]` timestamps) or plain text lyrics into [TrackLyrics].
+     */
+    fun parseRawLyrics(rawText: String): TrackLyrics? {
+        val cleaned = rawText.trim()
+        if (cleaned.isEmpty()) return null
+        val timedLines = parseTimedLines(cleaned)
+        if (timedLines.isNotEmpty()) {
+            val plain = timedLines.joinToString("\n") { it.text }
+            return TrackLyrics(text = plain, lines = timedLines, instrumental = false)
+        }
+        val plainLines = cleaned.lineSequence()
+            .filterNot { metadataTagLine.matches(it) }
+            .joinToString("\n")
+            .trim()
+        if (plainLines.isEmpty()) return null
+        return TrackLyrics(text = plainLines, lines = emptyList(), instrumental = false)
     }
 
     internal fun choose(results: JSONArray, title: String, artist: String, track: TrackItem): TrackLyrics? {

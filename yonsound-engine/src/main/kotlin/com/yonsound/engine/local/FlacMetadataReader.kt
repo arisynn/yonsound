@@ -10,7 +10,8 @@ internal data class FlacMetadata(
     val album: String? = null,
     val durationMs: Long = 0L,
     val sampleRateHz: Int? = null,
-    val artworkBytes: ByteArray? = null
+    val artworkBytes: ByteArray? = null,
+    val lyrics: String? = null
 )
 
 /**
@@ -61,6 +62,9 @@ internal object FlacMetadataReader {
         var sampleRateHz: Int? = null
         var artworkBytes: ByteArray? = null
         var hasFrontCover = false
+        var syncedLyrics: String? = null
+        var lyrics: String? = null
+        var unsyncedLyrics: String? = null
 
         val blockHeader = ByteArray(4)
         var blocksRead = 0
@@ -113,6 +117,9 @@ internal object FlacMetadataReader {
                                 "ARTIST" -> if (artist == null) artist = value
                                 "ALBUMARTIST", "ALBUM ARTIST" -> if (albumArtist == null) albumArtist = value
                                 "ALBUM" -> if (album == null) album = value
+                                "SYNCEDLYRICS" -> if (syncedLyrics == null) syncedLyrics = value
+                                "LYRICS" -> if (lyrics == null) lyrics = value
+                                "UNSYNCEDLYRICS" -> if (unsyncedLyrics == null) unsyncedLyrics = value
                             }
                         }
                     } else if (!skipFully(input, blockLength.toLong())) {
@@ -153,7 +160,8 @@ internal object FlacMetadataReader {
             album = album,
             durationMs = durationMs,
             sampleRateHz = sampleRateHz,
-            artworkBytes = artworkBytes
+            artworkBytes = artworkBytes,
+            lyrics = syncedLyrics ?: lyrics ?: unsyncedLyrics
         )
     }.getOrNull()
 

@@ -49,6 +49,7 @@ import com.yonsound.engine.local.LocalAudioLibraryManager
 import com.yonsound.engine.local.LocalAudioMetadataUtils
 import com.yonsound.engine.local.OfflineDownloadManager
 import com.yonsound.engine.local.OfflineDownloadStore
+import com.yonsound.engine.lyrics.LyricsClient
 import com.yonsound.engine.network.ClientProfileConfigs
 import com.yonsound.engine.network.VisitorDataStore
 import com.yonsound.engine.network.readClientProfileConfig
@@ -244,6 +245,7 @@ internal class YonsoundEngineImpl(
 
     init {
         YonsoundSourceBridge.initializeContext(appContext)
+        LyricsClient.setLocalLyricsResolver(localAudioManager::resolveLocalLyrics)
         YonsoundSourceBridge.setQuality(_flags.value.preferredQuality)
         connectivity?.registerDefaultNetworkCallback(playbackNetworkCallback)
         ClientProfileConfigs.loadOnFirstUse {
