@@ -1,5 +1,16 @@
 # Catatan rilis YonSound
 
+## [1.2.1](https://github.com/arisynn/yonsound/releases/tag/v1.2.1) · Android
+
+Pembaruan penyempurnaan **YonSound v1.2.1** — membuat ukuran aplikasi jauh lebih ramping, pemakaian baterai & layar makin mulus saat memutar musik, serta menyempurnakan tempo layar pembuka.
+
+### Peningkatan Performa & Ukuran Aplikasi
+
+- **Ukuran Aplikasi Lebih Ringan & Buka Lebih Cepat**: mengaktifkan optimasi dan pemangkasan kode/aset rilis (R8) sehingga ukuran APK menyusut signifikan dan aplikasi terbuka lebih responsif.
+- **Animasi & Gulir Lebih Mulus Saat Musik Berputar**: memisahkan pembaruan detik lagu agar halaman Beranda, Pustaka, Cari, dan Pengaturan tidak ikut dirender ulang tiap detik — hasil gulir lebih halus dan lebih hemat baterai.
+- **Tempo Layar Pembuka Lebih Pas (~2 Detik)**: animasi pembuka dan efek suaranya disesuaikan ke durasi 2 detik agar tetap cepat namun terasa lebih elegan.
+- **Keamanan & Aksesibilitas**: menyamakan proteksi WebView di halaman Dukungan serta melengkapi label pembaca layar (TalkBack) pada tombol urutkan lagu di playlist.
+
 ## [1.2.0](https://github.com/arisynn/yonsound/releases/tag/v1.2.0) · Android
 
 Pembaruan besar **YonSound v1.2.0** — **sangat disarankan segera memperbarui!** Dibanding versi resmi sebelumnya (`v1.1.2`), pembaruan ini jauh lebih hemat kuota internet (**hemat ~40–65%**), membawa tampilan navigasi bawah dan widget layar utama yang sepenuhnya baru, lirik otomatis untuk musik lokal, serta pemutaran yang makin stabil.

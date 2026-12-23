@@ -12,8 +12,8 @@ android {
         applicationId = "com.yonsound.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "1.2.0"
+        versionCode = 41
+        versionName = "1.2.1"
         buildConfigField("boolean", "IS_BETA", "false")
     }
 
@@ -39,13 +39,18 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             signingConfig = if (hasReleaseKeystore) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
         create("beta") {
             initWith(getByName("release"))
             applicationIdSuffix = ".beta"
-            versionNameSuffix = "-beta4"
+            versionNameSuffix = "-beta1"
             buildConfigField("boolean", "IS_BETA", "true")
             matchingFallbacks += listOf("release")
         }

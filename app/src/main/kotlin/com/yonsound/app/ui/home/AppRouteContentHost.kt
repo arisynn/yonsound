@@ -21,9 +21,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yonsound.app.share.albumShareUrl
 import com.yonsound.app.share.playlistShareUrl
 import com.yonsound.app.share.publishSharedPlaylistSnapshot
@@ -85,22 +87,15 @@ internal fun AppRouteContentHost(
     layout: YonsoundLayoutSpec,
     uiState: YonsoundUiState,
     viewModel: PlayerViewModel,
-    playback: PlaybackState,
+    activeTrackId: String?,
     flags: EngineFlags,
     library: LibraryState,
     auth: AuthState,
     likedIds: Set<String>,
     listeningHistory: List<ListeningEvent>,
     exploreListState: LazyListState,
-    searchResultsListState: LazyListState,
+    searchLists: List<LazyListState>,
     discoverListState: LazyListState,
-    query: String,
-    searchTab: SearchTab,
-    results: CatalogState,
-    searchHistory: List<String>,
-    searchSuggestions: List<String>,
-    topResult: SearchTopResult?,
-    localFuzzyTracks: List<TrackItem>,
     localAudio: LocalAudioState,
     syncingPlaylistIds: Set<String>,
     backupBusy: Boolean,
@@ -116,15 +111,7 @@ internal fun AppRouteContentHost(
     fontPreference: FontPreference,
     aodEnabled: Boolean,
     appLanguage: AppLanguage,
-    proxySettings: ProxySettings,
-    proxySettingsBusy: Boolean,
-    streamingSettings: StreamingSettings,
-    streamingMetrics: EngineMetricsSnapshot,
-    streamSourceHealth: List<StreamSourceHealth>,
-    isRefreshingRoutes: Boolean = false,
     offlineDownloads: OfflineDownloadState,
-    cacheSizeBytes: Long,
-    cacheBreakdown: CacheBreakdown = CacheBreakdown(otherBytes = cacheSizeBytes),
     openRewindStory: () -> Unit,
     onLaunchImportPlaylistFile: () -> Unit,
     onLaunchExportBackup: () -> Unit,
@@ -177,7 +164,7 @@ internal fun AppRouteContentHost(
                     homeRecs = homeRecs,
                     discoverFeed = discoverFeed,
                     layout = layout,
-                    activeTrackId = playback.currentTrack?.id,
+                    activeTrackId = activeTrackId,
                     likedIds = likedIds,
                     uiState = uiState,
                     viewModel = viewModel
@@ -187,7 +174,7 @@ internal fun AppRouteContentHost(
                     routeId = route.id,
                     loadedCharts = loadedCharts,
                     layout = layout,
-                    activeTrackId = playback.currentTrack?.id,
+                    activeTrackId = activeTrackId,
                     likedIds = likedIds,
                     uiState = uiState,
                     viewModel = viewModel
@@ -197,7 +184,7 @@ internal fun AppRouteContentHost(
                     routeId = route.id,
                     library = library,
                     layout = layout,
-                    activeTrackId = playback.currentTrack?.id,
+                    activeTrackId = activeTrackId,
                     likedIds = likedIds,
                     syncingPlaylistIds = syncingPlaylistIds,
                     offlineDownloads = offlineDownloads,
@@ -223,7 +210,7 @@ internal fun AppRouteContentHost(
                     artistCatalog = artistCatalog,
                     library = library,
                     layout = layout,
-                    activeTrackId = playback.currentTrack?.id,
+                    activeTrackId = activeTrackId,
                     likedIds = likedIds,
                     uiState = uiState,
                     viewModel = viewModel
@@ -233,7 +220,7 @@ internal fun AppRouteContentHost(
                     albumCatalog = albumCatalog,
                     library = library,
                     layout = layout,
-                    activeTrackId = playback.currentTrack?.id,
+                    activeTrackId = activeTrackId,
                     likedIds = likedIds,
                     appContext = appContext,
                     uiState = uiState,
@@ -247,7 +234,7 @@ internal fun AppRouteContentHost(
                         library = library,
                         homeRecs = homeRecs,
                         homeLoading = homeLoading,
-                        activeTrackId = playback.currentTrack?.id,
+                        activeTrackId = activeTrackId,
                         likedIds = likedIds,
                         onOpenSettings = { uiState.showSettingsPage = true },
                         isSessionActive = isSessionActive,
@@ -292,7 +279,7 @@ internal fun AppRouteContentHost(
                         auth = auth,
                         listeningHistory = listeningHistory,
                         layout = layout,
-                        activeTrackId = playback.currentTrack?.id,
+                        activeTrackId = activeTrackId,
                         likedIds = likedIds,
                         localAudio = localAudio,
                         offlineDownloads = offlineDownloads,
@@ -306,6 +293,16 @@ internal fun AppRouteContentHost(
                 }
 
                 YonsoundRouteKey.Search -> tabState.SaveableStateProvider("Search") {
+                    val query by viewModel.query.collectAsStateWithLifecycle()
+                    val searchTab by viewModel.searchTab.collectAsStateWithLifecycle()
+                    val results by viewModel.results.collectAsStateWithLifecycle()
+                    val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
+                    val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
+                    val topResult by viewModel.topResult.collectAsStateWithLifecycle()
+                    val localFuzzyTracks by viewModel.localFuzzyTracks.collectAsStateWithLifecycle()
+                    LaunchedEffect(query.trim()) {
+                        searchLists.forEach { it.scrollToItem(0) }
+                    }
                     LaunchedEffect(Unit) {
                         viewModel.ensureDiscoverLoaded()
                     }
@@ -316,10 +313,10 @@ internal fun AppRouteContentHost(
                         discoverFeed = discoverFeed,
                         discoverLoading = discoverLoading,
                         layout = layout,
-                        listState = searchResultsListState,
+                        listState = searchLists[searchTab.ordinal],
                         discoverListState = discoverListState,
-                        handleBack = route == activeRoute && !uiState.hasModalBlurOverlay(playback.currentTrack != null),
-                        activeTrackId = playback.currentTrack?.id,
+                        handleBack = route == activeRoute && !uiState.hasModalBlurOverlay(activeTrackId != null),
+                        activeTrackId = activeTrackId,
                         likedIds = likedIds,
                         onQueryChange = viewModel::changeQuery,
                         onSelectSearchTab = viewModel::selectSearchTab,
@@ -360,6 +357,14 @@ internal fun AppRouteContentHost(
                 }
 
                 YonsoundRouteKey.Settings -> {
+                    val proxySettings by viewModel.proxySettings.collectAsStateWithLifecycle()
+                    val proxySettingsBusy by viewModel.proxySettingsBusy.collectAsStateWithLifecycle()
+                    val streamingSettings by viewModel.streamingSettings.collectAsStateWithLifecycle()
+                    val streamingMetrics by viewModel.streamingMetrics.collectAsStateWithLifecycle()
+                    val streamSourceHealth by viewModel.streamSourceHealth.collectAsStateWithLifecycle()
+                    val isRefreshingRoutes by viewModel.isProbingStreamRoutes.collectAsStateWithLifecycle()
+                    val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
+                    val cacheBreakdown by viewModel.cacheBreakdown.collectAsStateWithLifecycle()
                     LaunchedEffect(Unit) {
                         viewModel.refreshStreamingStatus()
                         viewModel.refreshCacheSize(appContext.cacheDir)

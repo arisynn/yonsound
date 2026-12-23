@@ -1,9 +1,17 @@
-# Next Update Notes — YonSound (Post `v1.2.0`)
+# Next Update Notes — YonSound (Post `v1.2.1`)
 
-Seluruh rencana rilis **`v1.2.0`** (`com.yonsound.app`, `versionCode = 40`) telah selesai dan masuk ke rilis resmi `v1.2.0` (lihat [CHANGELOG.md](CHANGELOG.md)).
+Item prioritas utama dari audit teknis sudah diselesaikan di **`v1.2.1`** (`versionCode = 41`):
+- [x] R8 Minification + Resource Shrinking (`app/build.gradle.kts`, `app/proguard-rules.pro`, `yonsound-engine/consumer-rules.pro`)
+- [x] Isolasi *root state collection* di `YonsoundApp.kt` (`playback`, Search, Settings, Sesi sync) + anotasi `@Immutable` pada model UI utama
+- [x] Hardening WebView `SupportScreen.kt` (`allowFileAccess = false`, `allowContentAccess = false`, `safeBrowsingEnabled = true`)
+- [x] Trigger CI otomatis (`push` / `pull_request` di `.github/workflows/android.yml`)
+- [x] Durasi Splash Screen disesuaikan menjadi `2,0 detik` (`SPLASH_SPEED_MULTIPLIER = 1.8f`)
+- [x] Aksesibilitas tombol urutkan lagu di `PlaylistDetailScreen.kt`
 
 ---
 
-## Ide & Catatan Untuk Pembaruan Berikutnya (`v1.2.1+`)
+## Roadmap Berikutnya (`v1.2.2+` / `v1.3.0`)
 
-- *(Belum ada catatan baru — tambahkan temuan atau ide fitur berikutnya di sini.)*
+- **Pecah Mega-File (`> 1.000 LOC`)**: pecah bertahap `YonsoundPlayback.kt`, `SettingsScreen.kt`, `FolderDetailScreen.kt`, `PlaylistDetailScreen.kt`, `AppOverlaysAndDialogs.kt`, `SearchDiscoverScreen.kt`, dan `BottomDock.kt` + perbarui `docs/CODE_MAP.yml`.
+- **Modul `:yonsound-core` Pure-JVM**: pisahkan kode pure-JVM dari `yonsound-engine` agar modul Desktop (`desktop/`) tidak lagi memakai glob `srcDir` manual.
+- **Audit Lanjutan TalkBack**: tinjau seluruh tombol/kartu kustom sekunder agar semakin ramah pembaca layar.

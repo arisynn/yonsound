@@ -70,6 +70,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
@@ -108,6 +109,7 @@ import java.util.Locale
  * Artist, Album, Liked, and Local Music automatically swaps its overflow button into
  * a 1-tap circular `+` / `✓` toggle with zero prop-drilling.
  */
+@Immutable
 internal data class PlaylistAddModeContext(
     val activePlaylistId: String? = null,
     val activePlaylistName: String = "",
@@ -134,6 +136,7 @@ internal val LocalBottomDockInset = compositionLocalOf { 0.dp }
  * display download status badges & menu actions across all screens when provided at root,
  * while still honoring explicit per-row overrides.
  */
+@Immutable
 internal data class OfflineDownloadContext(
     val entriesByTrackId: Map<String, OfflineDownloadEntry> = emptyMap(),
     val onDownloadTrack: ((TrackItem) -> Unit)? = null,

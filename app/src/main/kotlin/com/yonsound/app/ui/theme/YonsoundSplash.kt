@@ -53,8 +53,8 @@ import kotlin.math.tan
 
 private const val SPLASH_FPS = 60f
 private const val SPLASH_TOTAL_FRAMES = 216f
-// 2.25x playback speed compresses total splash duration from 3.6s -> ~1.6s while keeping 60fps fluid beats.
-private const val SPLASH_SPEED_MULTIPLIER = 2.25f
+// 1.8x playback speed tunes total splash duration from 3.6s -> 2.0s while keeping 60fps fluid beats & synced SFX.
+private const val SPLASH_SPEED_MULTIPLIER = 1.8f
 
 private object SplashBeats {
     const val ASSEMBLE = 48f

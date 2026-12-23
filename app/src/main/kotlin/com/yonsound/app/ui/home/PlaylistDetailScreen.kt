@@ -960,14 +960,22 @@ internal fun PlaylistDetailScreen(
                                     enabled = idx > 0,
                                     modifier = Modifier.size(32.dp)
                                 ) {
-                                    Icon(YonsoundIcons.ChevronUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        YonsoundIcons.ChevronUp,
+                                        contentDescription = strings.t("Pindah ke atas", "Move up"),
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                                 IconButton(
                                     onClick = { if (idx < displayedTracks.lastIndex) onReorderTrack(idx, idx + 1) },
                                     enabled = idx < displayedTracks.lastIndex,
                                     modifier = Modifier.size(32.dp)
                                 ) {
-                                    Icon(YonsoundIcons.ChevronDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        YonsoundIcons.ChevronDown,
+                                        contentDescription = strings.t("Pindah ke bawah", "Move down"),
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                             }
                         }

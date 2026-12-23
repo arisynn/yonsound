@@ -119,6 +119,8 @@ import com.yonsound.app.ui.theme.rememberYonsoundMetrics
 import com.yonsound.app.ui.theme.yonsoundBackdropBlur
 import com.yonsound.engine.api.RewindPeriod
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -134,7 +136,15 @@ internal fun YonsoundApp(
     checkingUpdate: Boolean = false,
     onCheckForUpdates: () -> Unit = {}
 ) {
-    val playback by viewModel.playback.collectAsStateWithLifecycle()
+    // Coarse track/playback signals at root: prevents per-second positionMs ticks from recomposing the whole app tree.
+    val activeTrackId by remember(viewModel) {
+        viewModel.playback.map { it.currentTrack?.id }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.playback.value.currentTrack?.id)
+    val isPlaybackActive by remember(viewModel) {
+        viewModel.playback.map { pb ->
+            pb.currentTrack != null && (pb.status == PlaybackStatus.PLAYING || pb.status == PlaybackStatus.BUFFERING)
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
     val flags by viewModel.flags.collectAsStateWithLifecycle()
     val library by viewModel.library.collectAsStateWithLifecycle()
     val auth by viewModel.auth.collectAsStateWithLifecycle()
@@ -150,13 +160,6 @@ internal fun YonsoundApp(
     val rewindMonthSummary = remember(listeningHistory) {
         viewModel.getRewindSummary(RewindPeriod.THIS_MONTH)
     }
-    val query by viewModel.query.collectAsStateWithLifecycle()
-    val searchTab by viewModel.searchTab.collectAsStateWithLifecycle()
-    val results by viewModel.results.collectAsStateWithLifecycle()
-    val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
-    val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
-    val topResult by viewModel.topResult.collectAsStateWithLifecycle()
-    val localFuzzyTracks by viewModel.localFuzzyTracks.collectAsStateWithLifecycle()
     val localAudio by viewModel.localAudio.collectAsStateWithLifecycle()
     val syncingPlaylistIds by viewModel.syncingPlaylistIds.collectAsStateWithLifecycle()
     val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
@@ -168,10 +171,6 @@ internal fun YonsoundApp(
     // for the current query only, even while a detail page is covering Search.
     val discoverListState = rememberLazyListState()
     val searchLists = remember { List(SearchTab.entries.size) { LazyListState() } }
-    LaunchedEffect(query.trim()) {
-        searchLists.forEach { it.scrollToItem(0) }
-    }
-    val searchResultsListState = searchLists[searchTab.ordinal]
 
     val homeRecs by viewModel.homeRecs.collectAsStateWithLifecycle()
     val homeLoading by viewModel.homeLoading.collectAsStateWithLifecycle()
@@ -179,15 +178,7 @@ internal fun YonsoundApp(
     val discoverLoading by viewModel.discoverLoading.collectAsStateWithLifecycle()
     val loadedCharts by viewModel.loadedCharts.collectAsStateWithLifecycle()
     val loadingChartId by viewModel.loadingChartId.collectAsStateWithLifecycle()
-    val proxySettings by viewModel.proxySettings.collectAsStateWithLifecycle()
-    val proxySettingsBusy by viewModel.proxySettingsBusy.collectAsStateWithLifecycle()
-    val streamingSettings by viewModel.streamingSettings.collectAsStateWithLifecycle()
-    val streamingMetrics by viewModel.streamingMetrics.collectAsStateWithLifecycle()
-    val streamSourceHealth by viewModel.streamSourceHealth.collectAsStateWithLifecycle()
-    val isProbingStreamRoutes by viewModel.isProbingStreamRoutes.collectAsStateWithLifecycle()
     val offlineDownloads by viewModel.offlineDownloads.collectAsStateWithLifecycle()
-    val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
-    val cacheBreakdown by viewModel.cacheBreakdown.collectAsStateWithLifecycle()
     val activeAddToPlaylistId by viewModel.activeAddToPlaylistId.collectAsStateWithLifecycle()
     val sessionDisplayName by viewModel.sessionDisplayName.collectAsStateWithLifecycle()
     val diagnosticTarget by viewModel.diagnosticDialogTarget.collectAsStateWithLifecycle()
@@ -281,8 +272,6 @@ internal fun YonsoundApp(
         }
     }
 
-    val isPlaybackActive = playback.currentTrack != null &&
-        (playback.status == PlaybackStatus.PLAYING || playback.status == PlaybackStatus.BUFFERING)
     LaunchedEffect(uiState.showSplash, isPlaybackActive) {
         if (uiState.showSplash || !isPlaybackActive) return@LaunchedEffect
         val status = checkMediaNotificationStatus(appContext)
@@ -317,131 +306,20 @@ internal fun YonsoundApp(
         if (!uiState.showSettingsPage) openSettingsAdvanced = false
     }
     var sharedPlaylistDeepLinkId by remember { mutableStateOf<String?>(null) }
-    var pendingRemoteSync by remember { mutableStateOf<SesiPlaybackSnapshot?>(null) }
-    var lastHostPublishedTrackId by remember { mutableStateOf<String?>(null) }
-    var lastHostPublishedPlaying by remember { mutableStateOf<Boolean?>(null) }
-    var lastHostPublishedPosMs by remember { mutableStateOf(0L) }
-    var lastHostPublishedWallMs by remember { mutableStateOf(0L) }
 
     DisposableEffect(sesiClient) {
         onDispose { sesiClient.release() }
     }
 
-    LaunchedEffect(
-        sesiState.isActive,
-        sesiState.isHost,
-        playback.currentTrack?.id,
-        playback.status,
-        playback.positionMs
-    ) {
-        if (!sesiState.isActive || !sesiState.isHost) {
-            lastHostPublishedTrackId = null
-            lastHostPublishedPlaying = null
-            return@LaunchedEffect
-        }
-        val track = playback.currentTrack ?: return@LaunchedEffect
-        if (!isShareableVideoId(track.id) || flags.activePlaybackIsLocal) return@LaunchedEffect
-        // Skip transitional BUFFERING state on the same track to avoid publishing stale positionMs.
-        if (playback.status == PlaybackStatus.BUFFERING && lastHostPublishedTrackId == track.id) {
-            return@LaunchedEffect
-        }
-        val isPlaying = playback.status == PlaybackStatus.PLAYING || playback.status == PlaybackStatus.READY
-        val posMs = playback.positionMs.coerceAtLeast(0L)
-        val nowMs = System.currentTimeMillis()
-        val trackChanged = lastHostPublishedTrackId != track.id
-        val playStateChanged = lastHostPublishedPlaying != isPlaying
-        val expectedPosMs = if (lastHostPublishedPlaying == true) {
-            lastHostPublishedPosMs + (nowMs - lastHostPublishedWallMs).coerceAtLeast(0L)
-        } else {
-            lastHostPublishedPosMs
-        }
-        val seekDetected = !trackChanged && abs(posMs - expectedPosMs) > 2_000L
-        val periodicResyncDue = isPlaying && (nowMs - lastHostPublishedWallMs) >= 30_000L
-
-        if (!trackChanged && !playStateChanged && !seekDetected && !periodicResyncDue) {
-            return@LaunchedEffect
-        }
-        lastHostPublishedTrackId = track.id
-        lastHostPublishedPlaying = isPlaying
-        lastHostPublishedPosMs = posMs
-        lastHostPublishedWallMs = nowMs
-
-        sesiClient.publishPlayback(
-            SesiPlaybackSnapshot(
-                trackId = track.id,
-                title = track.title,
-                artist = track.artist,
-                thumbnailUrl = track.thumbnailUrl,
-                durationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs,
-                isPlaying = isPlaying,
-                positionMs = posMs,
-                updatedAtServerMs = nowMs + sesiState.serverTimeOffsetMs
-            )
-        )
-    }
+    SesiPlaybackSyncEffect(
+        viewModel = viewModel,
+        sesiClient = sesiClient,
+        sesiState = sesiState,
+        activePlaybackIsLocal = flags.activePlaybackIsLocal,
+        currentStrings = currentStrings
+    )
 
     val latestSessionDisplayName by rememberUpdatedState(sessionDisplayName)
-    LaunchedEffect(sesiClient) {
-        sesiClient.onRemotePlaybackChanged = { snap ->
-            val latestPlayback = viewModel.playback.value
-            val currentTrack = latestPlayback.currentTrack
-            val currentPlaying = latestPlayback.status == PlaybackStatus.PLAYING ||
-                latestPlayback.status == PlaybackStatus.BUFFERING ||
-                latestPlayback.status == PlaybackStatus.READY
-            if (currentTrack?.id != snap.trackId) {
-                pendingRemoteSync = snap
-                val track = TrackItem(
-                    id = snap.trackId,
-                    title = snap.title,
-                    artist = snap.artist,
-                    durationMs = snap.durationMs,
-                    thumbnailUrl = snap.thumbnailUrl
-                )
-                viewModel.play(track, listOf(track), PlaybackContextType.RADIO, "Sesi · ${sesiClient.state.value.code}")
-            } else {
-                pendingRemoteSync = null
-                if (snap.isPlaying && !currentPlaying) {
-                    viewModel.resume()
-                } else if (!snap.isPlaying && currentPlaying) {
-                    viewModel.pause()
-                }
-                val targetPos = sesiClient.state.value.targetPositionMs()
-                if (abs(latestPlayback.positionMs - targetPos) > 1_200L) {
-                    viewModel.seekTo(targetPos)
-                }
-            }
-        }
-        sesiClient.onSessionClosed = {
-            pendingRemoteSync = null
-            viewModel.emitMessage(currentStrings.t("Sesi telah ditutup.", "Session has ended."))
-        }
-    }
-
-    // Complete initial position & play/pause alignment once the listener's new track finishes loading.
-    LaunchedEffect(pendingRemoteSync, playback.currentTrack?.id, playback.status, sesiState.isActive) {
-        val pending = pendingRemoteSync ?: return@LaunchedEffect
-        if (!sesiState.isActive || sesiState.isHost) {
-            pendingRemoteSync = null
-            return@LaunchedEffect
-        }
-        if (playback.currentTrack?.id != pending.trackId) return@LaunchedEffect
-        if (playback.status != PlaybackStatus.PLAYING &&
-            playback.status != PlaybackStatus.READY &&
-            playback.status != PlaybackStatus.PAUSED
-        ) {
-            return@LaunchedEffect
-        }
-        val targetPos = sesiClient.state.value.targetPositionMs()
-        if (abs(playback.positionMs - targetPos) > 1_200L) {
-            viewModel.seekTo(targetPos)
-        }
-        if (pending.isPlaying && playback.status == PlaybackStatus.PAUSED) {
-            viewModel.resume()
-        } else if (!pending.isPlaying && (playback.status == PlaybackStatus.PLAYING || playback.status == PlaybackStatus.READY)) {
-            viewModel.pause()
-        }
-        pendingRemoteSync = null
-    }
 
     LaunchedEffect(pendingDeepLink) {
         val link = pendingDeepLink ?: return@LaunchedEffect
@@ -462,8 +340,9 @@ internal fun YonsoundApp(
                 sharedPlaylistDeepLinkId = link.id
             }
             is YonsoundDeepLink.Track -> {
-                val localMatch = playback.currentTrack?.takeIf { it.id == link.id }
-                    ?: playback.queue.firstOrNull { it.id == link.id }
+                val pb = viewModel.playback.value
+                val localMatch = pb.currentTrack?.takeIf { it.id == link.id }
+                    ?: pb.queue.firstOrNull { it.id == link.id }
                     ?: library.recentTracks.firstOrNull { it.id == link.id }
                     ?: library.likedTracks.firstOrNull { it.id == link.id }
                     ?: library.playlists.asSequence().flatMap { it.tracks.asSequence() }
@@ -686,13 +565,13 @@ internal fun YonsoundApp(
 
     YonsoundNavigationBackHandler(
         uiState = uiState,
-        playback = playback,
+        hasCurrentTrack = activeTrackId != null,
         isArtistOpen = isArtistOpen,
         isAlbumOpen = isAlbumOpen,
         viewModel = viewModel
     )
 
-    val hasModalBlurOverlay = uiState.hasModalBlurOverlay(hasCurrentTrack = playback.currentTrack != null)
+    val hasModalBlurOverlay = uiState.hasModalBlurOverlay(hasCurrentTrack = activeTrackId != null)
 
     val activeAddPlaylist = remember(activeAddToPlaylistId, library.playlists) {
         activeAddToPlaylistId?.let { targetId ->
@@ -764,7 +643,7 @@ internal fun YonsoundApp(
         val layout = remember(maxWidth, maxHeight) { YonsoundLayoutSpec(maxWidth, maxHeight) }
         val metrics = rememberYonsoundMetrics(layout)
         val sideNavigation = layout.useNavigationRail
-        val hasTrack = playback.currentTrack != null
+        val hasTrack = activeTrackId != null
         val dockState = rememberDockCollapseState(
             hasTrack = hasTrack,
             sideNavigation = sideNavigation,
@@ -778,7 +657,11 @@ internal fun YonsoundApp(
                 when (tab) {
                     YonsoundTab.HOME -> exploreListState.requestScrollToItem(0)
                     YonsoundTab.SEARCH -> {
-                        val list = if (query.isBlank()) discoverListState else searchResultsListState
+                        val list = if (viewModel.query.value.isBlank()) {
+                            discoverListState
+                        } else {
+                            searchLists[viewModel.searchTab.value.ordinal]
+                        }
                         list.requestScrollToItem(0)
                     }
                     YonsoundTab.LIBRARY -> Unit
@@ -843,10 +726,10 @@ internal fun YonsoundApp(
                     },
                     bottomBar = {
                         YonsoundBottomDockBar(
-                            playback = playback,
+                            playbackFlow = viewModel.playback,
                             isResolvingStream = flags.isResolvingStream,
                             hasTrack = hasTrack,
-                            isCurrentTrackLiked = playback.currentTrack?.id in likedIds,
+                            isCurrentTrackLiked = activeTrackId in likedIds,
                             sideNavigation = sideNavigation,
                             currentTab = uiState.currentTab,
                             dockState = dockState,
@@ -869,22 +752,15 @@ internal fun YonsoundApp(
                             layout = layout,
                             uiState = uiState,
                             viewModel = viewModel,
-                            playback = playback,
+                            activeTrackId = activeTrackId,
                             flags = flags,
                             library = library,
                             auth = auth,
                             likedIds = likedIds,
                             listeningHistory = listeningHistory,
                             exploreListState = exploreListState,
-                            searchResultsListState = searchResultsListState,
+                            searchLists = searchLists,
                             discoverListState = discoverListState,
-                            query = query,
-                            searchTab = searchTab,
-                            results = results,
-                            searchHistory = searchHistory,
-                            searchSuggestions = searchSuggestions,
-                            topResult = topResult,
-                            localFuzzyTracks = localFuzzyTracks,
                             localAudio = localAudio,
                             syncingPlaylistIds = syncingPlaylistIds,
                             backupBusy = backupBusy,
@@ -900,15 +776,7 @@ internal fun YonsoundApp(
                             fontPreference = fontPreference,
                             aodEnabled = aodEnabled,
                             appLanguage = appLanguage,
-                            proxySettings = proxySettings,
-                            proxySettingsBusy = proxySettingsBusy,
-                            streamingSettings = streamingSettings,
-                            streamingMetrics = streamingMetrics,
-                            streamSourceHealth = streamSourceHealth,
-                            isRefreshingRoutes = isProbingStreamRoutes,
                             offlineDownloads = offlineDownloads,
-                            cacheSizeBytes = cacheSizeBytes,
-                            cacheBreakdown = cacheBreakdown,
                             openRewindStory = openRewindStory,
                             onLaunchImportPlaylistFile = {
                                 importPlaylistFileLauncher.launch(PLAYLIST_IMPORT_MIME_TYPES)
@@ -1017,7 +885,6 @@ internal fun YonsoundApp(
             YonsoundAppOverlays(
                 uiState = uiState,
                 viewModel = viewModel,
-                playback = playback,
                 flags = flags,
                 library = library,
                 auth = auth,
@@ -1065,5 +932,144 @@ internal fun YonsoundApp(
                 onDismissSharedPlaylistPreview = { sharedPlaylistDeepLinkId = null }
             )
         }
+    }
+}
+
+/**
+ * Isolated side-effect composable for Sesi (Listen Together) playback synchronization.
+ * Only composed while [sesiState.isActive] is true so per-second playback ticks never
+ * cause root [YonsoundApp] recompositions during normal solo listening.
+ */
+@Composable
+private fun SesiPlaybackSyncEffect(
+    viewModel: PlayerViewModel,
+    sesiClient: SesiClient,
+    sesiState: com.yonsound.app.session.SesiState,
+    activePlaybackIsLocal: Boolean,
+    currentStrings: com.yonsound.app.ui.theme.YonsoundStrings
+) {
+    // Only subscribe to live playback ticks while a Sesi room is active.
+    val playback = if (sesiState.isActive) {
+        viewModel.playback.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+    var pendingRemoteSync by remember { mutableStateOf<SesiPlaybackSnapshot?>(null) }
+    var lastHostPublishedTrackId by remember { mutableStateOf<String?>(null) }
+    var lastHostPublishedPlaying by remember { mutableStateOf<Boolean?>(null) }
+    var lastHostPublishedPosMs by remember { mutableStateOf(0L) }
+    var lastHostPublishedWallMs by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(
+        sesiState.isActive,
+        sesiState.isHost,
+        playback?.currentTrack?.id,
+        playback?.status,
+        playback?.positionMs
+    ) {
+        if (!sesiState.isActive || !sesiState.isHost || playback == null) {
+            lastHostPublishedTrackId = null
+            lastHostPublishedPlaying = null
+            return@LaunchedEffect
+        }
+        val track = playback.currentTrack ?: return@LaunchedEffect
+        if (!isShareableVideoId(track.id) || activePlaybackIsLocal) return@LaunchedEffect
+        if (playback.status == PlaybackStatus.BUFFERING && lastHostPublishedTrackId == track.id) {
+            return@LaunchedEffect
+        }
+        val isPlaying = playback.status == PlaybackStatus.PLAYING || playback.status == PlaybackStatus.READY
+        val posMs = playback.positionMs.coerceAtLeast(0L)
+        val nowMs = System.currentTimeMillis()
+        val trackChanged = lastHostPublishedTrackId != track.id
+        val playStateChanged = lastHostPublishedPlaying != isPlaying
+        val expectedPosMs = if (lastHostPublishedPlaying == true) {
+            lastHostPublishedPosMs + (nowMs - lastHostPublishedWallMs).coerceAtLeast(0L)
+        } else {
+            lastHostPublishedPosMs
+        }
+        val seekDetected = !trackChanged && abs(posMs - expectedPosMs) > 2_000L
+        val periodicResyncDue = isPlaying && (nowMs - lastHostPublishedWallMs) >= 30_000L
+
+        if (!trackChanged && !playStateChanged && !seekDetected && !periodicResyncDue) {
+            return@LaunchedEffect
+        }
+        lastHostPublishedTrackId = track.id
+        lastHostPublishedPlaying = isPlaying
+        lastHostPublishedPosMs = posMs
+        lastHostPublishedWallMs = nowMs
+
+        sesiClient.publishPlayback(
+            SesiPlaybackSnapshot(
+                trackId = track.id,
+                title = track.title,
+                artist = track.artist,
+                thumbnailUrl = track.thumbnailUrl,
+                durationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs,
+                isPlaying = isPlaying,
+                positionMs = posMs,
+                updatedAtServerMs = nowMs + sesiState.serverTimeOffsetMs
+            )
+        )
+    }
+
+    LaunchedEffect(sesiClient) {
+        sesiClient.onRemotePlaybackChanged = { snap ->
+            val latestPlayback = viewModel.playback.value
+            val currentTrack = latestPlayback.currentTrack
+            val currentPlaying = latestPlayback.status == PlaybackStatus.PLAYING ||
+                latestPlayback.status == PlaybackStatus.BUFFERING ||
+                latestPlayback.status == PlaybackStatus.READY
+            if (currentTrack?.id != snap.trackId) {
+                pendingRemoteSync = snap
+                val track = TrackItem(
+                    id = snap.trackId,
+                    title = snap.title,
+                    artist = snap.artist,
+                    durationMs = snap.durationMs,
+                    thumbnailUrl = snap.thumbnailUrl
+                )
+                viewModel.play(track, listOf(track), PlaybackContextType.RADIO, "Sesi · ${sesiClient.state.value.code}")
+            } else {
+                pendingRemoteSync = null
+                if (snap.isPlaying && !currentPlaying) {
+                    viewModel.resume()
+                } else if (!snap.isPlaying && currentPlaying) {
+                    viewModel.pause()
+                }
+                val targetPos = sesiClient.state.value.targetPositionMs()
+                if (abs(latestPlayback.positionMs - targetPos) > 1_200L) {
+                    viewModel.seekTo(targetPos)
+                }
+            }
+        }
+        sesiClient.onSessionClosed = {
+            pendingRemoteSync = null
+            viewModel.emitMessage(currentStrings.t("Sesi telah ditutup.", "Session has ended."))
+        }
+    }
+
+    LaunchedEffect(pendingRemoteSync, playback?.currentTrack?.id, playback?.status, sesiState.isActive) {
+        val pending = pendingRemoteSync ?: return@LaunchedEffect
+        if (!sesiState.isActive || sesiState.isHost || playback == null) {
+            pendingRemoteSync = null
+            return@LaunchedEffect
+        }
+        if (playback.currentTrack?.id != pending.trackId) return@LaunchedEffect
+        if (playback.status != PlaybackStatus.PLAYING &&
+            playback.status != PlaybackStatus.READY &&
+            playback.status != PlaybackStatus.PAUSED
+        ) {
+            return@LaunchedEffect
+        }
+        val targetPos = sesiClient.state.value.targetPositionMs()
+        if (abs(playback.positionMs - targetPos) > 1_200L) {
+            viewModel.seekTo(targetPos)
+        }
+        if (pending.isPlaying && playback.status == PlaybackStatus.PAUSED) {
+            viewModel.resume()
+        } else if (!pending.isPlaying && (playback.status == PlaybackStatus.PLAYING || playback.status == PlaybackStatus.READY)) {
+            viewModel.pause()
+        }
+        pendingRemoteSync = null
     }
 }

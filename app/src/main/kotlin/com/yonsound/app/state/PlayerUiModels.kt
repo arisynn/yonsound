@@ -1,5 +1,6 @@
 package com.yonsound.app.state
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yonsound.engine.api.AlbumItem
@@ -56,6 +57,7 @@ internal enum class ExploreMoodChip(val label: String, val query: String?) {
     INDIE("Indie", "indie pop alternatif indonesia")
 }
 
+@Immutable
 internal data class CatalogState(
     val loading: Boolean = false,
     val tracks: List<TrackItem> = emptyList(),
@@ -66,6 +68,7 @@ internal data class CatalogState(
     val albumSearchFailed: Boolean = false
 )
 
+@Immutable
 internal data class ArtistCatalogState(
     val artist: ArtistItem,
     val bannerUrl: String? = null,
@@ -78,6 +81,7 @@ internal data class ArtistCatalogState(
     val failed: Boolean = false
 )
 
+@Immutable
 internal data class AlbumCatalogState(
     val album: AlbumItem,
     val tracks: List<TrackItem> = emptyList(),
@@ -87,6 +91,7 @@ internal data class AlbumCatalogState(
 
 
 
+@Immutable
 internal data class CacheBreakdown(
     val audioBytes: Long = 0L,
     val artworkBytes: Long = 0L,

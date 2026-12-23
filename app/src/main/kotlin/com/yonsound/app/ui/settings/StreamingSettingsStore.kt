@@ -1,6 +1,7 @@
 package com.yonsound.app.ui.settings
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 
 internal const val DEFAULT_AUDIO_CACHE_LIMIT_MB = 150
 internal val ALLOWED_AUDIO_CACHE_LIMITS_MB = listOf(0, 50, 150, 300)
@@ -8,6 +9,7 @@ internal val ALLOWED_AUDIO_CACHE_LIMITS_MB = listOf(0, 50, 150, 300)
 internal fun sanitizeAudioCacheLimitMb(rawMb: Int): Int =
     if (rawMb in ALLOWED_AUDIO_CACHE_LIMITS_MB) rawMb else DEFAULT_AUDIO_CACHE_LIMIT_MB
 
+@Immutable
 internal data class StreamingSettings(
     val rotationEnabled: Boolean = true,
     val secondarySourceUrl: String = "",

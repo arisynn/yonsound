@@ -1,6 +1,7 @@
 package com.yonsound.app.ui.settings
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
@@ -19,6 +20,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+@Immutable
 internal data class ProxySettings(
     val enabled: Boolean = false,
     val endpoints: List<ProxyEndpoint> = emptyList()

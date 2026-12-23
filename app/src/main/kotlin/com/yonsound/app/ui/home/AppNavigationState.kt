@@ -262,14 +262,14 @@ internal fun rememberYonsoundUiState(
 @Composable
 internal fun YonsoundNavigationBackHandler(
     uiState: YonsoundUiState,
-    playback: PlaybackState,
+    hasCurrentTrack: Boolean,
     isArtistOpen: Boolean,
     isAlbumOpen: Boolean,
     viewModel: PlayerViewModel
 ) {
     // Safety net (Point 3): never allow Now Playing overlay or backdrop blur to get stuck when queue becomes empty
-    LaunchedEffect(playback.currentTrack) {
-        if (playback.currentTrack == null) {
+    LaunchedEffect(hasCurrentTrack) {
+        if (!hasCurrentTrack) {
             uiState.showNowPlaying = false
             uiState.showLyrics = false
         }
@@ -277,7 +277,7 @@ internal fun YonsoundNavigationBackHandler(
 
     BackHandler(
         enabled = uiState.showRewind || uiState.showLyrics ||
-            (uiState.showNowPlaying && playback.currentTrack != null) ||
+            (uiState.showNowPlaying && hasCurrentTrack) ||
             uiState.showSupportScreen || isAlbumOpen || isArtistOpen ||
             uiState.openedMixId != null || uiState.openedChartId != null ||
             uiState.openedPlaylistId != null || uiState.openedFolderId != null ||
@@ -287,7 +287,7 @@ internal fun YonsoundNavigationBackHandler(
         when {
             uiState.showRewind -> uiState.closeRewind()
             uiState.showLyrics -> uiState.showLyrics = false
-            uiState.showNowPlaying && playback.currentTrack != null -> uiState.showNowPlaying = false
+            uiState.showNowPlaying && hasCurrentTrack -> uiState.showNowPlaying = false
             uiState.showSupportScreen -> uiState.showSupportScreen = false
             isAlbumOpen -> viewModel.closeAlbum()
             isArtistOpen -> viewModel.closeArtist()

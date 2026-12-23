@@ -107,7 +107,6 @@ import kotlinx.coroutines.withContext
 internal fun YonsoundAppOverlays(
     uiState: YonsoundUiState,
     viewModel: PlayerViewModel,
-    playback: PlaybackState,
     flags: EngineFlags,
     library: LibraryState,
     auth: AuthState,
@@ -138,8 +137,31 @@ internal fun YonsoundAppOverlays(
 ) {
     val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
-    val streamRouteOptions by viewModel.streamRouteOptions.collectAsStateWithLifecycle()
-    val isProbingStreamRoutes by viewModel.isProbingStreamRoutes.collectAsStateWithLifecycle()
+    val needsLivePlayback = uiState.showNowPlaying ||
+        uiState.showQueueSheet ||
+        uiState.showAudioControlsSheet ||
+        uiState.showLyrics ||
+        uiState.showRewind ||
+        showSesiSheet ||
+        uiState.trackInfoTarget != null ||
+        showOfflineSheet ||
+        diagnosticTarget != null
+    val playback = if (needsLivePlayback) {
+        viewModel.playback.collectAsStateWithLifecycle().value
+    } else {
+        viewModel.playback.value
+    }
+    val needsRouteOptions = uiState.showNowPlaying || uiState.trackInfoTarget != null
+    val streamRouteOptions = if (needsRouteOptions) {
+        viewModel.streamRouteOptions.collectAsStateWithLifecycle().value
+    } else {
+        emptyList()
+    }
+    val isProbingStreamRoutes = if (needsRouteOptions) {
+        viewModel.isProbingStreamRoutes.collectAsStateWithLifecycle().value
+    } else {
+        false
+    }
     val shareTrack: (TrackItem) -> Unit = { target ->
         val url = trackShareUrl(target.id)
         val intent = Intent(Intent.ACTION_SEND).apply {

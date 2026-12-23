@@ -48,6 +48,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import com.yonsound.app.state.AlbumCatalogState
 import com.yonsound.app.state.ArtistCatalogState
 import com.yonsound.app.ui.components.ExpandingPlaylistAddDockCard
@@ -256,7 +258,7 @@ internal fun YonsoundNavigationRail(
 
 @Composable
 internal fun YonsoundBottomDockBar(
-    playback: PlaybackState,
+    playbackFlow: StateFlow<PlaybackState>,
     isResolvingStream: Boolean,
     hasTrack: Boolean,
     isCurrentTrackLiked: Boolean,
@@ -274,6 +276,7 @@ internal fun YonsoundBottomDockBar(
     onNext: () -> Unit
 ) {
     if (hasTrack || !sideNavigation || addModeContext.isActive) {
+        val playback by playbackFlow.collectAsStateWithLifecycle()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

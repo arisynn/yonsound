@@ -54,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -97,6 +98,7 @@ internal fun areSystemAnimatorsEnabled(): Boolean =
  * Adaptive layout metrics computed from current viewport constraints (`BoxWithConstraints`).
  * Handles phone portrait (compact), phone landscape (short height + wide), and tablets cleanly.
  */
+@Immutable
 internal data class YonsoundLayoutSpec(
     val widthDp: Dp,
     val heightDp: Dp
