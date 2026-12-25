@@ -1,5 +1,20 @@
 # Catatan rilis YonSound
 
+## [1.2.2](https://github.com/arisynn/yonsound/releases/tag/v1.2.2) · Android
+
+Pembaruan perbaikan **YonSound v1.2.2** — fokus pada sinkronisasi sampul di layar kunci, penanganan notifikasi/audio focus yang lebih aman, perbaikan mode putar acak (shuffle), serta penguatan stabilitas untuk Android 12–17 (termasuk HyperOS dan Android stok).
+
+### Perbaikan Pemutaran, Sampul & Shuffle
+
+- **Sampul Lagu di Layar Kunci / Notifikasi Selalu Sinkron**: pemuatan sampul media kini memakai loader OkHttp yang lebih cepat dan dibatasi memorinya (`<= 512px`), melakukan *prefetch* sampul lagu berikutnya, serta menyematkan data sampul ringkas per lagu sehingga sampul lama tidak lagi nyangkut di layar kunci atau panel notifikasi (HyperOS & Android 13–17).
+- **Musik Tidak Lagi Menyala Sendiri Saat Ada Notifikasi**: manajemen *audio focus* kini ditangani secara eksplisit — suara notifikasi atau sinyal fokus dari sistem/OEM tidak akan pernah menyalakan ulang lagu yang sedang di-pause atau di-stop manual. Pemulihan otomatis saat terjadi error jaringan juga kini menghormati status jeda pengguna.
+- **Perbaikan Putar Acak (Shuffle) Berhenti Otomatis**: mengaktifkan mode acak kini tidak lagi memutus isi ulang antrean Radio/Autoplay. Sisa antrean dihitung sesuai urutan acak sebenarnya, lagu yang sedang diputar selalu dikunci di posisi awal saat antrean dimuat ulang, dan lagu Radio baru selalu dimasukkan setelah lagu yang sedang berjalan.
+
+### Stabilitas & Kesiapan Android 17
+
+- **Lebih Tahan Terhadap Penutupan Tiba-Tiba**: menangani pembatasan *foreground service* Android 12–17 tanpa crash, menjaga pemutaran tetap hidup saat aplikasi digeser dari Recents selama jeda fokus sementara, menghapus pengecekan null yang berisiko di `YonsoundDataSource`, dan mengurangi broadcast latar belakang yang tidak perlu saat widget tidak terpasang.
+- **Manajemen Memori Lebih Aman**: membersihkan cache memori gambar aplikasi dan widget secara otomatis saat sistem memberi sinyal tekanan memori (`onTrimMemory`) serta menangani penolakan fokus audio latar belakang Android 17 dengan rapi.
+
 ## [1.2.1](https://github.com/arisynn/yonsound/releases/tag/v1.2.1) · Android
 
 Pembaruan besar **YonSound v1.2.1** — **sangat disarankan segera memperbarui!** Dibanding seri sebelumnya (`v1.1.2`), pembaruan ini jauh lebih hemat kuota internet (**hemat ~40–65%**), ukuran aplikasi lebih ringan & lebih mulus saat memutar musik, membawa tampilan navigasi bawah dan widget layar utama yang sepenuhnya baru, lirik otomatis untuk musik lokal, serta pemutaran yang makin stabil.
