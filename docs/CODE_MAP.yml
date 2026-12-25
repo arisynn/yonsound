@@ -2,7 +2,7 @@
 # Read a file's top KDoc header (`head -n 15`) before modifying it.
 # Do NOT break invariants listed under `invariants`.
 
-version: "1.2.2"
+version: "1.2.3"
 modules:
   app:
     role: "Android Jetpack Compose UI shell, ViewModel state/controllers, widget, updater"

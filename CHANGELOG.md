@@ -1,5 +1,14 @@
 # Catatan rilis YonSound
 
+## [1.2.3](https://github.com/arisynn/yonsound/releases/tag/v1.2.3) · Android
+
+Pembaruan perbaikan cepat **YonSound v1.2.3** — menyelesaikan secara tuntas masalah sampul album yang nyangkut di notifikasi, layar kunci, dan **Hyper Island (HyperOS)** serta Android 13–17.
+
+### Perbaikan Sampul Notifikasi, Layar Kunci & Hyper Island
+
+- **Sampul Selalu Ikut Berganti di Notifikasi, Lock Screen & Hyper Island**: sampul lagu kini disajikan lewat `ContentProvider` lokal *read-only* (`content://…media_artwork/<hash>.jpg`) dan pembungkus sesi `YonsoundSessionPlayer`, sehingga SystemUI dan HyperOS langsung membaca URI lokal unik tiap lagu tanpa nyangkut di sampul lama.
+- **Tanpa Bloat Antrean & Anti-Throttle Notifikasi**: menghapus mutasi `replaceMediaItem(artworkData)` pada antrean (yang sebelumnya menumpuk bitmap di Binder IPC `setQueue()`), menurunkan ukuran bitmap notifikasi ke batas ringan `<= 320px` dengan *disk cache* atomik terbatas (48 sampul), memperbaiki prioritas *prefetch* lagu aktif, serta menggabungkan pembaruan tombol notifikasi (`setCustomLayout`) agar tidak memicu *throttling* notifikasi.
+
 ## [1.2.2](https://github.com/arisynn/yonsound/releases/tag/v1.2.2) · Android
 
 Pembaruan perbaikan **YonSound v1.2.2** — fokus pada sinkronisasi sampul di layar kunci, penanganan notifikasi/audio focus yang lebih aman, perbaikan mode putar acak (shuffle), serta penguatan stabilitas untuk Android 12–17 (termasuk HyperOS dan Android stok).
