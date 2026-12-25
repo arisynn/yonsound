@@ -148,6 +148,8 @@ modules:
         - "EngineImportExportCoordinator.kt: YT library sync, M3U8/TXT/backup JSON import-export"
       playback:
         - "YonsoundMediaService.kt: MediaLibraryService foreground notification & audio routing host"
+        - "YonsoundAudioFocusController.kt: Explicit AudioFocusStateMachine preventing notification auto-resume & handling Android 17 focus denial"
+        - "YonsoundMediaArtworkLoader.kt: OkHttp-backed memory-bounded MediaSession BitmapLoader & atomic artworkData caching"
         - "YonsoundDataSource.kt: Custom Media3 DataSource resolving/refreshing expired stream URLs"
         - "MediaSessionCallbackHandler.kt: MediaLibrarySession custom commands & Browse tree"
         - "MediaServiceAudioEffects.kt: AudioEffect/LoudnessEnhancer/Equalizer hardware binding"

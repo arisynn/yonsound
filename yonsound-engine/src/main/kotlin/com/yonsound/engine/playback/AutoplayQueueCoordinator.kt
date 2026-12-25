@@ -200,6 +200,26 @@ internal class AutoplayQueueCoordinator(
         return forceSkipRefresh
     }
 
+    private fun remainingUpcomingInPlayOrder(player: Player): Int {
+        if (!player.shuffleModeEnabled) {
+            return (player.mediaItemCount - 1 - player.currentMediaItemIndex).coerceAtLeast(0)
+        }
+        val timeline = player.currentTimeline
+        var idx = player.currentMediaItemIndex
+        if (idx !in 0 until player.mediaItemCount || timeline.isEmpty) return 0
+        var count = 0
+        val maxCheck = LOOKAHEAD_REFILL_THRESHOLD + 2
+        val visited = HashSet<Int>(maxCheck + 1)
+        visited.add(idx)
+        while (count < maxCheck) {
+            val next = timeline.getNextWindowIndex(idx, player.repeatMode, /* shuffleModeEnabled = */ true)
+            if (next == androidx.media3.common.C.INDEX_UNSET || !visited.add(next)) break
+            count++
+            idx = next
+        }
+        return count
+    }
+
     fun canExtendQueue(
         player: Player,
         rewindSoundtrackToken: String?,
@@ -219,7 +239,9 @@ internal class AutoplayQueueCoordinator(
             looping = player.repeatMode != Player.REPEAT_MODE_OFF,
             shuffled = player.shuffleModeEnabled,
             forced = forceRefresh,
-            lookaheadThreshold = LOOKAHEAD_REFILL_THRESHOLD
+            lookaheadThreshold = LOOKAHEAD_REFILL_THRESHOLD,
+            remainingInOrder = remainingUpcomingInPlayOrder(player),
+            allowShuffled = true
         )
     }
 
@@ -249,7 +271,7 @@ internal class AutoplayQueueCoordinator(
         val activeChip = currentFlags.activeMoodChipId?.let { activeId ->
             currentFlags.availableMoodChips.firstOrNull { it.id == activeId }
         }
-        val remainingUpcoming = (player.mediaItemCount - 1 - player.currentMediaItemIndex).coerceAtLeast(0)
+        val remainingUpcoming = remainingUpcomingInPlayOrder(player)
         val desiredCount = if (forceRefresh) {
             TARGET_LOOKAHEAD_BUFFER
         } else {
@@ -376,7 +398,18 @@ internal class AutoplayQueueCoordinator(
                     empty = true
                     return@launch
                 }
+                val oldCount = player.mediaItemCount
                 player.addMediaItems(next.map { toMediaItem(it, QueueOrigin.AUTOPLAY) })
+                if (player.shuffleModeEnabled && player is MediaController) {
+                    val appendCmd = androidx.media3.session.SessionCommand(
+                        ACTION_APPEND_SHUFFLED_TAIL,
+                        android.os.Bundle.EMPTY
+                    )
+                    if (player.availableSessionCommands.contains(appendCmd)) {
+                        val args = android.os.Bundle().apply { putInt(EXTRA_OLD_QUEUE_SIZE, oldCount) }
+                        player.sendCustomCommand(appendCmd, args)
+                    }
+                }
                 syncPlaybackSnapshot(player)
                 persistSession(player, true)
                 val quality = YonsoundSourceBridge.getQuality()

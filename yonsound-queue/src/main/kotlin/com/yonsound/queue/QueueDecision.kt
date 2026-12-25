@@ -101,9 +101,14 @@ object QueueDecision {
         looping: Boolean,
         shuffled: Boolean,
         forced: Boolean,
-        lookaheadThreshold: Int
-    ): Boolean = current in 0 until size && !looping && !shuffled &&
-        (forced || (playingIntent && size - current - 1 <= lookaheadThreshold))
+        lookaheadThreshold: Int,
+        remainingInOrder: Int? = null,
+        allowShuffled: Boolean = false
+    ): Boolean {
+        val remaining = remainingInOrder ?: (size - current - 1)
+        return current in 0 until size && !looping && (!shuffled || allowShuffled) &&
+            (forced || (playingIntent && remaining <= lookaheadThreshold))
+    }
 
     /** Current identity and user intent must still match when a suspended refill returns. */
     data class RefillAnchor(

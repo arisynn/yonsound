@@ -114,6 +114,45 @@ class QueueDecisionTest {
         assertFalse(allowed(12, 8, true, true, false, true))
         assertFalse(allowed(12, 8, true, false, true, true))
         assertFalse(allowed(0, -1, true, false, false, true))
+        assertTrue(
+            QueueDecision.refillAllowed(
+                size = 12,
+                current = 0,
+                playingIntent = true,
+                looping = false,
+                shuffled = true,
+                forced = false,
+                lookaheadThreshold = 3,
+                remainingInOrder = 2,
+                allowShuffled = true
+            )
+        )
+        assertFalse(
+            QueueDecision.refillAllowed(
+                size = 12,
+                current = 11,
+                playingIntent = true,
+                looping = false,
+                shuffled = true,
+                forced = false,
+                lookaheadThreshold = 3,
+                remainingInOrder = 6,
+                allowShuffled = true
+            )
+        )
+        assertFalse(
+            QueueDecision.refillAllowed(
+                size = 12,
+                current = 11,
+                playingIntent = true,
+                looping = true,
+                shuffled = true,
+                forced = true,
+                lookaheadThreshold = 3,
+                remainingInOrder = 0,
+                allowShuffled = true
+            )
+        )
     }
 
     @Test

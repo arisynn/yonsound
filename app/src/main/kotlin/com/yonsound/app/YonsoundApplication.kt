@@ -1,6 +1,7 @@
 package com.yonsound.app
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -19,6 +20,18 @@ class YonsoundApplication : Application(), ImageLoaderFactory {
                     .build()
             }
             .build()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        val isLowMemory = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        if (isLowMemory) {
+            runCatching { imageLoader.memoryCache?.clear() }
+            runCatching { YonsoundWidgetProvider.clearArtworkMemoryCache() }
+        }
     }
 
     companion object {

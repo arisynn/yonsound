@@ -268,8 +268,11 @@ internal class YonsoundDataSource(
                 }
                 val canRecover = (isSabrSps3 || (failed?.sabrDescriptor != null) ||
                     (httpStatus != null && isRecoverableHttpStatus(httpStatus))) &&
-                    remainingExpiredRetries > 0 && spec != null && failed != null && trackId != null
-                if (!canRecover) {
+                    remainingExpiredRetries > 0
+                val safeSpec = spec
+                val safeFailed = failed
+                val safeTrackId = trackId
+                if (!canRecover || safeSpec == null || safeFailed == null || safeTrackId == null) {
                     val reason = when {
                         isSabrSps3 -> "SABR_SPS_3"
                         isPoToken403 -> "PO_TOKEN_403 (HTTP 403)"
@@ -293,9 +296,6 @@ internal class YonsoundDataSource(
                     }
                     throw error
                 }
-                val safeSpec = spec!!
-                val safeFailed = failed!!
-                val safeTrackId = trackId!!
                 val nextPosition = safeSpec.position + bytesRead
                 val nextLength = if (safeSpec.length != C.LENGTH_UNSET.toLong()) {
                     (safeSpec.length - bytesRead).coerceAtLeast(0L)

@@ -446,9 +446,18 @@ internal class YonsoundPlayback(
             (startIndex..startIndex + 2).mapNotNull { timeline.getOrNull(it)?.mediaId }.toSet()
         )
         player.setMediaItems(timeline, startIndex, startPositionMs)
+        player.reanchorShuffleIfEnabled()
         player.prepare()
         player.play()
         updateFromPlayer(player)
+    }
+
+    private fun MediaController.reanchorShuffleIfEnabled() {
+        if (!shuffleModeEnabled || mediaItemCount <= 1) return
+        val cmd = SessionCommand(ACTION_REANCHOR_SHUFFLE, Bundle.EMPTY)
+        if (availableSessionCommands.contains(cmd)) {
+            sendCustomCommand(cmd, Bundle.EMPTY)
+        }
     }
 
     private fun persistSessionAsync(player: Player?, force: Boolean = false) {
@@ -898,6 +907,7 @@ internal class YonsoundPlayback(
                 failedPositionMs = null
                 val items = (0 until mediaItemCount).map { getMediaItemAt(it) }
                 setMediaItems(items, savedIdx, savedPosMs)
+                reanchorShuffleIfEnabled()
                 prepare()
                 playWhenReady = targetPlayWhenReady
                 if (targetPlayWhenReady) play()
@@ -946,6 +956,7 @@ internal class YonsoundPlayback(
             )
         }
         setMediaItems(items, savedIdx, savedPosMs)
+        reanchorShuffleIfEnabled()
         prepare()
         playWhenReady = targetPlayWhenReady
         if (targetPlayWhenReady) play()
@@ -1000,6 +1011,7 @@ internal class YonsoundPlayback(
                 )
             }
             setMediaItems(items, savedIdx, savedPosMs)
+            reanchorShuffleIfEnabled()
             prepare()
             playWhenReady = wasPlayWhenReady
             prefetchUpcomingFromPlayer(this)
@@ -1270,13 +1282,21 @@ internal class YonsoundPlayback(
                 YonsoundAudioCache.evictTrack(track.id)
                 if (autoRecoveryAttemptedKey != recoveryKey) {
                     autoRecoveryAttemptedKey = recoveryKey
-                    reloadCurrentTrackFull(preservePositionMs = errorPosMs, forcePlay = true, invalidateRoute = false)
+                    reloadCurrentTrackFull(
+                        preservePositionMs = errorPosMs,
+                        forcePlay = player.playWhenReady,
+                        invalidateRoute = false
+                    )
                     return
                 }
             }
             if ((httpStatus == 403 || httpStatus == 410) && track != null && autoRecoveryAttemptedKey != recoveryKey) {
                 autoRecoveryAttemptedKey = recoveryKey
-                refreshCurrentStream(preservePositionMs = errorPosMs, forcePlay = true, manualSwitch = false)
+                refreshCurrentStream(
+                    preservePositionMs = errorPosMs,
+                    forcePlay = player.playWhenReady,
+                    manualSwitch = false
+                )
                 return
             }
             _events.tryEmit(
@@ -1483,7 +1503,7 @@ internal fun executeShuffleToggle(
     if (wasPlayWhenReady && !target.playWhenReady) {
         target.restorePlayWhenReady()
     }
-    if (!enabled && changed) {
+    if (changed) {
         target.maybeExtendAutoplay()
     }
 }

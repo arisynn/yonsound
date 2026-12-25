@@ -45,14 +45,120 @@ class ShuffleAndDiagnosticsTest {
         assertEquals(listOf(true), target.anchoredCommands)
         assertTrue(target.directModes.isEmpty())
         assertEquals(1, target.cancelRefillCount)
-        assertEquals(0, target.extendAutoplayCount)
+        assertEquals(1, target.extendAutoplayCount)
 
         // Rapid toggle OFF while session has not yet reflected ON still dispatches OFF cleanly.
         executeShuffleToggle(enabled = false, currentEffectiveShuffle = true, target = target)
         assertTrue(target.playWhenReady)
         assertEquals(listOf(true, false), target.anchoredCommands)
         assertEquals(1, target.cancelRefillCount)
-        assertEquals(1, target.extendAutoplayCount)
+        assertEquals(2, target.extendAutoplayCount)
+    }
+
+    @Test
+    fun appendedShuffleOrderPlacesNewAutoplayTracksStrictlyAfterCurrentTrack() {
+        val random = Random(99L)
+        val initialOrder = intArrayOf(2, 0, 4, 1, 3)
+        // Playing index 4 (slot 2); played prefix = [2, 0, 4], upcoming existing = [1, 3]
+        val appended = buildAppendedShuffleOrder(
+            previousOrder = initialOrder,
+            itemCount = 9,
+            currentIndex = 4,
+            oldCount = 5,
+            random = random
+        )
+        assertEquals(9, appended.size)
+        assertEquals((0 until 9).toSet(), appended.toSet())
+        assertEquals(listOf(2, 0, 4), appended.take(3))
+        assertEquals(listOf(1, 3), appended.slice(3..4))
+        assertEquals((5..8).toSet(), appended.slice(5..8).toSet())
+
+        // Handles missing previous order cleanly without dropping indices.
+        val fallback = buildAppendedShuffleOrder(
+            previousOrder = null,
+            itemCount = 6,
+            currentIndex = 2,
+            oldCount = 3,
+            random = random
+        )
+        assertEquals(6, fallback.size)
+        assertEquals((0 until 6).toSet(), fallback.toSet())
+        val slot = fallback.indexOf(2)
+        assertTrue(fallback.slice((slot + 1)..fallback.lastIndex).containsAll(listOf(3, 4, 5)))
+    }
+
+    @Test
+    fun audioFocusStateMachineNeverResumesPausedPlaybackOnNotificationGain() {
+        val sm = AudioFocusStateMachine()
+
+        // 1. Paused manually: spurious AUDIOFOCUS_GAIN from notification must never start music.
+        sm.onUserPausedOrStopped()
+        assertEquals(
+            AudioFocusStateMachine.FocusAction.NONE,
+            sm.onFocusChange(AudioFocusStateMachine.FocusChange.GAIN, isPlayingOrIntent = false, isUserManuallyPaused = true)
+        )
+
+        // 2. Notification arrives while paused: never mark pausedByTransientLoss.
+        assertEquals(
+            AudioFocusStateMachine.FocusAction.NONE,
+            sm.onFocusChange(AudioFocusStateMachine.FocusChange.LOSS_TRANSIENT, isPlayingOrIntent = false, isUserManuallyPaused = true)
+        )
+        assertFalse(sm.pausedByTransientLoss)
+        assertEquals(
+            AudioFocusStateMachine.FocusAction.NONE,
+            sm.onFocusChange(AudioFocusStateMachine.FocusChange.GAIN, isPlayingOrIntent = false, isUserManuallyPaused = true)
+        )
+
+        // 3. Actively playing + transient notification loss -> pauses, then resumes cleanly on GAIN.
+        sm.onPlaybackStarted()
+        sm.onFocusRequestResult(true)
+        assertEquals(
+            AudioFocusStateMachine.FocusAction.PAUSE_TRANSIENT,
+            sm.onFocusChange(AudioFocusStateMachine.FocusChange.LOSS_TRANSIENT, isPlayingOrIntent = true, isUserManuallyPaused = false)
+        )
+        assertTrue(sm.pausedByTransientLoss)
+        assertEquals(
+            AudioFocusStateMachine.FocusAction.RESUME,
+            sm.onFocusChange(AudioFocusStateMachine.FocusChange.GAIN, isPlayingOrIntent = false, isUserManuallyPaused = false)
+        )
+
+        // 4. User pauses manually during transient loss -> GAIN must NOT resume playback.
+        assertEquals(
+            AudioFocusStateMachine.FocusAction.PAUSE_TRANSIENT,
+            sm.onFocusChange(AudioFocusStateMachine.FocusChange.LOSS_TRANSIENT, isPlayingOrIntent = true, isUserManuallyPaused = false)
+        )
+        sm.onUserPausedOrStopped()
+        assertEquals(
+            AudioFocusStateMachine.FocusAction.NONE,
+            sm.onFocusChange(AudioFocusStateMachine.FocusChange.GAIN, isPlayingOrIntent = false, isUserManuallyPaused = true)
+        )
+
+        // 5. Ducking restores volume without invoking RESUME.
+        sm.onPlaybackStarted()
+        sm.onFocusRequestResult(true)
+        assertEquals(
+            AudioFocusStateMachine.FocusAction.DUCK,
+            sm.onFocusChange(AudioFocusStateMachine.FocusChange.LOSS_TRANSIENT_CAN_DUCK, isPlayingOrIntent = true, isUserManuallyPaused = false)
+        )
+        assertEquals(
+            AudioFocusStateMachine.FocusAction.UNDUCK,
+            sm.onFocusChange(AudioFocusStateMachine.FocusChange.GAIN, isPlayingOrIntent = true, isUserManuallyPaused = false)
+        )
+
+        // 6. Permanent focus loss clears transient flag so later GAIN never auto-resumes.
+        assertEquals(
+            AudioFocusStateMachine.FocusAction.PAUSE_PERMANENT,
+            sm.onFocusChange(AudioFocusStateMachine.FocusChange.LOSS, isPlayingOrIntent = true, isUserManuallyPaused = false)
+        )
+        assertEquals(
+            AudioFocusStateMachine.FocusAction.NONE,
+            sm.onFocusChange(AudioFocusStateMachine.FocusChange.GAIN, isPlayingOrIntent = false, isUserManuallyPaused = false)
+        )
+
+        // 7. Android 17 background audio focus denial clears flags safely.
+        sm.onFocusRequestResult(false)
+        assertFalse(sm.hasFocus)
+        assertFalse(sm.pausedByTransientLoss)
     }
 
     @Test

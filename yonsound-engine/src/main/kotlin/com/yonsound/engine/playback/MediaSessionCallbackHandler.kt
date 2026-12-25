@@ -25,6 +25,9 @@ import kotlin.random.Random
 internal const val ACTION_TOGGLE_LIKE = "com.yonsound.action.TOGGLE_LIKE"
 internal const val ACTION_TOGGLE_SHUFFLE = "com.yonsound.action.TOGGLE_SHUFFLE"
 internal const val EXTRA_SHUFFLE_ENABLED = "shuffle_enabled"
+internal const val ACTION_REANCHOR_SHUFFLE = "com.yonsound.action.REANCHOR_SHUFFLE"
+internal const val ACTION_APPEND_SHUFFLED_TAIL = "com.yonsound.action.APPEND_SHUFFLED_TAIL"
+internal const val EXTRA_OLD_QUEUE_SIZE = "old_queue_size"
 internal const val ACTION_CYCLE_REPEAT = "com.yonsound.action.CYCLE_REPEAT"
 
 /**
@@ -56,6 +59,54 @@ internal fun buildAnchoredShuffleOrder(
     return result
 }
 
+/**
+ * Preserves the played history prefix and unplayed existing tracks while appending newly added
+ * indices (`oldCount until itemCount`) strictly AFTER [currentIndex] in shuffled order.
+ * Prevents newly fetched Radio/Autoplay items from landing behind the playhead and causing playback to stop.
+ */
+internal fun buildAppendedShuffleOrder(
+    previousOrder: IntArray?,
+    itemCount: Int,
+    currentIndex: Int,
+    oldCount: Int,
+    random: Random = Random.Default
+): IntArray {
+    if (itemCount <= 0) return IntArray(0)
+    val safeOldCount = oldCount.coerceIn(0, itemCount)
+    if (safeOldCount <= 0 || safeOldCount >= itemCount) {
+        return buildAnchoredShuffleOrder(itemCount, currentIndex, random)
+    }
+    val seen = BooleanArray(safeOldCount)
+    val existing = ArrayList<Int>(safeOldCount)
+    if (previousOrder != null) {
+        for (idx in previousOrder) {
+            if (idx in 0 until safeOldCount && !seen[idx]) {
+                seen[idx] = true
+                existing.add(idx)
+            }
+        }
+    }
+    for (idx in 0 until safeOldCount) {
+        if (!seen[idx]) existing.add(idx)
+    }
+    val currentSlot = if (currentIndex in 0 until safeOldCount) existing.indexOf(currentIndex) else -1
+    val prefix = if (currentSlot >= 0) existing.subList(0, currentSlot + 1) else emptyList()
+    val upcomingExisting = if (currentSlot >= 0) existing.subList(currentSlot + 1, existing.size) else existing
+    val appended = IntArray(itemCount - safeOldCount) { safeOldCount + it }
+    for (i in appended.lastIndex downTo 1) {
+        val j = random.nextInt(i + 1)
+        val tmp = appended[i]
+        appended[i] = appended[j]
+        appended[j] = tmp
+    }
+    val result = IntArray(itemCount)
+    var cursor = 0
+    for (idx in prefix) result[cursor++] = idx
+    for (idx in upcomingExisting) result[cursor++] = idx
+    for (idx in appended) result[cursor++] = idx
+    return result
+}
+
 internal fun MediaSession.ControllerInfo.isOwnApp(): Boolean = uid == Process.myUid()
 
 /**
@@ -69,8 +120,15 @@ internal class MediaSessionCallbackHandler(
     private val onApplyNormalizeAudio: (Boolean) -> Boolean,
     private val getNormalizeAudioEnabled: () -> Boolean,
     private val onApplyPreferredAudioDevice: (ExoPlayer, Int?) -> Pair<Boolean, Int?>,
-    private val getPreferredAudioDeviceId: () -> Int?
+    private val getPreferredAudioDeviceId: () -> Int?,
+    private val onMediaButtonPlayIntent: () -> Unit = {},
+    private val onMediaButtonPauseIntent: () -> Unit = {}
 ) : MediaSession.Callback {
+    private var lastShuffleOrder: IntArray? = null
+
+    fun clearShuffleOrderCache() {
+        lastShuffleOrder = null
+    }
 
     override fun onConnect(
         session: MediaSession,
@@ -85,6 +143,8 @@ internal class MediaSessionCallbackHandler(
                     .add(YonsoundSourceBridge.setPreferredAudioDeviceCommand())
                     .add(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_REANCHOR_SHUFFLE, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_APPEND_SHUFFLED_TAIL, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
                     .build()
             )
@@ -156,8 +216,10 @@ internal class MediaSessionCallbackHandler(
         when (keyEvent.keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                 if (player.isPlaying) {
+                    onMediaButtonPauseIntent()
                     player.pause()
                 } else if (player.mediaItemCount > 0) {
+                    onMediaButtonPlayIntent()
                     if (player.playbackState == Player.STATE_IDLE) player.prepare()
                     player.play()
                 }
@@ -165,12 +227,14 @@ internal class MediaSessionCallbackHandler(
             }
             KeyEvent.KEYCODE_MEDIA_PLAY -> {
                 if (player.mediaItemCount > 0) {
+                    onMediaButtonPlayIntent()
                     if (player.playbackState == Player.STATE_IDLE) player.prepare()
                     player.play()
                 }
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> {
+                onMediaButtonPauseIntent()
                 player.pause()
                 return true
             }
@@ -257,12 +321,53 @@ internal class MediaSessionCallbackHandler(
                 val wasPlayWhenReady = player.playWhenReady
                 if (target && !player.shuffleModeEnabled && player.mediaItemCount > 1) {
                     val order = buildAnchoredShuffleOrder(player.mediaItemCount, player.currentMediaItemIndex)
+                    lastShuffleOrder = order
                     player.setShuffleOrder(DefaultShuffleOrder(order, System.nanoTime()))
+                } else if (!target) {
+                    lastShuffleOrder = null
                 }
                 player.shuffleModeEnabled = target
                 // Defensive invariant: toggling shuffle must never clear active playback intent.
                 if (wasPlayWhenReady && !player.playWhenReady) {
                     player.playWhenReady = true
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            ACTION_REANCHOR_SHUFFLE -> {
+                if (!controller.isOwnApp()) {
+                    return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                }
+                if (player.shuffleModeEnabled && player.mediaItemCount > 1) {
+                    val wasPlayWhenReady = player.playWhenReady
+                    val order = buildAnchoredShuffleOrder(player.mediaItemCount, player.currentMediaItemIndex)
+                    lastShuffleOrder = order
+                    player.setShuffleOrder(DefaultShuffleOrder(order, System.nanoTime()))
+                    if (wasPlayWhenReady && !player.playWhenReady) {
+                        player.playWhenReady = true
+                    }
+                } else if (!player.shuffleModeEnabled) {
+                    lastShuffleOrder = null
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            ACTION_APPEND_SHUFFLED_TAIL -> {
+                if (!controller.isOwnApp()) {
+                    return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                }
+                val oldCount = args.getInt(EXTRA_OLD_QUEUE_SIZE, -1)
+                if (player.shuffleModeEnabled && player.mediaItemCount > 1 && oldCount in 1 until player.mediaItemCount) {
+                    val wasPlayWhenReady = player.playWhenReady
+                    val order = buildAppendedShuffleOrder(
+                        previousOrder = lastShuffleOrder,
+                        itemCount = player.mediaItemCount,
+                        currentIndex = player.currentMediaItemIndex,
+                        oldCount = oldCount
+                    )
+                    lastShuffleOrder = order
+                    player.setShuffleOrder(DefaultShuffleOrder(order, System.nanoTime()))
+                    if (wasPlayWhenReady && !player.playWhenReady) {
+                        player.playWhenReady = true
+                    }
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }

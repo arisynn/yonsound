@@ -125,6 +125,20 @@ internal class MediaServiceAudioEffects(
         }
     }
 
+    private var isDucked: Boolean = false
+    private var normalizationLinearGain: Float = 1.0f
+
+    fun setDucking(player: ExoPlayer?, ducked: Boolean) {
+        if (isDucked == ducked) return
+        isDucked = ducked
+        applyEffectiveVolume(player)
+    }
+
+    private fun applyEffectiveVolume(player: ExoPlayer?) {
+        val target = if (isDucked) (normalizationLinearGain * DUCK_VOLUME_FACTOR).coerceIn(0.1f, 1.0f) else normalizationLinearGain
+        runCatching { player?.volume = target }
+    }
+
     fun applyVolumeNormalization(player: ExoPlayer?) {
         val enhancer = loudnessEnhancer
         if (!normalizeAudioEnabled) {
@@ -134,7 +148,8 @@ internal class MediaServiceAudioEffects(
             }
             if (normalizationAppliedAttenuation) {
                 normalizationAppliedAttenuation = false
-                runCatching { player?.volume = 1.0f }
+                normalizationLinearGain = 1.0f
+                applyEffectiveVolume(player)
             }
             return
         }
@@ -153,7 +168,8 @@ internal class MediaServiceAudioEffects(
         if (targetDb >= 0f) {
             if (normalizationAppliedAttenuation) {
                 normalizationAppliedAttenuation = false
-                runCatching { player?.volume = 1.0f }
+                normalizationLinearGain = 1.0f
+                applyEffectiveVolume(player)
             }
             val gainMb = (targetDb * 100f).roundToInt().coerceIn(0, 600)
             runCatching {
@@ -167,7 +183,8 @@ internal class MediaServiceAudioEffects(
             }
             val linearGain = 10.0.pow(targetDb / 20.0).toFloat().coerceIn(0.45f, 1.0f)
             normalizationAppliedAttenuation = true
-            runCatching { player?.volume = linearGain }
+            normalizationLinearGain = linearGain
+            applyEffectiveVolume(player)
         }
     }
 
@@ -271,6 +288,7 @@ internal class MediaServiceAudioEffects(
     }
 
     companion object {
+        private const val DUCK_VOLUME_FACTOR = 0.25f
         private val replayGainTrackRegex = Regex(
             """(?i)replaygain_track_gain\s*[=:,\]\s]*?(?:values?\s*=\s*\[)?\s*([+-]?\d+(?:\.\d+)?)\s*(?:db)?"""
         )
