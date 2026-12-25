@@ -16,14 +16,37 @@ import com.yonsound.engine.core.withArtworkSize
 import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
+ * Computes a stable SHA-256 cache key for inline `artworkData` bytes so Media3's
+ * `MediaSessionLegacyStub` gets synchronous cache hits from `decodeBitmap` instead of
+ * flashing `ALBUM_ART = null` on background track transitions.
+ */
+internal fun artworkBytesCacheKey(data: ByteArray): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(data)
+    val hex = CharArray(digest.size * 2)
+    val chars = "0123456789abcdef"
+    for (i in digest.indices) {
+        val v = digest[i].toInt() and 0xFF
+        hex[i * 2] = chars[v ushr 4]
+        hex[i * 2 + 1] = chars[v and 0x0F]
+    }
+    return String(hex)
+}
+
+/**
  * Fast, OkHttp-backed, memory-bounded [BitmapLoader] for Media3's [androidx.media3.session.MediaSession].
  *
- * Ensures lock-screen and notification-shade artwork stays sharp, loads reliably over mobile data,
- * prefetches cleanly ahead of track transitions, and respects Android 17 notification bitmap memory limits.
+ * Key guarantees for background / lock-screen skipping (HyperOS & Android 13-17):
+ * - Separate executors so background prefetching never starves the active track's artwork.
+ * - In-flight request deduplication so `MediaSessionLegacyStub`, `DefaultMediaNotificationProvider`,
+ *   and `YonsoundMediaService` share one HTTP download per cover URL.
+ * - Synchronous `decodeBitmap(data)` hits for already-decoded `artworkData` bytes so
+ *   `MediaSessionLegacyStub.updateMetadataIfChanged()` never clears `ALBUM_ART` to `null`.
  */
 @OptIn(UnstableApi::class)
 internal class YonsoundMediaArtworkLoader(
@@ -39,27 +62,45 @@ internal class YonsoundMediaArtworkLoader(
         .followSslRedirects(true)
         .build()
 
-    private val executor = Executors.newFixedThreadPool(2) { runnable ->
-        Thread(runnable, "yonsound-artwork-loader").apply { isDaemon = true }
+    private val activeExecutor = Executors.newFixedThreadPool(2) { runnable ->
+        Thread(runnable, "yonsound-art-active").apply { isDaemon = true }
+    }
+    private val prefetchExecutor = Executors.newFixedThreadPool(2) { runnable ->
+        Thread(runnable, "yonsound-art-prefetch").apply { isDaemon = true }
     }
 
     private val bitmapCache = object : LruCache<String, Bitmap>(CACHE_MAX_ENTRIES) {
         override fun sizeOf(key: String, value: Bitmap): Int = 1
     }
-
+    private val decodedBytesCache = object : LruCache<String, Bitmap>(CACHE_MAX_ENTRIES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = 1
+    }
     private val jpegBytesCache = object : LruCache<String, ByteArray>(CACHE_MAX_ENTRIES) {
         override fun sizeOf(key: String, value: ByteArray): Int = 1
     }
+    private val inFlightLoads = ConcurrentHashMap<String, SettableFuture<Bitmap>>()
 
     override fun supportsMimeType(mimeType: String): Boolean =
         mimeType.startsWith("image/", ignoreCase = true)
 
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> {
+        if (data.isEmpty()) {
+            return Futures.immediateFailedFuture(IOException("Empty artwork bytes"))
+        }
+        val bytesKey = artworkBytesCacheKey(data)
+        synchronized(decodedBytesCache) {
+            decodedBytesCache.get(bytesKey)?.takeUnless { it.isRecycled }?.let { cached ->
+                return Futures.immediateFuture(cached)
+            }
+        }
         val future = SettableFuture.create<Bitmap>()
-        executor.execute {
+        activeExecutor.execute {
             try {
                 val bitmap = decodeDownsampledBitmap(data, maxDimensionPx)
                     ?: throw IOException("Could not decode notification artwork bytes")
+                synchronized(decodedBytesCache) {
+                    decodedBytesCache.put(bytesKey, bitmap)
+                }
                 future.set(bitmap)
             } catch (error: Throwable) {
                 future.setException(error)
@@ -68,24 +109,53 @@ internal class YonsoundMediaArtworkLoader(
         return future
     }
 
-    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> =
+        loadBitmapInternal(uri, highPriority = true)
+
+    private fun loadBitmapInternal(uri: Uri, highPriority: Boolean): ListenableFuture<Bitmap> {
         val cacheKey = uri.toString()
+        if (cacheKey.isBlank()) {
+            return Futures.immediateFailedFuture(IOException("Blank artwork URI"))
+        }
         synchronized(bitmapCache) {
             bitmapCache.get(cacheKey)?.takeUnless { it.isRecycled }?.let { cached ->
                 return Futures.immediateFuture(cached)
             }
         }
-        val future = SettableFuture.create<Bitmap>()
-        executor.execute {
-            try {
-                val bitmap = loadAndCacheBitmap(uri, cacheKey)
-                    ?: throw IOException("Could not load artwork for $uri")
-                future.set(bitmap)
-            } catch (error: Throwable) {
-                future.setException(error)
+        inFlightLoads[cacheKey]?.let { existing ->
+            return existing
+        }
+        val created = SettableFuture.create<Bitmap>()
+        val raceWinner = inFlightLoads.putIfAbsent(cacheKey, created)
+        if (raceWinner != null) {
+            return raceWinner
+        }
+        // Re-check cache after claiming in-flight slot to eliminate any finish/check race.
+        synchronized(bitmapCache) {
+            bitmapCache.get(cacheKey)?.takeUnless { it.isRecycled }?.let { cached ->
+                inFlightLoads.remove(cacheKey, created)
+                created.set(cached)
+                return created
             }
         }
-        return future
+        val targetExecutor = if (highPriority) activeExecutor else prefetchExecutor
+        try {
+            targetExecutor.execute {
+                try {
+                    val bitmap = loadAndCacheBitmap(uri, cacheKey)
+                        ?: throw IOException("Could not load artwork for $uri")
+                    created.set(bitmap)
+                } catch (error: Throwable) {
+                    created.setException(error)
+                } finally {
+                    inFlightLoads.remove(cacheKey, created)
+                }
+            }
+        } catch (rejected: Throwable) {
+            inFlightLoads.remove(cacheKey, created)
+            created.setException(rejected)
+        }
+        return created
     }
 
     fun getCachedJpegBytes(uri: Uri?): ByteArray? {
@@ -100,26 +170,34 @@ internal class YonsoundMediaArtworkLoader(
         synchronized(bitmapCache) {
             if (bitmapCache.get(key)?.isRecycled == false) return
         }
-        executor.execute {
-            runCatching { loadAndCacheBitmap(target, key) }
-        }
+        if (inFlightLoads.containsKey(key)) return
+        loadBitmapInternal(target, highPriority = false)
     }
 
     fun loadJpegBytesAsync(uri: Uri, onLoaded: (ByteArray?) -> Unit) {
         val key = uri.toString()
+        if (key.isBlank()) {
+            onLoaded(null)
+            return
+        }
         synchronized(jpegBytesCache) {
             jpegBytesCache.get(key)?.let { cached ->
                 onLoaded(cached)
                 return
             }
         }
-        executor.execute {
-            val bytes = runCatching {
-                loadAndCacheBitmap(uri, key)
-                synchronized(jpegBytesCache) { jpegBytesCache.get(key) }
-            }.getOrNull()
-            onLoaded(bytes)
-        }
+        val future = loadBitmapInternal(uri, highPriority = true)
+        future.addListener(
+            {
+                val bytes = if (future.isDone && !future.isCancelled) {
+                    synchronized(jpegBytesCache) { jpegBytesCache.get(key) }
+                } else {
+                    null
+                }
+                onLoaded(bytes)
+            },
+            activeExecutor
+        )
     }
 
     private fun loadAndCacheBitmap(uri: Uri, cacheKey: String): Bitmap? {
@@ -131,13 +209,19 @@ internal class YonsoundMediaArtworkLoader(
 
         val bitmap = decodeDownsampledBitmap(bytes, maxDimensionPx) ?: return null
         val compactJpeg = compressToBoundedJpeg(bitmap, MAX_METADATA_ARTWORK_BYTES)
-        synchronized(bitmapCache) {
-            bitmapCache.put(cacheKey, bitmap)
-        }
+        // Populate all caches BEFORE completing the shared future so any immediate
+        // MediaSessionLegacyStub decodeBitmap() call returns a synchronous hit.
         if (compactJpeg != null) {
+            val bytesKey = artworkBytesCacheKey(compactJpeg)
+            synchronized(decodedBytesCache) {
+                decodedBytesCache.put(bytesKey, bitmap)
+            }
             synchronized(jpegBytesCache) {
                 jpegBytesCache.put(cacheKey, compactJpeg)
             }
+        }
+        synchronized(bitmapCache) {
+            bitmapCache.put(cacheKey, bitmap)
         }
         return bitmap
     }
@@ -227,8 +311,12 @@ internal class YonsoundMediaArtworkLoader(
     }.getOrNull()
 
     fun release() {
-        executor.shutdownNow()
+        activeExecutor.shutdownNow()
+        prefetchExecutor.shutdownNow()
+        inFlightLoads.values.forEach { it.cancel(false) }
+        inFlightLoads.clear()
         synchronized(bitmapCache) { bitmapCache.evictAll() }
+        synchronized(decodedBytesCache) { decodedBytesCache.evictAll() }
         synchronized(jpegBytesCache) { jpegBytesCache.evictAll() }
     }
 
@@ -236,6 +324,6 @@ internal class YonsoundMediaArtworkLoader(
         const val MAX_NOTIFICATION_ARTWORK_PX = 512
         const val MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
         const val MAX_METADATA_ARTWORK_BYTES = 256 * 1024
-        const val CACHE_MAX_ENTRIES = 16
+        const val CACHE_MAX_ENTRIES = 24
     }
 }

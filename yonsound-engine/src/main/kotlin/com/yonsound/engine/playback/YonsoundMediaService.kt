@@ -52,6 +52,8 @@ class YonsoundMediaService : MediaSessionService() {
     private var userManuallyPaused: Boolean = true
     private var internalFocusActionInFlight: Boolean = false
     private var hasPlacedWidgets: Boolean = false
+    @Volatile
+    private var activeArtworkRequestToken: String? = null
     private val widgetLyricTickRunnable = object : Runnable {
         override fun run() {
             val player = mediaSession?.player ?: return
@@ -280,6 +282,9 @@ class YonsoundMediaService : MediaSessionService() {
                 if (playbackState == Player.STATE_READY) {
                     audioEffects.publishActiveAudioInfo(player, player.currentMediaItem)
                     audioEffects.applyVolumeNormalization(player)
+                    if (player.currentMediaItem?.mediaMetadata?.artworkData == null) {
+                        refreshActiveTrackArtworkMetadata(player, player.currentMediaItem)
+                    }
                     prefetchNextForGapless(player)
                 } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
                     if (playbackState == Player.STATE_IDLE) {
@@ -387,14 +392,15 @@ class YonsoundMediaService : MediaSessionService() {
     }
 
     /**
-     * Proactively resolves the upcoming track's stream URL and notification cover bitmap so
-     * transitions are gapless and lock-screen artwork updates immediately without stale covers.
+     * Proactively resolves the upcoming track's stream URL and notification cover bitmaps
+     * (previous 1 + next 3 in actual play/shuffle order) so rapid background/lock-screen
+     * skipping hits synchronous RAM cache instead of flashing stale covers.
      */
     private fun prefetchNextForGapless(player: Player) {
+        prefetchAdjacentArtwork(player)
         val nextIndex = player.nextMediaItemIndex
         if (nextIndex == C.INDEX_UNSET || nextIndex !in 0 until player.mediaItemCount) return
         val nextItem = player.getMediaItemAt(nextIndex)
-        artworkLoader?.prefetch(nextItem.mediaMetadata.artworkUri)
         val uriScheme = nextItem.localConfiguration?.uri?.scheme?.lowercase(Locale.ROOT)
         if (uriScheme == "content" || uriScheme == "file") return
         val trackId = nextItem.mediaId
@@ -403,9 +409,42 @@ class YonsoundMediaService : MediaSessionService() {
         YonsoundSourceBridge.provider.prefetchStream(trackId, YonsoundSourceBridge.getQuality())
     }
 
+    private fun prefetchAdjacentArtwork(player: Player) {
+        val loader = artworkLoader ?: return
+        val timeline = player.currentTimeline
+        val count = player.mediaItemCount
+        val currentIdx = player.currentMediaItemIndex
+        if (timeline.isEmpty || count <= 0 || currentIdx !in 0 until count) return
+
+        // Current track first (high priority if missing)
+        val visited = HashSet<Int>(6)
+        visited.add(currentIdx)
+        val currentItem = player.getMediaItemAt(currentIdx)
+        if (currentItem.mediaMetadata.artworkData == null) {
+            currentItem.mediaMetadata.artworkUri?.let { loader.prefetch(it) }
+        }
+
+        // Next 3 tracks in actual play/shuffle order
+        var cursor = currentIdx
+        repeat(3) {
+            val next = timeline.getNextWindowIndex(cursor, player.repeatMode, player.shuffleModeEnabled)
+            if (next == C.INDEX_UNSET || next !in 0 until count || !visited.add(next)) return@repeat
+            loader.prefetch(player.getMediaItemAt(next).mediaMetadata.artworkUri)
+            cursor = next
+        }
+
+        // Previous track in actual play/shuffle order
+        val prev = timeline.getPreviousWindowIndex(currentIdx, player.repeatMode, player.shuffleModeEnabled)
+        if (prev != C.INDEX_UNSET && prev in 0 until count && visited.add(prev)) {
+            loader.prefetch(player.getMediaItemAt(prev).mediaMetadata.artworkUri)
+        }
+    }
+
     /**
-     * Ensures MediaSession receives bounded inline `artworkData` bytes matching the active track
-     * so Android 13-17 / HyperOS lock-screen cards never cling to the previous track's cover art.
+     * Ensures MediaSession receives bounded inline `artworkData` bytes matching the active track.
+     * Paired with [YonsoundMediaArtworkLoader]'s SHA-256 `decodedBytesCache`, the follow-up
+     * `replaceMediaItem` triggers a synchronous `isDone() == true` hit in `MediaSessionLegacyStub`
+     * so `ALBUM_ART` is never wiped back to `null` on background / HyperOS lock-screen skips.
      */
     private fun refreshActiveTrackArtworkMetadata(player: Player, mediaItem: MediaItem?) {
         val item = mediaItem ?: return
@@ -416,6 +455,8 @@ class YonsoundMediaService : MediaSessionService() {
         val expectedMediaId = item.mediaId
         val expectedOccurrence = item.queueOccurrence
         val loader = artworkLoader ?: return
+        val requestToken = "$expectedMediaId|${expectedOccurrence.orEmpty()}|$artworkUri"
+        activeArtworkRequestToken = requestToken
 
         val cachedBytes = loader.getCachedJpegBytes(artworkUri)
         if (cachedBytes != null) {
@@ -423,8 +464,9 @@ class YonsoundMediaService : MediaSessionService() {
             return
         }
         loader.loadJpegBytesAsync(artworkUri) { bytes ->
-            if (bytes == null) return@loadJpegBytesAsync
+            if (bytes == null || activeArtworkRequestToken != requestToken) return@loadJpegBytesAsync
             mainHandler.post {
+                if (activeArtworkRequestToken != requestToken) return@post
                 val activePlayer = mediaSession?.player ?: return@post
                 if (activePlayer !== player) return@post
                 applyArtworkDataToCurrentItem(

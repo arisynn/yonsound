@@ -162,6 +162,18 @@ class ShuffleAndDiagnosticsTest {
     }
 
     @Test
+    fun artworkBytesCacheKeyIsDeterministicAndDistinct() {
+        val sampleA = byteArrayOf(1, 2, 3, 4, 5)
+        val sampleB = byteArrayOf(1, 2, 3, 4, 6)
+        val keyA1 = artworkBytesCacheKey(sampleA)
+        val keyA2 = artworkBytesCacheKey(sampleA.copyOf())
+        val keyB = artworkBytesCacheKey(sampleB)
+        assertEquals(64, keyA1.length)
+        assertEquals(keyA1, keyA2)
+        assertFalse(keyA1 == keyB)
+    }
+
+    @Test
     fun shuffleToggleRestoresPlaybackIntentIfPlayerDropsItAndHandlesSingleItemQueue() {
         val droppingTarget = FakeShuffleTarget(
             mediaItemCount = 4,
