@@ -3,6 +3,7 @@
 # Keep public engine API models, enums, and Android entry points
 -keep class com.yonsound.engine.api.** { *; }
 -keep class com.yonsound.engine.playback.YonsoundMediaService { *; }
+-keep class com.yonsound.engine.playback.YonsoundArtworkContentProvider { *; }
 -keep class com.yonsound.engine.session.YonsoundLoginActivity { *; }
 
 # Keep Kotlin enum values()/valueOf(String) for persistence & backup restore

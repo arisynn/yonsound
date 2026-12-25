@@ -2,7 +2,7 @@
 # Read a file's top KDoc header (`head -n 15`) before modifying it.
 # Do NOT break invariants listed under `invariants`.
 
-version: "1.2.2"
+version: "1.2.3"
 modules:
   app:
     role: "Android Jetpack Compose UI shell, ViewModel state/controllers, widget, updater"
@@ -147,9 +147,11 @@ modules:
         - "EngineCatalogCoordinator.kt: Search, suggestions, Artist/Album catalog loading, Radio continuation"
         - "EngineImportExportCoordinator.kt: YT library sync, M3U8/TXT/backup JSON import-export"
       playback:
-        - "YonsoundMediaService.kt: MediaLibraryService foreground notification & audio routing host"
+        - "YonsoundMediaService.kt: MediaLibraryService foreground notification & audio routing host using YonsoundSessionPlayer & deduplicated custom layout"
+        - "YonsoundSessionPlayer.kt: ForwardingPlayer rewriting session metadata artworkUri to content:// URIs with revision bumping"
+        - "YonsoundArtworkContentProvider.kt: Exported read-only ContentProvider serving SHA-256 JPEG cover cache with in-flight awaiting"
         - "YonsoundAudioFocusController.kt: Explicit AudioFocusStateMachine preventing notification auto-resume & handling Android 17 focus denial"
-        - "YonsoundMediaArtworkLoader.kt: OkHttp-backed memory-bounded MediaSession BitmapLoader & atomic artworkData caching"
+        - "YonsoundMediaArtworkLoader.kt: OkHttp-backed memory- and disk-bounded MediaSession BitmapLoader with atomic <=320px JPEG cache"
         - "YonsoundDataSource.kt: Custom Media3 DataSource resolving/refreshing expired stream URLs"
         - "MediaSessionCallbackHandler.kt: MediaLibrarySession custom commands & Browse tree"
         - "MediaServiceAudioEffects.kt: AudioEffect/LoudnessEnhancer/Equalizer hardware binding"
@@ -218,6 +220,7 @@ invariants:
     - "com.yonsound.app.YonsoundWidgetProvider"
     - "com.yonsound.app.YonsoundWidgetActionReceiver"
     - "com.yonsound.engine.playback.YonsoundMediaService"
+    - "com.yonsound.engine.playback.YonsoundArtworkContentProvider"
     - "com.yonsound.engine.session.YonsoundLoginActivity"
   persistence_contracts:
     - "Android SharedPreferences include: yonsound_ui_prefs, yonsound_playback, yonsound_widget_prefs, yonsound_streaming_prefs, yonsound_ytm_auth"

@@ -18,6 +18,11 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </service>
+        <provider
+            android:name="com.yonsound.engine.playback.YonsoundArtworkContentProvider"
+            android:authorities="${applicationId}.media_artwork"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
         <receiver
             android:name="androidx.media3.session.MediaButtonReceiver"
             android:exported="true">
