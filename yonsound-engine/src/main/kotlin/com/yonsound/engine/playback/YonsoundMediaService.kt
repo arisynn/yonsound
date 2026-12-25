@@ -15,7 +15,6 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Metadata
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -34,10 +33,17 @@ import com.yonsound.engine.core.YonsoundHttp
 import com.yonsound.engine.network.IdentityCallFactory
 import java.util.Locale
 
+internal data class CustomLayoutSignature(
+    val isLiked: Boolean,
+    val shuffleEnabled: Boolean,
+    val repeatMode: Int
+)
+
 /**
  * Background playback and system media controls ([MediaSessionService]).
  *
  * Delegates stream resolution to [YonsoundDataSource] / [HybridLocalBypassDataSource],
+ * notification artwork URI rewriting to [YonsoundSessionPlayer] / [YonsoundArtworkContentProvider],
  * MediaSession callbacks to [MediaSessionCallbackHandler], and DSP/audio routing to [MediaServiceAudioEffects].
  *
  * Invariant: FQCN `com.yonsound.engine.playback.YonsoundMediaService` is registered in `AndroidManifest.xml`.
@@ -46,17 +52,18 @@ import java.util.Locale
 class YonsoundMediaService : MediaSessionService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaSession: MediaSession? = null
+    private var exoPlayer: ExoPlayer? = null
+    private var sessionPlayer: YonsoundSessionPlayer? = null
+    private var lastCustomLayoutSignature: CustomLayoutSignature? = null
     private lateinit var audioEffects: MediaServiceAudioEffects
     private var artworkLoader: YonsoundMediaArtworkLoader? = null
     private var audioFocusController: YonsoundAudioFocusController? = null
     private var userManuallyPaused: Boolean = true
     private var internalFocusActionInFlight: Boolean = false
     private var hasPlacedWidgets: Boolean = false
-    @Volatile
-    private var activeArtworkRequestToken: String? = null
     private val widgetLyricTickRunnable = object : Runnable {
         override fun run() {
-            val player = mediaSession?.player ?: return
+            val player = exoPlayer ?: mediaSession?.player ?: return
             if (!player.isPlaying || player.currentMediaItem == null || !hasPlacedWidgets) return
             broadcastWidgetState(player, positionTickOnly = true)
             mainHandler.postDelayed(this, 2_500L)
@@ -134,6 +141,27 @@ class YonsoundMediaService : MediaSessionService() {
             .build()
         // Keep gapless transitions seamless when crossfade is disabled.
         player.pauseAtEndOfMediaItems = false
+        exoPlayer = player
+
+        val forwardingPlayer = YonsoundSessionPlayer(
+            exoPlayer = player,
+            packageName = packageName,
+            artworkLoader = loader,
+            mainHandler = mainHandler
+        )
+        sessionPlayer = forwardingPlayer
+
+        // Register artwork sync BEFORE MediaSession attaches its listener so activeHash and
+        // disk prefetch start before MediaSession reads metadata on track transitions.
+        player.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                player.currentMediaItem?.let { forwardingPlayer.syncCurrentTrackArtwork(it) }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                forwardingPlayer.syncCurrentTrackArtwork(mediaItem)
+            }
+        })
 
         val focusController = YonsoundAudioFocusController(
             context = this,
@@ -178,7 +206,8 @@ class YonsoundMediaService : MediaSessionService() {
         )
         audioFocusController = focusController
 
-        val sessionBuilder = MediaSession.Builder(this, player)
+        lastCustomLayoutSignature = currentCustomLayoutSignature(player)
+        val sessionBuilder = MediaSession.Builder(this, forwardingPlayer)
             .setBitmapLoader(loader)
             .setCallback(
                 MediaSessionCallbackHandler(
@@ -209,12 +238,12 @@ class YonsoundMediaService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-                session.setCustomLayout(MediaSessionCallbackHandler.buildNotificationButtons(player))
+                syncCustomLayoutIfChanged(session, player)
                 prefetchNextForGapless(player)
             }
 
             override fun onRepeatModeChanged(repeatMode: Int) {
-                session.setCustomLayout(MediaSessionCallbackHandler.buildNotificationButtons(player))
+                syncCustomLayoutIfChanged(session, player)
                 prefetchNextForGapless(player)
             }
 
@@ -261,9 +290,8 @@ class YonsoundMediaService : MediaSessionService() {
                 updateBackgroundPlaybackFlag(player)
                 audioEffects.publishActiveAudioInfo(player, mediaItem)
                 audioEffects.applyVolumeNormalization(player)
-                refreshActiveTrackArtworkMetadata(player, mediaItem)
                 prefetchNextForGapless(player)
-                session.setCustomLayout(MediaSessionCallbackHandler.buildNotificationButtons(player))
+                syncCustomLayoutIfChanged(session, player)
                 broadcastWidgetState(player)
             }
 
@@ -282,9 +310,7 @@ class YonsoundMediaService : MediaSessionService() {
                 if (playbackState == Player.STATE_READY) {
                     audioEffects.publishActiveAudioInfo(player, player.currentMediaItem)
                     audioEffects.applyVolumeNormalization(player)
-                    if (player.currentMediaItem?.mediaMetadata?.artworkData == null) {
-                        refreshActiveTrackArtworkMetadata(player, player.currentMediaItem)
-                    }
+                    forwardingPlayer.syncCurrentTrackArtwork(player.currentMediaItem)
                     prefetchNextForGapless(player)
                 } else if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
                     if (playbackState == Player.STATE_IDLE) {
@@ -300,20 +326,32 @@ class YonsoundMediaService : MediaSessionService() {
         })
         audioEffects.attachEqualizer(player.audioSessionId)
         audioEffects.attachLoudnessEnhancer(player.audioSessionId, player)
-        audioEffects.registerAudioDeviceMonitor { mediaSession?.player as? ExoPlayer }
+        audioEffects.registerAudioDeviceMonitor { exoPlayer }
         activeInstance = this
         YonsoundSourceBridge.setLikedIdsChangedListener {
             mainHandler.post {
-                mediaSession?.let { activeSession ->
-                    activeSession.setCustomLayout(
-                        MediaSessionCallbackHandler.buildNotificationButtons(activeSession.player)
-                    )
-                    broadcastWidgetState(activeSession.player)
-                }
+                val activeSession = mediaSession ?: return@post
+                val activePlayer = exoPlayer ?: activeSession.player
+                syncCustomLayoutIfChanged(activeSession, activePlayer)
+                broadcastWidgetState(activePlayer)
             }
         }
         hasPlacedWidgets = checkHasPlacedWidgets()
         broadcastWidgetState(player)
+    }
+
+    private fun currentCustomLayoutSignature(player: Player): CustomLayoutSignature =
+        CustomLayoutSignature(
+            isLiked = YonsoundSourceBridge.isTrackLiked(player.currentMediaItem?.mediaId),
+            shuffleEnabled = player.shuffleModeEnabled,
+            repeatMode = player.repeatMode
+        )
+
+    private fun syncCustomLayoutIfChanged(session: MediaSession, player: Player) {
+        val sig = currentCustomLayoutSignature(player)
+        if (sig == lastCustomLayoutSignature) return
+        lastCustomLayoutSignature = sig
+        session.setCustomLayout(MediaSessionCallbackHandler.buildNotificationButtons(player))
     }
 
     private fun ensurePlaybackNotificationChannel() {
@@ -340,7 +378,7 @@ class YonsoundMediaService : MediaSessionService() {
 
     fun handleWidgetCommand(action: String) {
         mainHandler.post {
-            val player = mediaSession?.player ?: return@post
+            val player = exoPlayer ?: mediaSession?.player ?: return@post
             when (action) {
                 YonsoundSourceBridge.WIDGET_ACTION_PLAY_PAUSE -> {
                     if (player.isPlaying) {
@@ -416,13 +454,11 @@ class YonsoundMediaService : MediaSessionService() {
         val currentIdx = player.currentMediaItemIndex
         if (timeline.isEmpty || count <= 0 || currentIdx !in 0 until count) return
 
-        // Current track first (high priority if missing)
+        // Current track first (high priority)
         val visited = HashSet<Int>(6)
         visited.add(currentIdx)
         val currentItem = player.getMediaItemAt(currentIdx)
-        if (currentItem.mediaMetadata.artworkData == null) {
-            currentItem.mediaMetadata.artworkUri?.let { loader.prefetch(it) }
-        }
+        loader.prefetchActive(currentItem.mediaMetadata.artworkUri)
 
         // Next 3 tracks in actual play/shuffle order
         var cursor = currentIdx
@@ -438,67 +474,6 @@ class YonsoundMediaService : MediaSessionService() {
         if (prev != C.INDEX_UNSET && prev in 0 until count && visited.add(prev)) {
             loader.prefetch(player.getMediaItemAt(prev).mediaMetadata.artworkUri)
         }
-    }
-
-    /**
-     * Ensures MediaSession receives bounded inline `artworkData` bytes matching the active track.
-     * Paired with [YonsoundMediaArtworkLoader]'s SHA-256 `decodedBytesCache`, the follow-up
-     * `replaceMediaItem` triggers a synchronous `isDone() == true` hit in `MediaSessionLegacyStub`
-     * so `ALBUM_ART` is never wiped back to `null` on background / HyperOS lock-screen skips.
-     */
-    private fun refreshActiveTrackArtworkMetadata(player: Player, mediaItem: MediaItem?) {
-        val item = mediaItem ?: return
-        val meta = item.mediaMetadata
-        if (meta.artworkData != null) return
-        val artworkUri = meta.artworkUri ?: return
-        val expectedIndex = player.currentMediaItemIndex
-        val expectedMediaId = item.mediaId
-        val expectedOccurrence = item.queueOccurrence
-        val loader = artworkLoader ?: return
-        val requestToken = "$expectedMediaId|${expectedOccurrence.orEmpty()}|$artworkUri"
-        activeArtworkRequestToken = requestToken
-
-        val cachedBytes = loader.getCachedJpegBytes(artworkUri)
-        if (cachedBytes != null) {
-            applyArtworkDataToCurrentItem(player, expectedIndex, expectedMediaId, expectedOccurrence, cachedBytes)
-            return
-        }
-        loader.loadJpegBytesAsync(artworkUri) { bytes ->
-            if (bytes == null || activeArtworkRequestToken != requestToken) return@loadJpegBytesAsync
-            mainHandler.post {
-                if (activeArtworkRequestToken != requestToken) return@post
-                val activePlayer = mediaSession?.player ?: return@post
-                if (activePlayer !== player) return@post
-                applyArtworkDataToCurrentItem(
-                    activePlayer,
-                    activePlayer.currentMediaItemIndex,
-                    expectedMediaId,
-                    expectedOccurrence,
-                    bytes
-                )
-            }
-        }
-    }
-
-    private fun applyArtworkDataToCurrentItem(
-        player: Player,
-        index: Int,
-        expectedMediaId: String,
-        expectedOccurrence: String?,
-        artworkBytes: ByteArray
-    ) {
-        if (index !in 0 until player.mediaItemCount) return
-        val liveItem = player.getMediaItemAt(index)
-        if (liveItem.mediaId != expectedMediaId) return
-        if (expectedOccurrence != null && liveItem.queueOccurrence != expectedOccurrence) return
-        if (liveItem.mediaMetadata.artworkData != null) return
-        val updatedMetadata = liveItem.mediaMetadata.buildUpon()
-            .setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-            .build()
-        val updatedItem = liveItem.buildUpon()
-            .setMediaMetadata(updatedMetadata)
-            .build()
-        runCatching { player.replaceMediaItem(index, updatedItem) }
     }
 
     private fun checkHasPlacedWidgets(): Boolean = runCatching {
@@ -535,7 +510,7 @@ class YonsoundMediaService : MediaSessionService() {
         mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = mediaSession?.player
+        val player = exoPlayer ?: mediaSession?.player
         val keepAlive = player != null &&
             (player.playWhenReady || audioFocusController?.isPausedByTransientFocusLoss == true) &&
             player.mediaItemCount > 0 &&
@@ -557,18 +532,19 @@ class YonsoundMediaService : MediaSessionService() {
         YonsoundSourceBridge.isPlaybackActiveInBackground = false
         if (activeInstance === this) activeInstance = null
         YonsoundSourceBridge.setLikedIdsChangedListener(null)
+        sessionPlayer?.clearPendingCallbacks()
         audioFocusController?.release()
         audioFocusController = null
-        artworkLoader?.release()
-        artworkLoader = null
         if (::audioEffects.isInitialized) {
             audioEffects.release()
         }
-        mediaSession?.run {
-            player.release()
-            release()
-        }
+        mediaSession?.release()
         mediaSession = null
+        exoPlayer?.release()
+        exoPlayer = null
+        sessionPlayer = null
+        artworkLoader?.release()
+        artworkLoader = null
         super.onDestroy()
     }
 
