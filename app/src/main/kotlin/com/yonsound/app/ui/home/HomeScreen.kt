@@ -563,15 +563,15 @@ internal fun HomeScreen(
     val palette = rememberGlassPalette()
     val recentTracks = library.recentTracks.take(6)
     val pinnedPlaylists = remember(library.playlists) { library.playlists.filter { it.isPinned } }
-    val spotlightTrack = remember(library.recentTracks, homeRecs.quickPicks, library.likedTracks) {
+    val spotlightTrack = remember(library.recentTracks, homeRecs.forYouTracks, library.likedTracks) {
         library.recentTracks.firstOrNull()
-            ?: homeRecs.quickPicks.firstOrNull()
+            ?: homeRecs.forYouTracks.firstOrNull()
             ?: library.likedTracks.firstOrNull()
     }
-    val spotlightQueue = remember(library.recentTracks, homeRecs.quickPicks, library.likedTracks) {
+    val spotlightQueue = remember(library.recentTracks, homeRecs.forYouTracks, library.likedTracks) {
         when {
             library.recentTracks.isNotEmpty() -> library.recentTracks
-            homeRecs.quickPicks.isNotEmpty() -> homeRecs.quickPicks
+            homeRecs.forYouTracks.isNotEmpty() -> homeRecs.forYouTracks
             else -> library.likedTracks
         }
     }
