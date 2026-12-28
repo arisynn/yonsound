@@ -449,7 +449,7 @@ internal fun SettingsScreen(
         strings.isIndonesian,
         themeMode,
         splashStyle,
-        flags.quality,
+        flags.preferredQuality,
         flags.autoplayEnabled,
         localAudioState.enabled,
         localAudioState.tracks.size,
@@ -463,7 +463,7 @@ internal fun SettingsScreen(
             ThemeMode.LIGHT -> strings.t("Terang", "Light")
             ThemeMode.DARK -> strings.t("Gelap", "Dark")
         }
-        val qualityFact = when (flags.quality) {
+        val qualityFact = when (flags.preferredQuality) {
             AudioQuality.LOW -> strings.t("Hemat", "Low")
             AudioQuality.MEDIUM -> strings.t("Standar", "Medium")
             AudioQuality.HIGH -> strings.t("Tinggi", "High")

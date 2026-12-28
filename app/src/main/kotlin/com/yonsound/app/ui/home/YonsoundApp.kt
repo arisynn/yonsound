@@ -8,6 +8,7 @@
  */
 package com.yonsound.app.ui.home
 
+import com.yonsound.app.MainActivity
 import android.Manifest
 import android.net.Uri
 import android.os.Build
@@ -334,11 +335,11 @@ internal fun YonsoundApp(
         onConsumeShortcutAction()
         when (action) {
             MainActivity.ACTION_SHORTCUT_SEARCH -> {
-                uiState.showPlayer = false
+                uiState.showNowPlaying = false
                 uiState.selectTab(YonsoundTab.SEARCH)
             }
             MainActivity.ACTION_SHORTCUT_LIKED -> {
-                uiState.showPlayer = false
+                uiState.showNowPlaying = false
                 uiState.selectTab(YonsoundTab.LIBRARY)
                 uiState.openedPlaylistId = LIKED_PLAYLIST_ID
             }
@@ -357,7 +358,7 @@ internal fun YonsoundApp(
                         shuffle = true,
                         playlistTitle = currentStrings.t("Putar Acak", "Shuffle Play")
                     )
-                    uiState.showPlayer = true
+                    uiState.showNowPlaying = true
                 } else {
                     uiState.selectTab(YonsoundTab.SEARCH)
                 }

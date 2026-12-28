@@ -226,8 +226,8 @@ class MediaArtworkSyncTest {
 
         assertTrue("Active protected artwork must never be evicted", oldestProtected.exists())
         assertFalse("Oldest unprotected artwork should be evicted instead", newerFiles[0].exists())
-        assertTrue(newerFiles[1].exists())
-        assertTrue(newerFiles[2].exists())
+        assertFalse("Second-oldest unprotected artwork should be evicted to meet maxFiles=2", newerFiles[1].exists())
+        assertTrue("Newest artwork must remain retained", newerFiles[2].exists())
     }
 
     @Test
