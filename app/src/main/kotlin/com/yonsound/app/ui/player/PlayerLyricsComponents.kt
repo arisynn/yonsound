@@ -320,6 +320,7 @@ internal fun SeamlessLyricsPanel(
         mutableStateOf(lyricsPrefs.getBoolean("romanize_as_main_line", false))
     }
     var showTranslated by remember(trackId) { mutableStateOf(false) }
+    var showLyricTools by remember(trackId) { mutableStateOf(false) }
     var translating by remember(trackId, targetLang) { mutableStateOf(false) }
     var translatedLines by remember(trackId, targetLang) { mutableStateOf<List<String?>?>(null) }
 
@@ -367,136 +368,14 @@ internal fun SeamlessLyricsPanel(
     ) { stateKey ->
         Box(modifier = Modifier.fillMaxSize()) {
             if (stateKey == 0 && lyrics != null) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Compact Romanize & Translate pill toggles (clean, non-intrusive)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val chipPalette = rememberGlassPalette()
-                        if (hasNonLatin) {
-                            val romanizeInteraction = remember { MutableInteractionSource() }
-                            PastelClickableSurface(
-                                onClick = { showRomanized = !showRomanized },
-                                interactionSource = romanizeInteraction,
-                                shape = CircleShape,
-                                color = if (showRomanized) accent.copy(alpha = 0.20f) else chipPalette.fillBase,
-                                contentColor = if (showRomanized) accent else textSecondary,
-                                border = BorderStroke(
-                                    0.85.dp,
-                                    if (showRomanized) accent.copy(alpha = 0.45f) else chipPalette.borderColor
-                                ),
-                                pressedScale = 0.93f,
-                                hapticOnTap = true
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    PressableDualStateIcon(
-                                        icon = YonsoundIcons.Dual.Language,
-                                        active = showRomanized,
-                                        interactionSource = romanizeInteraction,
-                                        contentDescription = null,
-                                        tint = if (showRomanized) accent else textSecondary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = strings.romanize,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (showRomanized) FontWeight.Bold else FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                            if (showRomanized) {
-                                val swapInteraction = remember { MutableInteractionSource() }
-                                PastelClickableSurface(
-                                    onClick = {
-                                        val next = !romanizeAsMainLine
-                                        romanizeAsMainLine = next
-                                        lyricsPrefs.edit().putBoolean("romanize_as_main_line", next).apply()
-                                    },
-                                    interactionSource = swapInteraction,
-                                    shape = CircleShape,
-                                    color = if (romanizeAsMainLine) accent.copy(alpha = 0.24f) else chipPalette.fillBase,
-                                    contentColor = if (romanizeAsMainLine) accent else textSecondary,
-                                    border = BorderStroke(
-                                        0.85.dp,
-                                        if (romanizeAsMainLine) accent.copy(alpha = 0.45f) else chipPalette.borderColor
-                                    ),
-                                    pressedScale = 0.93f,
-                                    hapticOnTap = true
-                                ) {
-                                    Text(
-                                        text = if (romanizeAsMainLine) {
-                                            strings.t("Romaji Utama", "Romaji Main")
-                                        } else {
-                                            strings.t("Tukar Utama", "Swap Main")
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (romanizeAsMainLine) FontWeight.Bold else FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        val translateInteraction = remember { MutableInteractionSource() }
-                        PastelClickableSurface(
-                            onClick = { showTranslated = !showTranslated },
-                            interactionSource = translateInteraction,
-                            shape = CircleShape,
-                            color = if (showTranslated) accent.copy(alpha = 0.20f) else chipPalette.fillBase,
-                            contentColor = if (showTranslated) accent else textSecondary,
-                            border = BorderStroke(
-                                0.85.dp,
-                                if (showTranslated) accent.copy(alpha = 0.45f) else chipPalette.borderColor
-                            ),
-                            pressedScale = 0.93f,
-                            hapticOnTap = true
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                if (translating) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(12.dp),
-                                        strokeWidth = 1.6.dp,
-                                        color = accent
-                                    )
-                                } else {
-                                    PressableDualStateIcon(
-                                        icon = YonsoundIcons.Dual.Translate,
-                                        active = showTranslated,
-                                        interactionSource = translateInteraction,
-                                        contentDescription = null,
-                                        tint = if (showTranslated) accent else textSecondary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                Text(
-                                    text = if (translating) strings.translating else strings.translate,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (showTranslated) FontWeight.Bold else FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-
+                Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
+                            .fillMaxSize()
                             .nestedScroll(headerNestedScroll),
-                        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 92.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 104.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (lyrics.lines.isEmpty()) {
                             itemsIndexed(rawLines) { index, rawLine ->
@@ -536,15 +415,15 @@ internal fun SeamlessLyricsPanel(
                                 val lineColor by animateColorAsState(
                                     targetValue = when {
                                         selected -> textPrimary
-                                        active == -1 -> textPrimary.copy(alpha = if (isDark) 0.90f else 0.88f)
-                                        index < active -> textPrimary.copy(alpha = if (isDark) 0.56f else 0.54f)
-                                        else -> textPrimary.copy(alpha = if (isDark) 0.74f else 0.70f)
+                                        active == -1 -> textPrimary.copy(alpha = if (isDark) 0.86f else 0.84f)
+                                        index < active -> textPrimary.copy(alpha = if (isDark) 0.44f else 0.42f)
+                                        else -> textPrimary.copy(alpha = if (isDark) 0.62f else 0.58f)
                                     },
                                     animationSpec = tween(220),
                                     label = "seamless_lyric_col_$index"
                                 )
                                 val lineBg by animateColorAsState(
-                                    targetValue = if (selected) accent.copy(alpha = if (isDark) 0.18f else 0.12f) else Color.Transparent,
+                                    targetValue = if (selected) accent.copy(alpha = if (isDark) 0.11f else 0.08f) else Color.Transparent,
                                     animationSpec = tween(220),
                                     label = "seamless_lyric_bg_$index"
                                 )
@@ -569,7 +448,7 @@ internal fun SeamlessLyricsPanel(
                                         }
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(lineBg)
-                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                        .padding(horizontal = 8.dp, vertical = 7.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     val swapRom = romanizeAsMainLine && !rom.isNullOrBlank()
@@ -597,65 +476,259 @@ internal fun SeamlessLyricsPanel(
                             }
                         }
                     }
-                }
 
-                // Floating bottom bar: Follow lyrics + Share Lyrics
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, bgBot)))
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AnimatedVisibility(
-                        visible = !follow && lyrics.lines.isNotEmpty(),
-                        enter = scaleIn(spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMedium), initialScale = 0.86f) + fadeIn(tween(180)),
-                        exit = scaleOut(tween(140), targetScale = 0.86f) + fadeOut(tween(140))
-                    ) {
-                        val followInteraction = remember { MutableInteractionSource() }
-                        val btnPalette = rememberGlassPalette(emphasized = true)
-                        PastelClickableSurface(
-                            onClick = { follow = true },
-                            interactionSource = followInteraction,
-                            shape = CircleShape,
-                            color = if (isDark) Color(0xFF1B2B3D) else Color(0xFFF8FBFE),
-                            contentColor = accent,
-                            border = BorderStroke(0.9.dp, btnPalette.borderColor),
-                            pressedScale = 0.93f
-                        ) {
-                            Text(
-                                strings.t("Ikuti lirik", "Follow lyrics"),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                    // Soft top gradient fade so scrolled lines melt smoothly into the canvas
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(bgBot.copy(alpha = 0.86f), Color.Transparent)
+                                )
                             )
+                    )
+
+                    // Floating bottom overlay: expandable Romanize/Translate pill strip + Follow/Share + Globe FAB
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.55f to bgBot.copy(alpha = 0.78f),
+                                    1.0f to bgBot
+                                )
+                            )
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AnimatedVisibility(
+                            visible = showLyricTools,
+                            enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+                            exit = shrinkVertically(tween(140)) + fadeOut(tween(120))
+                        ) {
+                            val chipPalette = rememberGlassPalette(emphasized = true)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (hasNonLatin) {
+                                    val romanizeInteraction = remember { MutableInteractionSource() }
+                                    PastelClickableSurface(
+                                        onClick = { showRomanized = !showRomanized },
+                                        interactionSource = romanizeInteraction,
+                                        shape = CircleShape,
+                                        color = if (showRomanized) accent.copy(alpha = 0.22f) else chipPalette.fillBase,
+                                        contentColor = if (showRomanized) accent else textSecondary,
+                                        border = BorderStroke(
+                                            0.85.dp,
+                                            if (showRomanized) accent.copy(alpha = 0.45f) else chipPalette.borderColor
+                                        ),
+                                        pressedScale = 0.93f,
+                                        hapticOnTap = true
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            PressableDualStateIcon(
+                                                icon = YonsoundIcons.Dual.Language,
+                                                active = showRomanized,
+                                                interactionSource = romanizeInteraction,
+                                                contentDescription = null,
+                                                tint = if (showRomanized) accent else textSecondary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = strings.romanize,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (showRomanized) FontWeight.Bold else FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                    if (showRomanized) {
+                                        val swapInteraction = remember { MutableInteractionSource() }
+                                        PastelClickableSurface(
+                                            onClick = {
+                                                val next = !romanizeAsMainLine
+                                                romanizeAsMainLine = next
+                                                lyricsPrefs.edit().putBoolean("romanize_as_main_line", next).apply()
+                                            },
+                                            interactionSource = swapInteraction,
+                                            shape = CircleShape,
+                                            color = if (romanizeAsMainLine) accent.copy(alpha = 0.24f) else chipPalette.fillBase,
+                                            contentColor = if (romanizeAsMainLine) accent else textSecondary,
+                                            border = BorderStroke(
+                                                0.85.dp,
+                                                if (romanizeAsMainLine) accent.copy(alpha = 0.45f) else chipPalette.borderColor
+                                            ),
+                                            pressedScale = 0.93f,
+                                            hapticOnTap = true
+                                        ) {
+                                            Text(
+                                                text = if (romanizeAsMainLine) {
+                                                    strings.t("Romaji Utama", "Romaji Main")
+                                                } else {
+                                                    strings.t("Tukar Utama", "Swap Main")
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (romanizeAsMainLine) FontWeight.Bold else FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                val translateInteraction = remember { MutableInteractionSource() }
+                                PastelClickableSurface(
+                                    onClick = { showTranslated = !showTranslated },
+                                    interactionSource = translateInteraction,
+                                    shape = CircleShape,
+                                    color = if (showTranslated) accent.copy(alpha = 0.22f) else chipPalette.fillBase,
+                                    contentColor = if (showTranslated) accent else textSecondary,
+                                    border = BorderStroke(
+                                        0.85.dp,
+                                        if (showTranslated) accent.copy(alpha = 0.45f) else chipPalette.borderColor
+                                    ),
+                                    pressedScale = 0.93f,
+                                    hapticOnTap = true
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (translating) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(12.dp),
+                                                strokeWidth = 1.6.dp,
+                                                color = accent
+                                            )
+                                        } else {
+                                            PressableDualStateIcon(
+                                                icon = YonsoundIcons.Dual.Translate,
+                                                active = showTranslated,
+                                                interactionSource = translateInteraction,
+                                                contentDescription = null,
+                                                tint = if (showTranslated) accent else textSecondary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = if (translating) strings.translating else strings.translate,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (showTranslated) FontWeight.Bold else FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
-                    val shareInteraction = remember { MutableInteractionSource() }
-                    val sharePalette = rememberGlassPalette(emphasized = true)
-                    PastelClickableSurface(
-                        onClick = onShareClick,
-                        interactionSource = shareInteraction,
-                        shape = CircleShape,
-                        color = if (isDark) Color(0xFF1B2B3D) else Color(0xFFF8FBFE),
-                        contentColor = textPrimary,
-                        border = BorderStroke(0.9.dp, sharePalette.borderColor),
-                        pressedScale = 0.93f
-                    ) {
+
                         Row(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            PressableDualStateIcon(
-                                icon = YonsoundIcons.Dual.Share,
-                                interactionSource = shareInteraction,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(strings.shareLyrics, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val shareInteraction = remember { MutableInteractionSource() }
+                                val sharePalette = rememberGlassPalette(emphasized = true)
+                                PastelClickableSurface(
+                                    onClick = onShareClick,
+                                    interactionSource = shareInteraction,
+                                    shape = CircleShape,
+                                    color = if (isDark) Color(0xFF1B2B3D) else Color(0xFFF8FBFE),
+                                    contentColor = textPrimary,
+                                    border = BorderStroke(0.85.dp, sharePalette.borderColor),
+                                    pressedScale = 0.93f
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        PressableDualStateIcon(
+                                            icon = YonsoundIcons.Dual.Share,
+                                            interactionSource = shareInteraction,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            strings.shareLyrics,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                AnimatedVisibility(
+                                    visible = !follow && lyrics.lines.isNotEmpty(),
+                                    enter = scaleIn(spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMedium), initialScale = 0.86f) + fadeIn(tween(180)),
+                                    exit = scaleOut(tween(140), targetScale = 0.86f) + fadeOut(tween(140))
+                                ) {
+                                    val followInteraction = remember { MutableInteractionSource() }
+                                    val btnPalette = rememberGlassPalette(emphasized = true)
+                                    PastelClickableSurface(
+                                        onClick = { follow = true },
+                                        interactionSource = followInteraction,
+                                        shape = CircleShape,
+                                        color = if (isDark) Color(0xFF1B2B3D) else Color(0xFFF8FBFE),
+                                        contentColor = accent,
+                                        border = BorderStroke(0.85.dp, btnPalette.borderColor),
+                                        pressedScale = 0.93f
+                                    ) {
+                                        Text(
+                                            strings.t("Ikuti lirik", "Follow lyrics"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Floating circular Romanize/Translate toggle button (inspired by clean lyrics UX)
+                            val globeInteraction = remember { MutableInteractionSource() }
+                            val globeActive = showLyricTools || showRomanized || showTranslated
+                            val globePalette = rememberGlassPalette(emphasized = true)
+                            PastelClickableSurface(
+                                onClick = { showLyricTools = !showLyricTools },
+                                interactionSource = globeInteraction,
+                                shape = CircleShape,
+                                color = if (globeActive) accent.copy(alpha = 0.24f) else if (isDark) Color(0xFF1B2B3D) else Color(0xFFF8FBFE),
+                                contentColor = if (globeActive) accent else textPrimary,
+                                border = BorderStroke(
+                                    0.85.dp,
+                                    if (globeActive) accent.copy(alpha = 0.45f) else globePalette.borderColor
+                                ),
+                                pressedScale = 0.90f,
+                                hapticOnTap = true,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (translating) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 1.8.dp,
+                                            color = accent
+                                        )
+                                    } else {
+                                        PressableDualStateIcon(
+                                            icon = YonsoundIcons.Dual.PublicGlobe,
+                                            active = globeActive,
+                                            interactionSource = globeInteraction,
+                                            contentDescription = strings.translate,
+                                            tint = if (globeActive) accent else textPrimary,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

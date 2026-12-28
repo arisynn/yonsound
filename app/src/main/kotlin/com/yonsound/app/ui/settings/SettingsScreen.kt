@@ -115,6 +115,7 @@ import com.yonsound.app.ui.theme.AnimatedDualStateIcon
 import com.yonsound.app.ui.theme.AppLanguage
 import com.yonsound.app.ui.theme.DualStateIcon
 import com.yonsound.app.ui.theme.FontPreference
+import com.yonsound.app.ui.player.PlayerStyle
 import com.yonsound.app.ui.theme.SplashStyle
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.PastelClickableSurface
@@ -352,6 +353,7 @@ internal fun SettingsScreen(
     appLanguage: AppLanguage = AppLanguage.SYSTEM,
     aodEnabled: Boolean,
     splashStyle: SplashStyle = SplashStyle.Default,
+    playerStyle: PlayerStyle = PlayerStyle.CLEAN,
     localAudioState: LocalAudioState = LocalAudioState(),
     backupBusy: Boolean = false,
     onBack: () -> Unit,
@@ -360,6 +362,7 @@ internal fun SettingsScreen(
     onAppLanguageChange: (AppLanguage) -> Unit = {},
     onAodEnabledChange: (Boolean) -> Unit,
     onSplashStyleChange: (SplashStyle) -> Unit = {},
+    onPlayerStyleChange: (PlayerStyle) -> Unit = {},
     onPreviewSplash: (SplashStyle) -> Unit = {},
     onToggleLocalMusic: (Boolean) -> Unit = {},
     onAddLocalFolder: (String, String) -> Unit = { _, _ -> },
@@ -449,6 +452,7 @@ internal fun SettingsScreen(
         strings.isIndonesian,
         themeMode,
         splashStyle,
+        playerStyle,
         flags.preferredQuality,
         flags.autoplayEnabled,
         localAudioState.enabled,
@@ -482,7 +486,7 @@ internal fun SettingsScreen(
             strings.t("Proxy mati · Koneksi langsung", "Direct connection")
         }
         mapOf(
-            SettingsPlace.APPEARANCE to "$themeFact · ${splashStyle.displayName}",
+            SettingsPlace.APPEARANCE to "$themeFact · ${playerStyle.displayName(strings)}",
             SettingsPlace.AUDIO to if (flags.autoplayEnabled) "$qualityFact · Autoplay" else qualityFact,
             SettingsPlace.LOCAL_MUSIC to localFact,
             SettingsPlace.DATA to strings.t("$cacheMb MB · $downloadCount unduhan", "$cacheMb MB · $downloadCount saved"),
@@ -1003,6 +1007,50 @@ internal fun SettingsScreen(
                         ),
                         selected = appLanguage,
                         onSelect = onAppLanguageChange
+                    )
+                }
+
+                SettingsInsetDivider()
+
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AnimatedDualStateIcon(
+                                icon = YonsoundIcons.Dual.VinylDisc,
+                                active = playerStyle == PlayerStyle.VINYL,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                strings.t("Gaya Pemutar", "Player Style"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = playerStyle.displayName(strings),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    SegmentedOptionBar(
+                        options = listOf(
+                            PlayerStyle.CLEAN to strings.t("Clean", "Clean"),
+                            PlayerStyle.VINYL to strings.t("Turntable Vinyl", "Turntable Vinyl")
+                        ),
+                        selected = playerStyle,
+                        onSelect = onPlayerStyleChange
                     )
                 }
 

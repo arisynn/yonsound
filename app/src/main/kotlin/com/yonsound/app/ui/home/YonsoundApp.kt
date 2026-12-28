@@ -73,6 +73,9 @@ import com.yonsound.app.share.resolveSharedTrackMetadata
 import com.yonsound.app.state.SearchTab
 import com.yonsound.app.ui.theme.AppLanguage
 import com.yonsound.app.ui.theme.FontPreference
+import com.yonsound.app.ui.player.PlayerStyle
+import com.yonsound.app.ui.player.loadPlayerStyle
+import com.yonsound.app.ui.player.savePlayerStyle
 import com.yonsound.app.ui.theme.SplashStyle
 import com.yonsound.app.ui.theme.ThemeMode
 import com.yonsound.app.ui.theme.loadSplashStyle
@@ -199,6 +202,7 @@ internal fun YonsoundApp(
 
     val appContext = LocalContext.current
     var splashStyle by remember { mutableStateOf(loadSplashStyle(appContext)) }
+    var playerStyle by remember { mutableStateOf(loadPlayerStyle(appContext)) }
     var previewSplashStyle by remember { mutableStateOf<SplashStyle?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val uiState = rememberYonsoundUiState(showSplashOnStart = showSplashOnStart, viewModel = viewModel)
@@ -834,6 +838,11 @@ internal fun YonsoundApp(
                                 splashStyle = selected
                                 saveSplashStyle(appContext, selected)
                             },
+                            playerStyle = playerStyle,
+                            onPlayerStyleChange = { selected ->
+                                playerStyle = selected
+                                savePlayerStyle(appContext, selected)
+                            },
                             onPreviewSplash = { style -> previewSplashStyle = style },
                             offlineDownloads = offlineDownloads,
                             openRewindStory = openRewindStory,
@@ -990,6 +999,7 @@ internal fun YonsoundApp(
                 sharedPlaylistDeepLinkId = sharedPlaylistDeepLinkId,
                 onDismissSharedPlaylistPreview = { sharedPlaylistDeepLinkId = null },
                 splashStyle = splashStyle,
+                playerStyle = playerStyle,
                 previewSplashStyle = previewSplashStyle,
                 onClearPreviewSplash = { previewSplashStyle = null }
             )

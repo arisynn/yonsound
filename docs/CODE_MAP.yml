@@ -38,6 +38,7 @@ modules:
           VinylQueuePanel.kt: "Autoplay progress and mood chips, per-occurrence drag, swipe-to-remove and undo"
           VinylLyricShareOverlays.kt: "Contiguous lyric-line picker & 12-swatch share card overlay"
           VinylTurntableHero.kt: "Spinning vinyl platter, tonearm, swipe track navigation"
+          CleanFullBleedPlayer.kt: "Default minimalist Clean Full-Bleed Blue Mist player with persistent Cover/Lyrics/Queue footer"
           TurntableControls.kt: "Hardware-synced STREAM_MUSIC TurntableVolumeFader & ActionPillButton"
           PlayerLyricsComponents.kt: "SeamlessLyricsPanel synced lyric scrolling & swatches"
           TrackInfoAndArtistSheet.kt: "TrackInfoSheet, splitArtistNames, multi-artist ArtistPickerDialog"

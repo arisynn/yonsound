@@ -82,6 +82,7 @@ internal val SETTINGS_SEARCH_INDEX = listOf(
     SettingsSearchEntry(SettingsPlace.APPEARANCE, "Tema (Otomatis / Terang / Gelap)", "Theme (Auto / Light / Dark)", "theme dark light mode gelap terang otomatis"),
     SettingsSearchEntry(SettingsPlace.APPEARANCE, "Bahasa Aplikasi", "App Language", "language bahasa indonesia english"),
     SettingsSearchEntry(SettingsPlace.APPEARANCE, "Gaya Huruf / Font", "Font Style", "font typography huruf"),
+    SettingsSearchEntry(SettingsPlace.APPEARANCE, "Gaya Pemutar (Clean / Vinyl)", "Player Style (Clean / Vinyl)", "player pemutar clean vinyl turntable minimalist full-bleed"),
     SettingsSearchEntry(SettingsPlace.APPEARANCE, "Animasi Pembuka (Splash)", "Opening Animation (Splash)", "splash karaoke belah dentum goresan poster gema reel animasi"),
     SettingsSearchEntry(SettingsPlace.APPEARANCE, "Layar Tetap Menyala (AOD)", "Always-On Dim (AOD)", "aod screen layar dim"),
     SettingsSearchEntry(SettingsPlace.AUDIO, "Kualitas Streaming", "Streaming Quality", "audio quality kualitas bitrate"),
