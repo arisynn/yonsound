@@ -81,6 +81,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import com.yonsound.app.ui.player.LyricsScreen
 import com.yonsound.app.ui.player.TrackInfoSheet
+import com.yonsound.app.ui.player.PlayerStyle
 import com.yonsound.app.ui.player.VinylNowPlayingScreen
 import com.yonsound.app.ui.rewind.RewindStoryScreen
 import com.yonsound.app.ui.settings.PlaylistFileActionsDialog
@@ -136,6 +137,7 @@ internal fun YonsoundAppOverlays(
     sharedPlaylistDeepLinkId: String? = null,
     onDismissSharedPlaylistPreview: () -> Unit = {},
     splashStyle: SplashStyle = SplashStyle.Default,
+    playerStyle: PlayerStyle = PlayerStyle.CLEAN,
     previewSplashStyle: SplashStyle? = null,
     onClearPreviewSplash: () -> Unit = {}
 ) {
@@ -206,6 +208,7 @@ internal fun YonsoundAppOverlays(
                 flags = flags,
                 isDark = isDark,
                 isLiked = track.id in likedIds,
+                playerStyle = playerStyle,
                 allowAmbient = aodEnabled && uiState.showNowPlaying && !uiState.showQueueSheet &&
                     !uiState.showAudioControlsSheet && !uiState.showSleepTimerDialog &&
                     !uiState.showYtLoginDialog && uiState.trackToAddToPlaylist == null &&
@@ -1019,6 +1022,9 @@ internal fun YonsoundAppOverlays(
             onSelectMinutes = { mins ->
                 viewModel.setSleepTimer(mins)
                 uiState.showSleepTimerDialog = false
+            },
+            onExtendMinutes = { addMins ->
+                viewModel.extendSleepTimer(addMins)
             },
             onSelectEndOfTrack = {
                 viewModel.setSleepAtEndOfTrack(true)

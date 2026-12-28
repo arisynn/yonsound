@@ -7,11 +7,13 @@
  */
 package com.yonsound.app.ui.player
 
+import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,7 +48,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,13 +61,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import com.yonsound.app.ui.components.TrackArtwork
 import com.yonsound.app.ui.components.formatDuration
 import com.yonsound.app.ui.theme.AnimatedDualStateIcon
@@ -476,6 +486,20 @@ internal fun VinylPlayerTransportSection(
 ) {
     val strings = LocalYonsoundStrings.current
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val uiPrefs = remember(context) {
+        context.getSharedPreferences("yonsound_ui_prefs", Context.MODE_PRIVATE)
+    }
+    var showRemainingTime by remember {
+        mutableStateOf(uiPrefs.getBoolean("show_remaining_time", false))
+    }
+    val nextBumpOffsetPx = remember { Animatable(0f) }
+    val isAtHardQueueEnd = flags.repeatMode == RepeatMode.OFF &&
+        !flags.autoplayEnabled &&
+        playback.queue.isNotEmpty() &&
+        playback.currentIndex >= playback.queue.lastIndex
 
     val playCorner by animateDpAsState(
         targetValue = if (visualPlaying) 22.dp else 36.dp,
@@ -578,8 +602,10 @@ internal fun VinylPlayerTransportSection(
             modifier = controlsFade.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            val displayedPosMs = if (draggingSeek) (dragPos * safeDurationMs).toLong() else playback.positionMs
+            val remainingMs = (effectiveDurationMs - displayedPosMs).coerceAtLeast(0L)
             Text(
-                formatDuration(if (draggingSeek) (dragPos * safeDurationMs).toLong() else playback.positionMs),
+                formatDuration(displayedPosMs),
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary
             )
@@ -595,9 +621,22 @@ internal fun VinylPlayerTransportSection(
                 )
             }
             Text(
-                formatDuration(effectiveDurationMs),
+                text = if (showRemainingTime && effectiveDurationMs > 0L) {
+                    "-${formatDuration(remainingMs)}"
+                } else {
+                    formatDuration(effectiveDurationMs)
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary
+                color = colors.textSecondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(role = Role.Button) {
+                        val next = !showRemainingTime
+                        showRemainingTime = next
+                        uiPrefs.edit().putBoolean("show_remaining_time", next).apply()
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    .padding(horizontal = 2.dp)
             )
         }
 
@@ -702,12 +741,25 @@ internal fun VinylPlayerTransportSection(
             }
             IconButton(
                 onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (isAtHardQueueEnd) {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        scope.launch {
+                            val bumpPx = with(density) { 6.dp.toPx() }
+                            nextBumpOffsetPx.snapTo(bumpPx)
+                            nextBumpOffsetPx.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessHigh)
+                            )
+                        }
+                    } else {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
                     onNextClick()
                 },
                 interactionSource = nextInteraction,
                 modifier = Modifier
                     .size(48.dp)
+                    .offset { IntOffset(nextBumpOffsetPx.value.roundToInt(), 0) }
                     .pressBounceScale(nextInteraction, pressedScale = 0.90f)
             ) {
                 PressableDualStateIcon(

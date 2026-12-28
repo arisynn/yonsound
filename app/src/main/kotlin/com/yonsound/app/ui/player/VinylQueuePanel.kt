@@ -152,18 +152,17 @@ internal fun VinylQueuePanel(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // 2-tier breathable header so context title always gets full room
-        Column(
+        // Clean single-row header: title + inline count on left, compact action icons on right
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Row 1: Full-width title + compact Autoplay pill toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
                     text = playbackContextLabel,
@@ -171,76 +170,8 @@ internal fun VinylQueuePanel(
                     fontWeight = FontWeight.Bold,
                     color = colors.textPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    overflow = TextOverflow.Ellipsis
                 )
-                val autoplayBg by animateColorAsState(
-                    targetValue = if (flags.isRadioActive) {
-                        colors.accent.copy(alpha = if (isDark) 0.18f else 0.12f)
-                    } else {
-                        headerPalette.fillBase
-                    },
-                    animationSpec = tween(200),
-                    label = "q_autoplay_pill_bg"
-                )
-                val autoplayBorder by animateColorAsState(
-                    targetValue = if (flags.isRadioActive) {
-                        colors.accent.copy(alpha = if (isDark) 0.42f else 0.30f)
-                    } else {
-                        headerPalette.borderColor
-                    },
-                    animationSpec = tween(200),
-                    label = "q_autoplay_pill_border"
-                )
-                Row(
-                    modifier = Modifier
-                        .height(32.dp)
-                        .clip(CircleShape)
-                        .background(autoplayBg)
-                        .border(0.85.dp, autoplayBorder, CircleShape)
-                        .toggleable(
-                            value = flags.isRadioActive,
-                            role = Role.Switch,
-                            onValueChange = onToggleAutoplay
-                        )
-                        .padding(start = 10.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = strings.t("Autoplay", "Autoplay"),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (flags.isRadioActive) colors.accent else colors.textSecondary,
-                        maxLines = 1
-                    )
-                    Box(
-                        modifier = Modifier.size(width = 38.dp, height = 22.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Switch(
-                            checked = flags.isRadioActive,
-                            onCheckedChange = null,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = colors.onAccent,
-                                checkedTrackColor = colors.accent,
-                                checkedBorderColor = Color.Transparent,
-                                uncheckedThumbColor = colors.textSecondary,
-                                uncheckedTrackColor = colors.textSecondary.copy(alpha = if (isDark) 0.22f else 0.16f),
-                                uncheckedBorderColor = Color.Transparent
-                            ),
-                            modifier = Modifier.scale(0.68f)
-                        )
-                    }
-                }
-            }
-
-            // Row 2: Track count subtitle + uniform 32.dp action pills
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
                 Text(
                     text = buildString {
                         append(strings.songCount(playback.queue.size))
@@ -250,80 +181,77 @@ internal fun VinylQueuePanel(
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.textSecondary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (playback.queue.isNotEmpty()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (onSaveQueueToPlaylist != null) {
-                            PastelClickableSurface(
-                                onClick = onSaveQueueToPlaylist,
-                                shape = CircleShape,
-                                color = colors.accent.copy(alpha = if (isDark) 0.18f else 0.12f),
-                                contentColor = colors.accent,
-                                border = BorderStroke(
-                                    width = 0.85.dp,
-                                    color = colors.accent.copy(alpha = if (isDark) 0.36f else 0.26f)
-                                ),
-                                pressedScale = 0.94f,
-                                hapticOnTap = true,
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 11.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = YonsoundIcons.PlaylistAdd,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = strings.t("Simpan", "Save"),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                        val clearTint = MaterialTheme.colorScheme.error
-                        PastelClickableSurface(
-                            onClick = onClearQueue,
-                            shape = CircleShape,
-                            color = clearTint.copy(alpha = if (isDark) 0.16f else 0.09f),
-                            contentColor = clearTint,
-                            border = BorderStroke(
-                                width = 0.85.dp,
-                                color = clearTint.copy(alpha = if (isDark) 0.34f else 0.24f)
-                            ),
-                            pressedScale = 0.94f,
-                            hapticOnTap = true,
-                            modifier = Modifier.height(32.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = YonsoundIcons.Delete,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = strings.t("Bersihkan", "Clear"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
+            }
+            val autoplayBg by animateColorAsState(
+                targetValue = if (flags.isRadioActive) {
+                    colors.accent.copy(alpha = if (isDark) 0.22f else 0.14f)
+                } else {
+                    headerPalette.fillBase
+                },
+                animationSpec = tween(200),
+                label = "q_autoplay_pill_bg"
+            )
+            val autoplayTint by animateColorAsState(
+                targetValue = if (flags.isRadioActive) colors.accent else colors.textSecondary,
+                animationSpec = tween(200),
+                label = "q_autoplay_pill_tint"
+            )
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(CircleShape)
+                    .background(autoplayBg)
+                    .toggleable(
+                        value = flags.isRadioActive,
+                        role = Role.Switch,
+                        onValueChange = onToggleAutoplay
+                    )
+                    .padding(horizontal = 11.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "∞",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = autoplayTint
+                )
+            }
+            if (playback.queue.isNotEmpty() && onSaveQueueToPlaylist != null) {
+                val saveInteraction = remember { MutableInteractionSource() }
+                IconButton(
+                    onClick = onSaveQueueToPlaylist,
+                    interactionSource = saveInteraction,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .pressBounceScale(saveInteraction, pressedScale = 0.88f)
+                ) {
+                    PressableDualStateIcon(
+                        icon = YonsoundIcons.Dual.PlaylistAdd,
+                        interactionSource = saveInteraction,
+                        contentDescription = strings.t("Simpan", "Save"),
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            if (playback.queue.isNotEmpty()) {
+                val clearInteraction = remember { MutableInteractionSource() }
+                IconButton(
+                    onClick = onClearQueue,
+                    interactionSource = clearInteraction,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .pressBounceScale(clearInteraction, pressedScale = 0.88f)
+                ) {
+                    PressableDualStateIcon(
+                        icon = YonsoundIcons.Dual.Delete,
+                        interactionSource = clearInteraction,
+                        contentDescription = strings.t("Bersihkan", "Clear"),
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -370,20 +298,17 @@ internal fun VinylQueuePanel(
                     PastelClickableSurface(
                         onClick = { onSelectMood(mood) },
                         interactionSource = moodInteraction,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         color = chipBg,
                         contentColor = chipFg,
-                        border = BorderStroke(
-                            width = if (sel) 1.dp else 0.85.dp,
-                            color = chipBorder
-                        ),
+                        border = if (sel) null else BorderStroke(0.75.dp, chipBorder.copy(alpha = 0.55f)),
                         pressedScale = 0.94f
                     ) {
                         Text(
                             text = localizedRadioMoodLabel(mood, strings),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                         )
                     }
                 }
@@ -414,20 +339,17 @@ internal fun VinylQueuePanel(
                         PastelClickableSurface(
                             onClick = { onSelectQueueMoodChip(chip) },
                             interactionSource = chipInteraction,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CircleShape,
                             color = chipBg,
                             contentColor = chipFg,
-                            border = BorderStroke(
-                                width = if (sel) 1.dp else 0.85.dp,
-                                color = chipBorder
-                            ),
+                            border = if (sel) null else BorderStroke(0.75.dp, chipBorder.copy(alpha = 0.55f)),
                             pressedScale = 0.94f
                         ) {
                             Text(
                                 text = chip.label,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                             )
                         }
                     }
@@ -654,6 +576,15 @@ internal fun VinylQueuePanel(
                 }
             } else Modifier
 
+            val rowBg by animateColorAsState(
+                targetValue = when {
+                    isDragging -> colors.accent.copy(alpha = if (isDark) 0.22f else 0.14f)
+                    isCurrent -> colors.accent.copy(alpha = if (isDark) 0.14f else 0.10f)
+                    else -> Color.Transparent
+                },
+                animationSpec = tween(200),
+                label = "q_row_bg_$rowKey"
+            )
             val rowContent: @Composable () -> Unit = {
                 Row(
                     modifier = Modifier
@@ -664,32 +595,65 @@ internal fun VinylQueuePanel(
                             translationY = if (isDragging) dragOffsetY else 0f
                             scaleX = dragScale
                             scaleY = dragScale
-                            alpha = if (isPrevious) 0.88f else 1f
+                            alpha = if (isPrevious) 0.68f else 1f
                         }
                         .then(
                             if (isDragging) {
-                                Modifier.shadow(12.dp, rowShape)
+                                Modifier.shadow(10.dp, rowShape)
                             } else Modifier
                         )
                         .then(reorderPointerModifier)
-                        .pressBounceClickable(pressedScale = 0.98f) {
+                        .clip(rowShape)
+                        .background(rowBg)
+                        .pressBounceClickable(pressedScale = 0.985f) {
                             onPlayQueueRow(rowKey)
                         }
-                        .liquidGlass(
-                            shape = rowShape,
-                            emphasized = isCurrent || isDragging,
-                            tintedAccent = if (isCurrent || isDragging) colors.accent else null,
-                            borderWidth = if (isCurrent || isDragging) 1.1.dp else 0.75.dp
-                        )
-                        .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Box(modifier = Modifier.size(46.dp)) {
+                        TrackArtwork(item.thumbnailUrl, null, Modifier.fillMaxSize(), 10.dp)
+                        if (isCurrent) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.Black.copy(alpha = 0.36f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AnimatedEqualizerBars(isPlaying = isPlaying, color = Color.White)
+                            }
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            item.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                            color = titleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            buildString {
+                                append(item.artist)
+                                if (item.durationMs > 0L) {
+                                    append(" · ")
+                                    append(formatDuration(item.durationMs))
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     if (canReorder) {
-                        // Direct vertical drag handle (≡) for instant reorder inside upcoming section
+                        // Subtle right-aligned drag handle keeping all thumbnails razor-aligned on the left
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(30.dp)
                                 .onGloballyPositioned { handleCoords = it }
                                 .pointerInput(rowKey) {
                                     detectVerticalDragGestures(
@@ -733,53 +697,10 @@ internal fun VinylQueuePanel(
                                 icon = YonsoundIcons.Dual.DragHandle,
                                 active = isDragging,
                                 contentDescription = strings.t("Tarik untuk ubah urutan", "Drag to reorder"),
-                                tint = colors.textSecondary.copy(alpha = if (isDragging) 0.95f else 0.55f),
+                                tint = colors.textSecondary.copy(alpha = if (isDragging) 0.95f else 0.45f),
                                 modifier = Modifier.size(16.dp)
                             )
                         }
-                    } else if (isCurrent) {
-                        Box(
-                            modifier = Modifier.size(28.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AnimatedEqualizerBars(isPlaying = isPlaying, color = colors.accent)
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier.size(28.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = YonsoundIcons.History,
-                                contentDescription = null,
-                                tint = colors.textSecondary.copy(alpha = 0.5f),
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                    TrackArtwork(item.thumbnailUrl, null, Modifier.size(44.dp), 10.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            item.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                            color = titleColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            buildString {
-                                append(item.artist)
-                                if (item.durationMs > 0L) {
-                                    append(" · ")
-                                    append(formatDuration(item.durationMs))
-                                }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                     Box {
                         val queueMoreInteraction = remember { MutableInteractionSource() }
@@ -787,7 +708,7 @@ internal fun VinylQueuePanel(
                             onClick = { menuExpanded = true },
                             interactionSource = queueMoreInteraction,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(34.dp)
                                 .pressBounceScale(queueMoreInteraction, pressedScale = 0.88f)
                         ) {
                             PressableDualStateIcon(
@@ -795,7 +716,7 @@ internal fun VinylQueuePanel(
                                 active = menuExpanded,
                                 interactionSource = queueMoreInteraction,
                                 contentDescription = strings.t("Opsi lagu antrean", "Queue track options"),
-                                tint = colors.textSecondary.copy(alpha = 0.8f),
+                                tint = colors.textSecondary.copy(alpha = 0.72f),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -962,8 +883,8 @@ internal fun VinylQueuePanel(
                         listBottomRootY = bounds.bottom
                     }
                     .nestedScroll(queueHeaderNestedScroll),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (currentEntry != null) {
                     item(key = currentEntry.rowKey) {

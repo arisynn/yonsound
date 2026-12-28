@@ -12,8 +12,8 @@ android {
         applicationId = "com.yonsound.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "1.2.3"
+        versionCode = 44
+        versionName = "1.3.0"
         buildConfigField("boolean", "IS_BETA", "false")
     }
 
@@ -50,7 +50,7 @@ android {
         create("beta") {
             initWith(getByName("release"))
             applicationIdSuffix = ".beta"
-            versionNameSuffix = "-beta1"
+            versionNameSuffix = "-beta4"
             buildConfigField("boolean", "IS_BETA", "true")
             matchingFallbacks += listOf("release")
         }

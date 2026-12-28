@@ -547,6 +547,7 @@ internal class YonsoundPlayback(
     }
 
     fun resume() = playerCommand {
+        effects.onPlaybackResumed()
         if (_flags.value.radioRefillFailed) autoplay.cancelRefill()
         val retryPosition = failedPositionMs
         if (playerError != null || retryPosition != null) {
@@ -839,7 +840,9 @@ internal class YonsoundPlayback(
         if (mediaItemCount <= 0) return@playerCommand
         val needsReload = playerError != null ||
             failedPositionMs != null ||
-            _playbackState.value.status == PlaybackStatus.ERROR
+            _playbackState.value.status == PlaybackStatus.ERROR ||
+            playbackState == Player.STATE_IDLE ||
+            YonsoundSourceBridge.verificationPending
         if (!needsReload) return@playerCommand
         performFullReload(
             preservePositionMs = failedPositionMs ?: currentPosition,
@@ -1032,6 +1035,8 @@ internal class YonsoundPlayback(
 
     fun setSleepTimer(durationMinutes: Int?) = effects.setSleepTimer(durationMinutes)
 
+    fun extendSleepTimer(addMinutes: Int = 5) = effects.extendSleepTimer(addMinutes)
+
     fun setSleepAtEndOfTrack(enabled: Boolean) = effects.setSleepAtEndOfTrack(enabled)
 
     fun setCrossfadeSeconds(seconds: Int) = effects.setCrossfadeSeconds(seconds)
@@ -1163,6 +1168,10 @@ internal class YonsoundPlayback(
                 autoRecoveryAttemptedKey = null
             } else if (player.playbackState == Player.STATE_READY && player.playerError == null) {
                 autoRecoveryAttemptedKey = null
+                if (player.isPlaying) {
+                    YonsoundSourceBridge.verificationPending = false
+                    YonsoundSourceBridge.verificationReason = null
+                }
             }
             val previousTrack = trackedTrack
             val previousDurationMs = trackedDurationMs

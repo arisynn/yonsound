@@ -43,8 +43,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,6 +84,7 @@ import com.yonsound.engine.api.ArtistItem
 import com.yonsound.engine.api.AuthState
 import com.yonsound.engine.api.LibraryFolder
 import com.yonsound.engine.api.LibraryState
+import com.yonsound.engine.api.ListeningEvent
 import com.yonsound.engine.api.LocalAudioState
 import com.yonsound.engine.api.OfflineDownloadState
 import com.yonsound.engine.api.PlaylistItem
@@ -217,7 +220,9 @@ internal fun MinimalLibraryScreen(
     onDownloadTrack: ((TrackItem) -> Unit)? = null,
     onCancelDownload: ((String) -> Unit)? = null,
     onDeleteDownload: ((String) -> Unit)? = null,
-    onDeleteAllDownloads: (() -> Unit)? = null
+    onDeleteAllDownloads: (() -> Unit)? = null,
+    rootListState: LazyListState = rememberLazyListState(),
+    listeningHistory: List<ListeningEvent> = emptyList()
 ) {
     val strings = LocalYonsoundStrings.current
     val palette = rememberGlassPalette()
@@ -757,6 +762,7 @@ internal fun MinimalLibraryScreen(
                     auth = auth,
                     hasRewindHistory = hasRewindHistory,
                     layout = layout,
+                    listState = rootListState,
                     artists = mergedArtists,
                     albums = mergedAlbums,
                     playlists = sortedPlaylists,
@@ -915,7 +921,9 @@ internal fun MinimalLibraryScreen(
                     offlineDownloads = offlineDownloads,
                     onDownloadTrack = onDownloadTrack,
                     onCancelDownload = onCancelDownload,
-                    onDeleteDownload = onDeleteDownload
+                    onDeleteDownload = onDeleteDownload,
+                    listeningHistory = listeningHistory,
+                    listState = rootListState
                 )
             }
         }

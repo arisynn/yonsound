@@ -122,7 +122,14 @@ internal fun LyricsScreen(
     }
     val hasNonLatin = remember(rawLines) { LyricsRomanizer.hasNonLatinScript(rawLines) }
     val targetLang = if (strings.isIndonesian) "id" else "en"
+    val lyricsContext = androidx.compose.ui.platform.LocalContext.current
+    val lyricsPrefs = remember(lyricsContext) {
+        lyricsContext.getSharedPreferences("yonsound_ui_prefs", android.content.Context.MODE_PRIVATE)
+    }
     var showRomanized by remember(track.id) { mutableStateOf(false) }
+    var romanizeAsMainLine by remember {
+        mutableStateOf(lyricsPrefs.getBoolean("romanize_as_main_line", false))
+    }
     var showTranslated by remember(track.id) { mutableStateOf(false) }
     var translating by remember(track.id, targetLang) { mutableStateOf(false) }
     var translatedLines by remember(track.id, targetLang) { mutableStateOf<List<String?>?>(null) }
@@ -249,6 +256,37 @@ internal fun LyricsScreen(
                                 )
                             }
                         }
+                        if (showRomanized) {
+                            val swapInteraction = remember { MutableInteractionSource() }
+                            PastelClickableSurface(
+                                onClick = {
+                                    val next = !romanizeAsMainLine
+                                    romanizeAsMainLine = next
+                                    lyricsPrefs.edit().putBoolean("romanize_as_main_line", next).apply()
+                                },
+                                interactionSource = swapInteraction,
+                                shape = CircleShape,
+                                color = if (romanizeAsMainLine) colors.primaryContainer else chipPalette.fillBase,
+                                contentColor = if (romanizeAsMainLine) colors.primary else colors.onSurfaceVariant,
+                                border = BorderStroke(
+                                    0.85.dp,
+                                    if (romanizeAsMainLine) colors.primary.copy(alpha = 0.4f) else chipPalette.borderColor
+                                ),
+                                pressedScale = 0.93f,
+                                hapticOnTap = true
+                            ) {
+                                Text(
+                                    text = if (romanizeAsMainLine) {
+                                        strings.t("Romaji Utama", "Romaji Main")
+                                    } else {
+                                        strings.t("Tukar Utama", "Swap Main")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (romanizeAsMainLine) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
 
                     val translateInteraction = remember { MutableInteractionSource() }
@@ -314,6 +352,7 @@ internal fun LyricsScreen(
                         lyrics = result,
                         rawLines = rawLines,
                         romanizedLines = romanizedLines,
+                        romanizeAsMainLine = romanizeAsMainLine,
                         translatedLines = if (showTranslated) translatedLines.orEmpty() else emptyList(),
                         positionMs = playback.positionMs,
                         onSeek = onSeek,
@@ -362,6 +401,7 @@ private fun LyricsLines(
     lyrics: TrackLyrics,
     rawLines: List<String>,
     romanizedLines: List<String?>,
+    romanizeAsMainLine: Boolean = false,
     translatedLines: List<String?>,
     positionMs: Long,
     onSeek: (Long) -> Unit,
@@ -395,18 +435,19 @@ private fun LyricsLines(
                     } else {
                         val rom = romanizedLines.getOrNull(index)
                         val tr = translatedLines.getOrNull(index)
+                        val swapRom = romanizeAsMainLine && !rom.isNullOrBlank()
                         Column(
                             modifier = Modifier.padding(horizontal = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = rawLine,
+                                text = if (swapRom) rom!! else rawLine,
                                 style = MaterialTheme.typography.headlineSmall.copy(lineHeight = 34.sp),
                                 fontWeight = FontWeight.SemiBold
                             )
                             if (!rom.isNullOrBlank()) {
                                 Text(
-                                    text = rom,
+                                    text = if (swapRom) rawLine else rom,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = colors.onSurfaceVariant
                                 )
@@ -463,15 +504,16 @@ private fun LyricsLines(
                             .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
+                        val swapRom = romanizeAsMainLine && !rom.isNullOrBlank()
                         Text(
-                            line.text,
+                            if (swapRom) rom!! else line.text,
                             style = MaterialTheme.typography.headlineSmall.copy(lineHeight = 32.sp),
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = textColor
                         )
                         if (!rom.isNullOrBlank()) {
                             Text(
-                                text = rom,
+                                text = if (swapRom) line.text else rom,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = textColor.copy(alpha = if (selected) 0.78f else 0.62f)
                             )

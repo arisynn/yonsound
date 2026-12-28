@@ -110,6 +110,7 @@ interface YonsoundEngine {
     fun setSkipSilence(enabled: Boolean)
     fun setNormalizeAudio(enabled: Boolean) = Unit
     fun setSleepTimer(durationMinutes: Int?)
+    fun extendSleepTimer(addMinutes: Int = 5) = Unit
     fun setAutoplayEnabled(enabled: Boolean) = Unit
     fun setRadioMood(mood: RadioMood) = Unit
     fun selectQueueMoodChip(chip: QueueMoodChip) = Unit

@@ -13,8 +13,10 @@ package com.yonsound.app.ui.settings
 import android.Manifest
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -113,6 +115,7 @@ import com.yonsound.app.ui.theme.AnimatedDualStateIcon
 import com.yonsound.app.ui.theme.AppLanguage
 import com.yonsound.app.ui.theme.DualStateIcon
 import com.yonsound.app.ui.theme.FontPreference
+import com.yonsound.app.ui.player.PlayerStyle
 import com.yonsound.app.ui.theme.SplashStyle
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.PastelClickableSurface
@@ -350,6 +353,7 @@ internal fun SettingsScreen(
     appLanguage: AppLanguage = AppLanguage.SYSTEM,
     aodEnabled: Boolean,
     splashStyle: SplashStyle = SplashStyle.Default,
+    playerStyle: PlayerStyle = PlayerStyle.CLEAN,
     localAudioState: LocalAudioState = LocalAudioState(),
     backupBusy: Boolean = false,
     onBack: () -> Unit,
@@ -358,6 +362,7 @@ internal fun SettingsScreen(
     onAppLanguageChange: (AppLanguage) -> Unit = {},
     onAodEnabledChange: (Boolean) -> Unit,
     onSplashStyleChange: (SplashStyle) -> Unit = {},
+    onPlayerStyleChange: (PlayerStyle) -> Unit = {},
     onPreviewSplash: (SplashStyle) -> Unit = {},
     onToggleLocalMusic: (Boolean) -> Unit = {},
     onAddLocalFolder: (String, String) -> Unit = { _, _ -> },
@@ -418,12 +423,80 @@ internal fun SettingsScreen(
     var showRouteDetailsDialog by remember { mutableStateOf(false) }
     var editingSessionName by remember { mutableStateOf(false) }
     var sessionNameDraft by remember(sessionDisplayName) { mutableStateOf(sessionDisplayName) }
+    var activePlace by rememberSaveable(initialAdvancedExpanded) {
+        mutableStateOf<SettingsPlace?>(if (initialAdvancedExpanded) SettingsPlace.NETWORK else null)
+    }
+    var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
     val settingsScrollState = rememberScrollState()
     val settingsScope = rememberCoroutineScope()
     val palette = rememberGlassPalette()
     var playbackCardTopPx by remember { mutableIntStateOf(0) }
     val speeds = listOf(0.75f to "0.75x", 1.0f to "1.0x", 1.25f to "1.25x", 1.5f to "1.5x")
     val crossfades = listOf(0 to "Gapless", 2 to "2s", 3 to "3s", 5 to "5s")
+
+    LaunchedEffect(activePlace) {
+        settingsScrollState.scrollTo(0)
+    }
+    BackHandler(enabled = activePlace != null) {
+        activePlace = null
+    }
+    val openPlace: (SettingsPlace) -> Unit = { place ->
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        if (place == SettingsPlace.NETWORK) {
+            advancedExpanded = true
+        }
+        activePlace = place
+    }
+    val hubFacts = remember(
+        strings.isIndonesian,
+        themeMode,
+        splashStyle,
+        playerStyle,
+        flags.preferredQuality,
+        flags.autoplayEnabled,
+        localAudioState.enabled,
+        localAudioState.tracks.size,
+        cacheSizeBytes,
+        offlineDownloadState.entries.size,
+        proxySettings.enabled,
+        flags.routeHealth
+    ) {
+        val themeFact = when (themeMode) {
+            ThemeMode.AUTO -> strings.t("Otomatis", "Auto")
+            ThemeMode.LIGHT -> strings.t("Terang", "Light")
+            ThemeMode.DARK -> strings.t("Gelap", "Dark")
+        }
+        val qualityFact = when (flags.preferredQuality) {
+            AudioQuality.LOW -> strings.t("Hemat", "Low")
+            AudioQuality.MEDIUM -> strings.t("Standar", "Medium")
+            AudioQuality.HIGH -> strings.t("Tinggi", "High")
+            AudioQuality.BEST -> strings.t("Terbaik", "Best")
+        }
+        val cacheMb = (cacheSizeBytes / (1024L * 1024L)).coerceAtLeast(0L)
+        val downloadCount = offlineDownloadState.entries.size
+        val localFact = if (localAudioState.enabled) {
+            strings.t("Aktif · ${localAudioState.tracks.size} lagu", "On · ${localAudioState.tracks.size} songs")
+        } else {
+            strings.off
+        }
+        val netFact = if (proxySettings.enabled) {
+            strings.t("Proxy aktif", "Proxy on")
+        } else {
+            strings.t("Proxy mati · Koneksi langsung", "Direct connection")
+        }
+        mapOf(
+            SettingsPlace.APPEARANCE to "$themeFact · ${playerStyle.displayName(strings)}",
+            SettingsPlace.AUDIO to if (flags.autoplayEnabled) "$qualityFact · Autoplay" else qualityFact,
+            SettingsPlace.LOCAL_MUSIC to localFact,
+            SettingsPlace.DATA to strings.t("$cacheMb MB · $downloadCount unduhan", "$cacheMb MB · $downloadCount saved"),
+            SettingsPlace.NETWORK to netFact,
+            SettingsPlace.ABOUT to "YonSound v${com.yonsound.app.BuildConfig.VERSION_NAME}"
+        )
+    }
+    val searchResults = remember(settingsSearchQuery) {
+        filterSettingsSearch(settingsSearchQuery)
+    }
 
     if (showLocalSupportScreen) {
         SupportScreen(onBack = { showLocalSupportScreen = false })
@@ -447,7 +520,13 @@ internal fun SettingsScreen(
         ) {
             val settingsBackInteraction = remember { MutableInteractionSource() }
             PastelClickableSurface(
-                onClick = onBack,
+                onClick = {
+                    if (activePlace != null) {
+                        activePlace = null
+                    } else {
+                        onBack()
+                    }
+                },
                 interactionSource = settingsBackInteraction,
                 shape = CircleShape,
                 color = palette.containerColor.copy(alpha = if (palette.isDark) 0.9f else 0.95f),
@@ -465,9 +544,11 @@ internal fun SettingsScreen(
                 )
             }
             Text(
-                text = strings.settings,
+                text = activePlace?.title(strings) ?: strings.settings,
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -477,13 +558,34 @@ internal fun SettingsScreen(
                 .fillMaxWidth()
                 .verticalScroll(settingsScrollState)
                 .padding(horizontal = 16.dp, vertical = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // =================================================================
-            // 1. Akun & Sesi
-            // =================================================================
-            SettingsGroupLabel(strings.t("Akun & Sesi", "Account & Session"))
-            SettingsGroupCard {
+            if (activePlace == null) {
+                SettingsSearchField(
+                    query = settingsSearchQuery,
+                    onQueryChange = { settingsSearchQuery = it },
+                    onClear = { settingsSearchQuery = "" },
+                    onDone = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }
+                )
+                Spacer(Modifier.height(2.dp))
+            }
+
+            if (activePlace == null && settingsSearchQuery.isNotBlank()) {
+                SettingsSearchResultsCard(
+                    results = searchResults,
+                    onSelectPlace = openPlace
+                )
+                Spacer(Modifier.height(20.dp + LocalBottomDockInset.current))
+            } else {
+                // =================================================================
+                // 1. Akun & Sesi (Hero Card on Settings Hub)
+                // =================================================================
+                if (activePlace == null) {
+                    SettingsGroupLabel(strings.t("Akun & Sesi", "Account & Session"))
+                    SettingsGroupCard {
                 val syncSpinTransition = rememberInfiniteTransition(label = "yt_sync_spin")
                 val syncRotation by syncSpinTransition.animateFloat(
                     initialValue = 0f,
@@ -757,9 +859,19 @@ internal fun SettingsScreen(
                 }
             }
 
+                    Spacer(Modifier.height(4.dp))
+                    SettingsGroupLabel(strings.t("Kategori", "Categories"))
+                    SettingsHubGrid(
+                        facts = hubFacts,
+                        onSelectPlace = openPlace
+                    )
+                    Spacer(Modifier.height(20.dp + LocalBottomDockInset.current))
+                } // end activePlace == null
+
             // =================================================================
             // 2. Tampilan
             // =================================================================
+            if (activePlace == SettingsPlace.APPEARANCE) {
             SettingsGroupLabel(strings.appearance)
             SettingsGroupCard {
                 Column(
@@ -900,6 +1012,50 @@ internal fun SettingsScreen(
 
                 SettingsInsetDivider()
 
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AnimatedDualStateIcon(
+                                icon = YonsoundIcons.Dual.VinylDisc,
+                                active = playerStyle == PlayerStyle.VINYL,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                strings.t("Gaya Pemutar", "Player Style"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = playerStyle.displayName(strings),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    SegmentedOptionBar(
+                        options = listOf(
+                            PlayerStyle.CLEAN to strings.t("Clean", "Clean"),
+                            PlayerStyle.VINYL to strings.t("Turntable Vinyl", "Turntable Vinyl")
+                        ),
+                        selected = playerStyle,
+                        onSelect = onPlayerStyleChange
+                    )
+                }
+
+                SettingsInsetDivider()
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -954,6 +1110,9 @@ internal fun SettingsScreen(
                 }
             }
 
+            Spacer(Modifier.height(20.dp + LocalBottomDockInset.current))
+            } // end APPEARANCE
+
             // =================================================================
             // 3. Audio & Pemutaran
             // =================================================================
@@ -976,6 +1135,7 @@ internal fun SettingsScreen(
                 settingsLifecycleOwner.lifecycle.addObserver(observer)
                 onDispose { settingsLifecycleOwner.lifecycle.removeObserver(observer) }
             }
+            if (activePlace == SettingsPlace.AUDIO) {
             SettingsGroupLabel(strings.t("Audio & Pemutaran", "Audio & Playback"))
             if (mediaNotifStatus.isBlocked) {
                 MediaNotificationStatusBanner(
@@ -1227,9 +1387,13 @@ internal fun SettingsScreen(
                 )
             }
 
+            Spacer(Modifier.height(20.dp + LocalBottomDockInset.current))
+            } // end AUDIO
+
             // =================================================================
             // 4. Musik Lokal
             // =================================================================
+            if (activePlace == SettingsPlace.LOCAL_MUSIC) {
             SettingsGroupLabel(strings.localMusic)
             SettingsGroupCard {
                 LocalMusicSettingsCard(
@@ -1241,10 +1405,13 @@ internal fun SettingsScreen(
                     embeddedInGroup = true
                 )
             }
+            Spacer(Modifier.height(20.dp + LocalBottomDockInset.current))
+            }
 
             // =================================================================
             // 5. Data & Backup
             // =================================================================
+            if (activePlace == SettingsPlace.DATA) {
             SettingsGroupLabel(strings.t("Data & Backup", "Data & Backup"))
             SettingsGroupCard {
                 LibraryBackupSettingsCard(
@@ -1267,11 +1434,14 @@ internal fun SettingsScreen(
                     embeddedInGroup = true
                 )
             }
+            Spacer(Modifier.height(20.dp + LocalBottomDockInset.current))
+            }
 
             // =================================================================
-            // 6. Lanjutan (Collapsible Accordion)
+            // 6. Jaringan & Stream (Lanjutan)
             // =================================================================
-            SettingsGroupLabel(strings.t("Lanjutan", "Advanced"))
+            if (activePlace == SettingsPlace.NETWORK) {
+            SettingsGroupLabel(strings.t("Jaringan & Stream", "Network & Stream"))
             SettingsGroupCard {
                 val chevronRotation by animateFloatAsState(
                     targetValue = if (advancedExpanded) 180f else 0f,
@@ -1357,9 +1527,13 @@ internal fun SettingsScreen(
                 }
             }
 
+            Spacer(Modifier.height(20.dp + LocalBottomDockInset.current))
+            } // end NETWORK
+
             // =================================================================
-            // 7. Privasi & Tentang YonSound (Bottom)
+            // 7. Privasi & Tentang YonSound
             // =================================================================
+            if (activePlace == SettingsPlace.ABOUT) {
             SettingsGroupLabel(strings.t("Privasi & Tentang YonSound", "Privacy & About YonSound"))
             SettingsGroupCard {
                 AnonymousPulseSettingsCard(
@@ -1380,6 +1554,8 @@ internal fun SettingsScreen(
                 onCheckForUpdates = onCheckForUpdates
             )
             Spacer(Modifier.height(20.dp + LocalBottomDockInset.current))
+            } // end ABOUT
+            } // end searchResults else
         }
     }
 

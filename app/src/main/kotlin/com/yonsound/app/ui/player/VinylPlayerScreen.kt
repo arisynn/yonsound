@@ -131,6 +131,7 @@ internal fun VinylNowPlayingScreen(
     isDark: Boolean,
     isLiked: Boolean,
     allowAmbient: Boolean,
+    playerStyle: PlayerStyle = PlayerStyle.CLEAN,
     isAudioControlsOpen: Boolean = false,
     onClose: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -431,6 +432,115 @@ internal fun VinylNowPlayingScreen(
             }
             val controlsFade = Modifier.graphicsLayer { alpha = 1f - ambientProgress }
 
+            if (playerStyle == PlayerStyle.CLEAN) {
+                CleanFullBleedPlayerLayout(
+                    track = track,
+                    playback = playback,
+                    flags = flags,
+                    isDark = isDark,
+                    isLiked = isLiked,
+                    likeScale = likeScale,
+                    isPlaying = isPlaying,
+                    isAudioControlsOpen = isAudioControlsOpen,
+                    activePanel = activePanel,
+                    shortScreen = shortScreen,
+                    animEnabled = animEnabled,
+                    ambientVisible = ambientVisible,
+                    ambientProgress = ambientProgress,
+                    trackNavForward = trackNavForward,
+                    draggingSeek = draggingSeek,
+                    dragPos = dragPos,
+                    currentSlider = currentSlider,
+                    bufferedSlider = bufferedSlider,
+                    duration = duration,
+                    colors = colors,
+                    dismissDragY = dismissDragY,
+                    controlsFade = controlsFade,
+                    canSwipeDismiss = canSwipeDismiss,
+                    onClose = onClose,
+                    onActivePanelChange = { activePanel = it },
+                    onTogglePlay = onTogglePlay,
+                    onSeekDragChange = {
+                        draggingSeek = true
+                        dragPos = it
+                    },
+                    onSeekCommit = {
+                        draggingSeek = false
+                        onSeek((dragPos * duration).toLong())
+                    },
+                    onPreviousClick = {
+                        trackNavForward = false
+                        onPrevious()
+                    },
+                    onNextClick = {
+                        trackNavForward = true
+                        onNext()
+                    },
+                    onToggleLike = onToggleLike,
+                    onToggleShuffle = onToggleShuffle,
+                    onCycleRepeat = onCycleRepeat,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onShowTrackInfo = { handleShowTrackInfo(track) },
+                    onShareTrack = if (!track.isLocal && !flags.activePlaybackIsLocal) onShareTrack else null,
+                    onOpenSleepTimer = onOpenSleepTimer,
+                    onOpenAudioControls = onOpenAudioControls,
+                    onArtistTap = handleArtistTap,
+                    panelContent = { panel ->
+                        when (panel) {
+                            NowPlayingPanel.QUEUE -> VinylQueuePanel(
+                                playback = playback,
+                                flags = flags,
+                                playbackContextLabel = playbackContextLabel,
+                                isPlaying = isPlaying,
+                                isDark = isDark,
+                                colors = colors,
+                                queueListState = queueListState,
+                                queueHeaderNestedScroll = queueHeaderNestedScroll,
+                                onToggleAutoplay = onToggleAutoplay,
+                                onClearQueue = onClearQueue,
+                                onSelectMood = onSelectMood,
+                                onSelectQueueMoodChip = onSelectQueueMoodChip,
+                                onPlayQueueRow = onPlayQueueRow,
+                                onMoveQueueRow = onMoveQueueRow,
+                                onRemoveQueueRow = onRemoveQueueRow,
+                                onPlayNextInQueue = onPlayNextInQueue,
+                                onAddToPlaylistTrack = onAddToPlaylistTrack,
+                                onOpenArtist = onOpenArtist,
+                                onShowTrackInfo = handleShowTrackInfo,
+                                onUndoRemoveFromQueue = onUndoRemoveFromQueue,
+                                onSaveQueueToPlaylist = onSaveQueueToPlaylist
+                            )
+                            NowPlayingPanel.LYRICS -> SeamlessLyricsPanel(
+                                trackId = track.id,
+                                lyrics = lyrics,
+                                loading = lyricsLoading,
+                                failed = lyricsFailed,
+                                positionMs = playback.positionMs,
+                                listState = lyricsListState,
+                                headerNestedScroll = lyricsHeaderNestedScroll,
+                                textPrimary = colors.textPrimary,
+                                textSecondary = colors.textSecondary,
+                                accent = colors.accent,
+                                bgBot = colors.bgBot,
+                                isDark = isDark,
+                                onRetry = { lyricsAttempt++ },
+                                onSeek = onSeek,
+                                onShareClick = {
+                                    val rawLines = extractShareableLines(lyrics)
+                                    if (rawLines.isNotEmpty()) {
+                                        selectedLyricLines.clear()
+                                        val activeIdx = lyrics?.activeLine(playback.positionMs)?.coerceIn(0, rawLines.lastIndex) ?: 0
+                                        selectedLyricLines.add(activeIdx)
+                                        if (activeIdx + 1 <= rawLines.lastIndex) selectedLyricLines.add(activeIdx + 1)
+                                        showSelectLyrics = true
+                                    }
+                                }
+                            )
+                            NowPlayingPanel.NONE -> Unit
+                        }
+                    }
+                )
+            } else {
             VinylBackdropRefractionLayer(
                 thumbnailUrl = track.thumbnailUrl,
                 isDark = isDark,
@@ -874,6 +984,7 @@ internal fun VinylNowPlayingScreen(
                     }
                 }
             }
+            } // end if (playerStyle == PlayerStyle.CLEAN) else
 
             SelectLyricLinesOverlay(
                 visible = showSelectLyrics,

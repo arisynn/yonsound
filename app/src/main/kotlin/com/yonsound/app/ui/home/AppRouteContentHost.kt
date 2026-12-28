@@ -58,6 +58,7 @@ import com.yonsound.app.ui.settings.SupportScreen
 import com.yonsound.app.ui.theme.AppLanguage
 import com.yonsound.app.ui.theme.FontPreference
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
+import com.yonsound.app.ui.player.PlayerStyle
 import com.yonsound.app.ui.theme.SplashStyle
 import com.yonsound.app.ui.theme.ThemeMode
 import com.yonsound.app.ui.theme.YonsoundMotion
@@ -95,6 +96,7 @@ internal fun AppRouteContentHost(
     likedIds: Set<String>,
     listeningHistory: List<ListeningEvent>,
     exploreListState: LazyListState,
+    libraryListState: LazyListState,
     searchLists: List<LazyListState>,
     discoverListState: LazyListState,
     localAudio: LocalAudioState,
@@ -114,6 +116,8 @@ internal fun AppRouteContentHost(
     appLanguage: AppLanguage,
     splashStyle: SplashStyle = SplashStyle.Default,
     onSplashStyleChange: (SplashStyle) -> Unit = {},
+    playerStyle: PlayerStyle = PlayerStyle.CLEAN,
+    onPlayerStyleChange: (PlayerStyle) -> Unit = {},
     onPreviewSplash: (SplashStyle) -> Unit = {},
     offlineDownloads: OfflineDownloadState,
     openRewindStory: () -> Unit,
@@ -280,6 +284,7 @@ internal fun AppRouteContentHost(
                 YonsoundRouteKey.Library -> tabState.SaveableStateProvider("Library") {
                     LibraryRouteContent(
                         library = library,
+                        libraryListState = libraryListState,
                         auth = auth,
                         listeningHistory = listeningHistory,
                         layout = layout,
@@ -381,6 +386,7 @@ internal fun AppRouteContentHost(
                         appLanguage = appLanguage,
                         aodEnabled = aodEnabled,
                         splashStyle = splashStyle,
+                        playerStyle = playerStyle,
                         localAudioState = localAudio,
                         backupBusy = backupBusy,
                         onBack = { uiState.showSettingsPage = false },
@@ -389,6 +395,7 @@ internal fun AppRouteContentHost(
                         onAppLanguageChange = viewModel::setAppLanguage,
                         onAodEnabledChange = viewModel::setAodEnabled,
                         onSplashStyleChange = onSplashStyleChange,
+                        onPlayerStyleChange = onPlayerStyleChange,
                         onPreviewSplash = onPreviewSplash,
                         onToggleLocalMusic = viewModel::setLocalMusicEnabled,
                         onAddLocalFolder = viewModel::addLocalMusicFolder,
@@ -967,6 +974,7 @@ private fun AlbumRouteContent(
 @Composable
 private fun LibraryRouteContent(
     library: LibraryState,
+    libraryListState: LazyListState,
     auth: AuthState,
     listeningHistory: List<ListeningEvent>,
     layout: YonsoundLayoutSpec,
@@ -1020,6 +1028,8 @@ private fun LibraryRouteContent(
         onAddToQueue = viewModel::addToQueue,
         onPlayNext = viewModel::playNextInQueue,
         onAddToPlaylist = { uiState.trackToAddToPlaylist = it },
+        rootListState = libraryListState,
+        listeningHistory = listeningHistory,
         localTracks = if (localAudio.enabled) localAudio.tracks else emptyList(),
         localAudio = localAudio,
         onRescanLocalMusic = viewModel::rescanLocalMusicFolders,

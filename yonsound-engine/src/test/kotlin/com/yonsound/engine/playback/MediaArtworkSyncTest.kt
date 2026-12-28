@@ -205,4 +205,68 @@ class MediaArtworkSyncTest {
             calls
         )
     }
+
+    @Test
+    fun pruneOldestArtworkFilesProtectsActiveHash() {
+        val dir = folder.newFolder("media_artwork_protected")
+        val nowMs = System.currentTimeMillis()
+        val protectedHash = artworkSourceHash("active-track")
+        val oldestProtected = File(dir, "$protectedHash.jpg").apply {
+            writeBytes(byteArrayOf(42))
+            setLastModified(nowMs - 500_000L)
+        }
+        val newerFiles = (1..3).map { index ->
+            File(dir, "${artworkSourceHash("newer-$index")}.jpg").apply {
+                writeBytes(byteArrayOf(index.toByte()))
+                setLastModified(nowMs - (100_000L - index * 1_000L))
+            }
+        }
+
+        pruneOldestArtworkFiles(dir, maxFiles = 2, protectedHashes = setOf(protectedHash))
+
+        assertTrue("Active protected artwork must never be evicted", oldestProtected.exists())
+        assertFalse("Oldest unprotected artwork should be evicted instead", newerFiles[0].exists())
+        assertFalse("Second-oldest unprotected artwork should be evicted to meet maxFiles=2", newerFiles[1].exists())
+        assertTrue("Newest artwork must remain retained", newerFiles[2].exists())
+    }
+
+    @Test
+    fun resolveEffectiveArtworkUriPrefersQueueItemOverMissingRawUri() {
+        assertEquals(
+            "https://img.example.test/raw.jpg",
+            resolveEffectiveArtworkUriString(
+                rawArtworkUri = "https://img.example.test/raw.jpg",
+                currentItemArtworkUri = "https://img.example.test/queue.jpg"
+            )
+        )
+        assertEquals(
+            "https://img.example.test/queue.jpg",
+            resolveEffectiveArtworkUriString(
+                rawArtworkUri = null,
+                currentItemArtworkUri = "https://img.example.test/queue.jpg"
+            )
+        )
+        assertEquals(
+            "https://img.example.test/queue.jpg",
+            resolveEffectiveArtworkUriString(
+                rawArtworkUri = "  ",
+                currentItemArtworkUri = "https://img.example.test/queue.jpg"
+            )
+        )
+        assertNull(resolveEffectiveArtworkUriString(null, null))
+    }
+
+    @Test
+    fun notificationUpdateGateDropsStaleTokens() {
+        val gate = NotificationUpdateGate()
+        val trackAToken = gate.nextGeneration()
+        assertTrue(gate.isCurrent(trackAToken))
+
+        val trackBToken = gate.nextGeneration()
+        assertFalse("Track A callback must be rejected after Track B starts", gate.isCurrent(trackAToken))
+        assertTrue(gate.isCurrent(trackBToken))
+
+        gate.invalidate()
+        assertFalse("Invalidated Track B callback must be rejected", gate.isCurrent(trackBToken))
+    }
 }

@@ -37,7 +37,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // Media3 (ExoPlayer + MediaSessionService + OkHttp DataSource)
-    val media3Version = "1.5.1"
+    val media3Version = "1.7.1"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     api("androidx.media3:media3-session:$media3Version")
     implementation("androidx.media3:media3-datasource-okhttp:$media3Version")

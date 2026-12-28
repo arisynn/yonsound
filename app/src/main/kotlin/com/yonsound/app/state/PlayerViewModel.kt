@@ -66,6 +66,9 @@ internal data class VerificationConsentRequest(
     val reason: String
 )
 
+internal fun shouldClearVerificationPromptsOnStatus(status: com.yonsound.engine.api.PlaybackStatus): Boolean =
+    status == com.yonsound.engine.api.PlaybackStatus.PLAYING
+
 internal class PlayerViewModel(
     private val engine: YonsoundEngine,
     initialThemeMode: ThemeMode = ThemeMode.AUTO,
@@ -285,6 +288,18 @@ internal class PlayerViewModel(
             }
         }
         viewModelScope.launch {
+            playback.collect { state ->
+                if (shouldClearVerificationPromptsOnStatus(state.status)) {
+                    if (_verificationPrompt.value != null) {
+                        _verificationPrompt.value = null
+                    }
+                    if (_verificationConsentRequest.value != null) {
+                        _verificationConsentRequest.value = null
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
             settingsController.loadPersistedSettings()
             try {
                 engine.initialize()
@@ -357,6 +372,7 @@ internal class PlayerViewModel(
     }
 
     fun acceptVerificationConsent() {
+        _verificationPrompt.value = null
         _verificationConsentRequest.value = null
         _showVerificationWebView.value = true
     }
@@ -367,6 +383,7 @@ internal class PlayerViewModel(
     }
 
     fun completeVerificationConsent(visitorData: String? = null) {
+        _verificationPrompt.value = null
         _verificationConsentRequest.value = null
         _showVerificationWebView.value = false
         val cleanVisitor = visitorData?.trim()?.takeIf { it.isNotEmpty() }
@@ -530,6 +547,7 @@ internal class PlayerViewModel(
         playbackController.startArtistRadio(tracks, artistName)
     fun setPlaybackSpeed(speed: Float) = playbackController.setPlaybackSpeed(speed)
     fun setSleepTimer(minutes: Int?) = playbackController.setSleepTimer(minutes)
+    fun extendSleepTimer(addMinutes: Int = 5) = playbackController.extendSleepTimer(addMinutes)
     fun setSleepAtEndOfTrack(enabled: Boolean) = playbackController.setSleepAtEndOfTrack(enabled)
     fun setCrossfadeSeconds(seconds: Int) = playbackController.setCrossfadeSeconds(seconds)
     fun setEqPreset(preset: EqPreset) = playbackController.setEqPreset(preset)

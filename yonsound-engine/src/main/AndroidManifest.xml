@@ -22,6 +22,7 @@
             android:name="com.yonsound.engine.playback.YonsoundArtworkContentProvider"
             android:authorities="${applicationId}.media_artwork"
             android:exported="true"
+            android:grantUriPermissions="true"
             tools:ignore="ExportedContentProvider" />
         <receiver
             android:name="androidx.media3.session.MediaButtonReceiver"

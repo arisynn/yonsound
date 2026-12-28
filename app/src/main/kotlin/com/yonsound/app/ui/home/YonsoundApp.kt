@@ -8,6 +8,7 @@
  */
 package com.yonsound.app.ui.home
 
+import com.yonsound.app.MainActivity
 import android.Manifest
 import android.net.Uri
 import android.os.Build
@@ -72,6 +73,9 @@ import com.yonsound.app.share.resolveSharedTrackMetadata
 import com.yonsound.app.state.SearchTab
 import com.yonsound.app.ui.theme.AppLanguage
 import com.yonsound.app.ui.theme.FontPreference
+import com.yonsound.app.ui.player.PlayerStyle
+import com.yonsound.app.ui.player.loadPlayerStyle
+import com.yonsound.app.ui.player.savePlayerStyle
 import com.yonsound.app.ui.theme.SplashStyle
 import com.yonsound.app.ui.theme.ThemeMode
 import com.yonsound.app.ui.theme.loadSplashStyle
@@ -136,6 +140,8 @@ internal fun YonsoundApp(
     onConsumeDeepLink: () -> Unit = {},
     pendingBackupUri: Uri? = null,
     onConsumeBackupUri: () -> Unit = {},
+    pendingShortcutAction: String? = null,
+    onConsumeShortcutAction: () -> Unit = {},
     checkingUpdate: Boolean = false,
     onCheckForUpdates: () -> Unit = {}
 ) {
@@ -170,6 +176,7 @@ internal fun YonsoundApp(
     val albumCatalog by viewModel.albumCatalog.collectAsStateWithLifecycle()
 
     val exploreListState = rememberLazyListState()
+    val libraryListState = rememberLazyListState()
     // The two lists coexist during the discovery/results transition. Keep scroll per filter
     // for the current query only, even while a detail page is covering Search.
     val discoverListState = rememberLazyListState()
@@ -195,6 +202,7 @@ internal fun YonsoundApp(
 
     val appContext = LocalContext.current
     var splashStyle by remember { mutableStateOf(loadSplashStyle(appContext)) }
+    var playerStyle by remember { mutableStateOf(loadPlayerStyle(appContext)) }
     var previewSplashStyle by remember { mutableStateOf<SplashStyle?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val uiState = rememberYonsoundUiState(showSplashOnStart = showSplashOnStart, viewModel = viewModel)
@@ -325,6 +333,42 @@ internal fun YonsoundApp(
     )
 
     val latestSessionDisplayName by rememberUpdatedState(sessionDisplayName)
+
+    LaunchedEffect(pendingShortcutAction) {
+        val action = pendingShortcutAction ?: return@LaunchedEffect
+        onConsumeShortcutAction()
+        when (action) {
+            MainActivity.ACTION_SHORTCUT_SEARCH -> {
+                uiState.showNowPlaying = false
+                uiState.selectTab(YonsoundTab.SEARCH)
+            }
+            MainActivity.ACTION_SHORTCUT_LIKED -> {
+                uiState.showNowPlaying = false
+                uiState.selectTab(YonsoundTab.LIBRARY)
+                uiState.openedPlaylistId = LIKED_PLAYLIST_ID
+            }
+            MainActivity.ACTION_SHORTCUT_SHUFFLE -> {
+                val pool = when {
+                    library.likedTracks.isNotEmpty() -> library.likedTracks
+                    library.recentTracks.isNotEmpty() -> library.recentTracks
+                    localAudio.enabled && localAudio.tracks.isNotEmpty() -> localAudio.tracks
+                    else -> emptyList()
+                }
+                if (pool.isNotEmpty()) {
+                    val shuffled = pool.shuffled()
+                    viewModel.playPlaylist(
+                        queue = shuffled,
+                        startIndex = 0,
+                        shuffle = true,
+                        playlistTitle = currentStrings.t("Putar Acak", "Shuffle Play")
+                    )
+                    uiState.showNowPlaying = true
+                } else {
+                    uiState.selectTab(YonsoundTab.SEARCH)
+                }
+            }
+        }
+    }
 
     LaunchedEffect(pendingDeepLink) {
         val link = pendingDeepLink ?: return@LaunchedEffect
@@ -676,7 +720,7 @@ internal fun YonsoundApp(
                         }
                         list.requestScrollToItem(0)
                     }
-                    YonsoundTab.LIBRARY -> Unit
+                    YonsoundTab.LIBRARY -> libraryListState.requestScrollToItem(0)
                 }
             }
             uiState.selectTab(tab)
@@ -771,6 +815,7 @@ internal fun YonsoundApp(
                             likedIds = likedIds,
                             listeningHistory = listeningHistory,
                             exploreListState = exploreListState,
+                            libraryListState = libraryListState,
                             searchLists = searchLists,
                             discoverListState = discoverListState,
                             localAudio = localAudio,
@@ -792,6 +837,11 @@ internal fun YonsoundApp(
                             onSplashStyleChange = { selected ->
                                 splashStyle = selected
                                 saveSplashStyle(appContext, selected)
+                            },
+                            playerStyle = playerStyle,
+                            onPlayerStyleChange = { selected ->
+                                playerStyle = selected
+                                savePlayerStyle(appContext, selected)
                             },
                             onPreviewSplash = { style -> previewSplashStyle = style },
                             offlineDownloads = offlineDownloads,
@@ -949,6 +999,7 @@ internal fun YonsoundApp(
                 sharedPlaylistDeepLinkId = sharedPlaylistDeepLinkId,
                 onDismissSharedPlaylistPreview = { sharedPlaylistDeepLinkId = null },
                 splashStyle = splashStyle,
+                playerStyle = playerStyle,
                 previewSplashStyle = previewSplashStyle,
                 onClearPreviewSplash = { previewSplashStyle = null }
             )

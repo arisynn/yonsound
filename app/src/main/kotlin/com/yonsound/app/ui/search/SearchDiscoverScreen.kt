@@ -203,6 +203,12 @@ internal fun SearchDiscoverScreen(
     val strings = LocalYonsoundStrings.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    LaunchedEffect(discoverListState.isScrollInProgress, listState.isScrollInProgress) {
+        if (discoverListState.isScrollInProgress || listState.isScrollInProgress) {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+    }
     val palette = rememberGlassPalette()
     var collapsed by rememberSaveable { mutableFloatStateOf(if (query.isBlank()) 0f else 1f) }
     var searchFocused by remember { mutableStateOf(false) }

@@ -1,5 +1,28 @@
 # Catatan rilis YonSound
 
+## [1.3.0](https://github.com/arisynn/yonsound/releases/tag/v1.3.0) · Android
+
+Pembaruan besar **YonSound v1.3.0** — memperbaiki tuntas masalah sampul notifikasi / layar kunci / Hyper Island di Android 17 & HyperOS, memperbarui mesin **Media3 ke `1.7.1`**, merombak halaman **Pengaturan** agar jauh lebih rapi dan mudah dicari, serta menambahkan 7 peningkatan kenyamanan untuk pemakaian harian.
+
+### Perbaikan Sampul Notifikasi Android 17 / HyperOS & Media3 `1.7.1`
+
+- **Sinkronisasi Sampul Lebih Tahan Banting**: menambahkan `YonsoundMediaNotificationProvider` berbasis *generation gate* untuk membuang callback notifikasi usang dari lagu sebelumnya saat skip cepat, memperpanjang *await timeout* provider sampul dari `1,2s` ke `4s` lengkap dengan pemicu muat ulang otomatis saat *cache miss*, menambahkan `grantUriPermissions`, `getStreamTypes`, dan `openTypedAssetFile`, serta melindungi sampul lagu aktif agar tidak pernah terhapus saat *cache pruning*.
+- **Prioritas Metadata & Revisi Monotonik**: nomor revisi URI sampul (`?v=N`) kini selalu naik secara monotonik sepanjang sesi (termasuk saat kembali ke lagu lama), *queue item artwork URI* selalu menang atas tag tersemat yang kadang tidak cocok, dan `YonsoundMediaArtworkLoader.loadBitmapFromMetadata()` disatukan (batas resolusi ditingkatkan halus ke `384px`, tetap ringan `<= 180 KB`).
+- **Pembaruan Media3 `1.7.1`**: naik dari `1.5.1` ke `1.7.1` untuk stabilitas sesi media, notifikasi, dan AudioSink yang lebih baik.
+
+### Pengaturan Baru yang Rapi & Bisa Dicari
+
+- **Hub Pengaturan 2-Kolom + Pencarian Instan**: halaman **Pengaturan** kini tampil ringkas dengan kartu **Akun & Sesi** di atas, kolom **Cari pengaturan…**, serta 6 ubin kategori (**Tampilan**, **Audio & Pemutaran**, **Musik Lokal**, **Data & Cache**, **Jaringan & Stream**, **Tentang & Privasi**) lengkap dengan ringkasan status langsung di tiap kartu.
+
+### Fitur Pemakaian Harian
+
+- **Sisa Waktu Lagu**: ketuk angka durasi di layar pemutar untuk berpindah antara total durasi (`3:33`) dan sisa waktu (`-1:42`), tersimpan otomatis.
+- **Timer Tidur Meredup Lembut (+5 Menit)**: volume kini turun halus selama 10 detik terakhir sebelum dijeda (dan otomatis kembali normal saat lagu diputar lagi), lengkap dengan tombol cepat **`+5 mnt`**.
+- **Pintasan Ikon Aplikasi (App Shortcuts)**: tekan tahan ikon YonSound untuk langsung membuka **Cari**, **Disukai**, atau **Putar Acak**.
+- **Romaji sebagai Baris Utama**: saat romanisasi lirik aktif pada lagu non-Latin, ketuk **`Tukar Utama`** untuk membesarkan bacaan Romaji di atas teks asli.
+- **Riwayat Dikelompokkan per Tanggal**: daftar *Riwayat* di Pustaka kini terbagi rapi menjadi **Hari Ini**, **Kemarin**, nama hari, dan tanggal.
+- **Navigasi & Interaksi Lebih Enak**: mengetuk ulang tab **Pustaka** otomatis menggulir kembali ke atas, menggulir hasil **Cari** langsung menutup keyboard, dan menekan *Next* di lagu terakhir memberi hentakan + getar ringan.
+
 ## [1.2.3](https://github.com/arisynn/yonsound/releases/tag/v1.2.3) · Android
 
 Pembaruan perbaikan cepat **YonSound v1.2.3** — menyelesaikan secara tuntas masalah sampul album yang nyangkut di notifikasi, layar kunci, dan **Hyper Island (HyperOS)** serta Android 13–17.

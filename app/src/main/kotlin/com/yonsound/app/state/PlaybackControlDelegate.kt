@@ -296,6 +296,11 @@ internal class PlaybackControlDelegate(
         }
     }
 
+    fun extendSleepTimer(addMinutes: Int = 5) {
+        engine.extendSleepTimer(addMinutes)
+        tryEmitMessage("Timer ditambah +$addMinutes menit.")
+    }
+
     fun setSleepAtEndOfTrack(enabled: Boolean) {
         engine.setSleepAtEndOfTrack(enabled)
         tryEmitMessage(if (enabled) "Berhenti otomatis setelah lagu ini selesai." else "Timer dimatikan.")

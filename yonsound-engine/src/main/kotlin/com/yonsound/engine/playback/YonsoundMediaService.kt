@@ -26,7 +26,6 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.yonsound.engine.core.YonsoundHttp
@@ -54,6 +53,7 @@ class YonsoundMediaService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
     private var sessionPlayer: YonsoundSessionPlayer? = null
+    private var notificationProvider: YonsoundMediaNotificationProvider? = null
     private var lastCustomLayoutSignature: CustomLayoutSignature? = null
     private lateinit var audioEffects: MediaServiceAudioEffects
     private var artworkLoader: YonsoundMediaArtworkLoader? = null
@@ -121,12 +121,13 @@ class YonsoundMediaService : MediaSessionService() {
 
         ensurePlaybackNotificationChannel()
 
-        setMediaNotificationProvider(
-            DefaultMediaNotificationProvider.Builder(this)
-                .setNotificationId(1001)
-                .setChannelId(PLAYBACK_NOTIFICATION_CHANNEL_ID)
-                .build()
+        val notifProvider = YonsoundMediaNotificationProvider(
+            context = this,
+            notificationId = 1001,
+            channelId = PLAYBACK_NOTIFICATION_CHANNEL_ID
         )
+        notificationProvider = notifProvider
+        setMediaNotificationProvider(notifProvider)
 
         // Manage audio focus explicitly via YonsoundAudioFocusController so notification chimes
         // and spurious OEM/HyperOS AUDIOFOCUS_GAIN events can never auto-resume a paused track.
@@ -159,6 +160,7 @@ class YonsoundMediaService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                notificationProvider?.invalidatePendingCallbacks()
                 forwardingPlayer.syncCurrentTrackArtwork(mediaItem)
             }
         })
@@ -533,6 +535,8 @@ class YonsoundMediaService : MediaSessionService() {
         if (activeInstance === this) activeInstance = null
         YonsoundSourceBridge.setLikedIdsChangedListener(null)
         sessionPlayer?.clearPendingCallbacks()
+        notificationProvider?.invalidatePendingCallbacks()
+        notificationProvider = null
         audioFocusController?.release()
         audioFocusController = null
         if (::audioEffects.isInitialized) {
