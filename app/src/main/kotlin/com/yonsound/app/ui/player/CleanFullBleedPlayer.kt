@@ -162,17 +162,6 @@ internal fun CleanFullBleedPlayerLayout(
 
     val effectiveDurationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs.coerceAtLeast(0L)
     val safeDurationMs = if (effectiveDurationMs > 0L) effectiveDurationMs else duration.coerceAtLeast(1L)
-    val audioBadgeLabel = remember(
-        flags.activePlaybackIsLocal,
-        flags.activePlaybackFormat,
-        flags.activePlaybackBitrateKbps,
-        track.isLocal,
-        track.audioFormat,
-        track.bitrateKbps,
-        strings.isIndonesian
-    ) {
-        resolveCompactAudioBadgeLabel(flags, track, strings)
-    }
 
     val backdropAlpha by animateFloatAsState(
         targetValue = when {
@@ -301,21 +290,6 @@ internal fun CleanFullBleedPlayerLayout(
                         )
                     }
 
-                    // Soft top scrim for status-bar legibility & floating dismiss/timer/audio controls
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(104.dp)
-                            .align(Alignment.TopCenter)
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to colors.bgBot.copy(alpha = if (isDark) 0.56f else 0.44f),
-                                    0.55f to colors.bgBot.copy(alpha = if (isDark) 0.22f else 0.14f),
-                                    1.0f to Color.Transparent
-                                )
-                            )
-                    )
-
                     // Seamless downward fade into the Blue Mist control area
                     Box(
                         modifier = Modifier
@@ -331,48 +305,6 @@ internal fun CleanFullBleedPlayerLayout(
                                 )
                             )
                     )
-
-                    // Minimal floating top controls (dismiss left, Sleep Timer right)
-                    Row(
-                        modifier = controlsFade
-                            .fillMaxWidth()
-                            .align(Alignment.TopCenter)
-                            .windowInsetsPadding(statusInsets)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val closeInteraction = remember { MutableInteractionSource() }
-                        IconButton(
-                            onClick = onClose,
-                            interactionSource = closeInteraction,
-                            modifier = Modifier.pressBounceScale(closeInteraction, pressedScale = 0.88f)
-                        ) {
-                            PressableDualStateIcon(
-                                icon = YonsoundIcons.Dual.ChevronDown,
-                                contentDescription = strings.close,
-                                interactionSource = closeInteraction,
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                        val sleepActive = flags.sleepTimerEndsAtEpochMs != null || flags.sleepAtEndOfTrack
-                        val timerInteraction = remember { MutableInteractionSource() }
-                        IconButton(
-                            onClick = onOpenSleepTimer,
-                            interactionSource = timerInteraction,
-                            modifier = Modifier.pressBounceScale(timerInteraction, pressedScale = 0.88f)
-                        ) {
-                            PressableDualStateIcon(
-                                icon = YonsoundIcons.Dual.SleepTimer,
-                                active = sleepActive,
-                                interactionSource = timerInteraction,
-                                contentDescription = strings.sleepTimer,
-                                tint = if (sleepActive) colors.accent else colors.textPrimary.copy(alpha = 0.88f),
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
                 }
 
                 // Clean metadata row directly below the dissolved cover edge
@@ -544,9 +476,7 @@ internal fun CleanFullBleedPlayerLayout(
                     bufferedSlider = bufferedSlider,
                     safeDurationMs = safeDurationMs,
                     effectiveDurationMs = effectiveDurationMs,
-                    audioBadgeLabel = audioBadgeLabel,
                     activePanel = activePanel,
-                    isAudioControlsOpen = isAudioControlsOpen,
                     colors = colors,
                     onSeekDragChange = onSeekDragChange,
                     onSeekCommit = onSeekCommit,
@@ -558,7 +488,6 @@ internal fun CleanFullBleedPlayerLayout(
                             if (activePanel == NowPlayingPanel.LYRICS) NowPlayingPanel.NONE else NowPlayingPanel.LYRICS
                         )
                     },
-                    onOpenAudioControls = onOpenAudioControls,
                     onToggleQueue = {
                         onActivePanelChange(
                             if (activePanel == NowPlayingPanel.QUEUE) NowPlayingPanel.NONE else NowPlayingPanel.QUEUE
@@ -830,9 +759,7 @@ private fun CleanPlayerFooterControls(
     bufferedSlider: Float,
     safeDurationMs: Long,
     effectiveDurationMs: Long,
-    audioBadgeLabel: String?,
     activePanel: NowPlayingPanel,
-    isAudioControlsOpen: Boolean,
     colors: BlueMistPlayerColors,
     onSeekDragChange: (Float) -> Unit,
     onSeekCommit: () -> Unit,
@@ -840,7 +767,6 @@ private fun CleanPlayerFooterControls(
     onPlayPauseTap: () -> Unit,
     onNextClick: () -> Unit,
     onToggleLyrics: () -> Unit,
-    onOpenAudioControls: () -> Unit,
     onToggleQueue: () -> Unit
 ) {
     val strings = LocalYonsoundStrings.current
@@ -893,22 +819,6 @@ private fun CleanPlayerFooterControls(
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.accent
             )
-        } else if (audioBadgeLabel != null) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.pillBg)
-                    .clickable(role = Role.Button, onClick = onOpenAudioControls)
-                    .padding(horizontal = 9.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = audioBadgeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.textSecondary,
-                    maxLines = 1
-                )
-            }
         }
         Text(
             text = if (showRemainingTime && effectiveDurationMs > 0L) {
@@ -1030,7 +940,7 @@ private fun CleanPlayerFooterControls(
 
     Spacer(Modifier.height(if (shortScreen) 10.dp else 18.dp))
 
-    // Minimalist bottom switcher: Lyrics · Audio Controls · Queue
+    // Minimalist bottom switcher: Lyrics (left) · Queue (right)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1038,7 +948,6 @@ private fun CleanPlayerFooterControls(
     ) {
         val lyricsActive = activePanel == NowPlayingPanel.LYRICS
         val queueActive = activePanel == NowPlayingPanel.QUEUE
-        val audioActive = isAudioControlsOpen
 
         CleanBottomSwitchIcon(
             active = lyricsActive,
@@ -1046,13 +955,6 @@ private fun CleanPlayerFooterControls(
             contentDescription = strings.lyrics,
             colors = colors,
             onClick = onToggleLyrics
-        )
-        CleanBottomSwitchIcon(
-            active = audioActive,
-            icon = YonsoundIcons.Dual.AudioControls,
-            contentDescription = strings.audioControls,
-            colors = colors,
-            onClick = onOpenAudioControls
         )
         CleanBottomSwitchIcon(
             active = queueActive,
