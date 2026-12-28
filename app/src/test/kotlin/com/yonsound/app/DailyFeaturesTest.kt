@@ -44,10 +44,10 @@ class DailyFeaturesTest {
         val yesterdayMs = today.minusDays(1).atTime(20, 0).atZone(zone).toInstant().toEpochMilli()
         val olderMs = today.minusDays(20).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
 
-        val t1 = TrackItem(id = "trk_today", title = "A", artist = "Art")
-        val t2 = TrackItem(id = "trk_yest", title = "B", artist = "Art")
-        val t3 = TrackItem(id = "trk_old", title = "C", artist = "Art")
-        val t4 = TrackItem(id = "trk_none", title = "D", artist = "Art")
+        val t1 = TrackItem(id = "trk_today", title = "A", artist = "Art", durationMs = 180_000L)
+        val t2 = TrackItem(id = "trk_yest", title = "B", artist = "Art", durationMs = 180_000L)
+        val t3 = TrackItem(id = "trk_old", title = "C", artist = "Art", durationMs = 180_000L)
+        val t4 = TrackItem(id = "trk_none", title = "D", artist = "Art", durationMs = 180_000L)
 
         val history = listOf(
             ListeningEvent(trackId = "trk_today", title = "A", artist = "Art", listenedMs = 60_000, timestampMs = nowMs - 1_000),
