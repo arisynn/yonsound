@@ -13,4 +13,10 @@
     <string name="widget_lyrics_label">YonSound Live Lyrics</string>
     <string name="widget_lyrics_description">Aesthetic live synced lyrics &amp; mini player</string>
     <string name="widget_lyrics_idle">Play a song to view live lyrics</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search songs and artists</string>
+    <string name="shortcut_liked_short">Liked</string>
+    <string name="shortcut_liked_long">Open liked songs</string>
+    <string name="shortcut_shuffle_short">Shuffle</string>
+    <string name="shortcut_shuffle_long">Shuffle your library</string>
 </resources>

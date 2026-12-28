@@ -547,6 +547,7 @@ internal class YonsoundPlayback(
     }
 
     fun resume() = playerCommand {
+        effects.onPlaybackResumed()
         if (_flags.value.radioRefillFailed) autoplay.cancelRefill()
         val retryPosition = failedPositionMs
         if (playerError != null || retryPosition != null) {
@@ -1031,6 +1032,8 @@ internal class YonsoundPlayback(
     }
 
     fun setSleepTimer(durationMinutes: Int?) = effects.setSleepTimer(durationMinutes)
+
+    fun extendSleepTimer(addMinutes: Int = 5) = effects.extendSleepTimer(addMinutes)
 
     fun setSleepAtEndOfTrack(enabled: Boolean) = effects.setSleepAtEndOfTrack(enabled)
 

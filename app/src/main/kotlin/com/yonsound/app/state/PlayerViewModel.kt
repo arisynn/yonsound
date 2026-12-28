@@ -530,6 +530,7 @@ internal class PlayerViewModel(
         playbackController.startArtistRadio(tracks, artistName)
     fun setPlaybackSpeed(speed: Float) = playbackController.setPlaybackSpeed(speed)
     fun setSleepTimer(minutes: Int?) = playbackController.setSleepTimer(minutes)
+    fun extendSleepTimer(addMinutes: Int = 5) = playbackController.extendSleepTimer(addMinutes)
     fun setSleepAtEndOfTrack(enabled: Boolean) = playbackController.setSleepAtEndOfTrack(enabled)
     fun setCrossfadeSeconds(seconds: Int) = playbackController.setCrossfadeSeconds(seconds)
     fun setEqPreset(preset: EqPreset) = playbackController.setEqPreset(preset)

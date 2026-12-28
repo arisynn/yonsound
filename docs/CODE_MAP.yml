@@ -2,7 +2,7 @@
 # Read a file's top KDoc header (`head -n 15`) before modifying it.
 # Do NOT break invariants listed under `invariants`.
 
-version: "1.2.3"
+version: "1.3.0"
 modules:
   app:
     role: "Android Jetpack Compose UI shell, ViewModel state/controllers, widget, updater"
@@ -50,7 +50,8 @@ modules:
         files:
           LibraryScreen.kt: "MinimalLibraryScreen entry & LibraryCategory enum"
           LibraryOverviewContent.kt: "Overview shelves for library root"
-          LibraryFilterViews.kt: "Playlists, Folders, Artists, Albums, Liked, Recent filters"
+          LibraryFilterViews.kt: "Playlists, Folders, Artists, Albums, Liked, Recent filters (date-grouped)"
+          HistoryDateGrouping.kt: "Pure-JVM calendar-day grouping helper for recent listening history"
           DownloadsLibraryView.kt: "Offline downloads queue, progress, play-all, clear-all view"
           LocalMusicLibraryView.kt: "On-device local audio folders & tracks view"
           FolderDetailScreen.kt: "Custom library folder management & reordering"
@@ -69,7 +70,8 @@ modules:
       ui/settings:
         description: "Preferences, local music folders, proxy, streaming status, auth, support"
         files:
-          SettingsScreen.kt: "Preferences groups (Appearance, Local Audio, Audio/EQ, Network/Streaming, Account)"
+          SettingsScreen.kt: "Mornye-inspired Settings hub orchestrating 6 focused subpages & Account hero card"
+          SettingsHub.kt: "SettingsPlace enum, 2-column live-fact grid, instant cross-category search"
           SettingsStorageAndAboutCards.kt: "Downloads & Storage card, Anonymous Pulse toggle, About card, SupportDeveloperDialog"
           LocalMusicSettingsSection.kt: "Media folder picker & rescan controls"
           ProxySettingsStore.kt: "EncryptedSharedPreferences/KeyStore (`yonsound_proxy_settings`) storage"
@@ -147,7 +149,8 @@ modules:
         - "EngineCatalogCoordinator.kt: Search, suggestions, Artist/Album catalog loading, Radio continuation"
         - "EngineImportExportCoordinator.kt: YT library sync, M3U8/TXT/backup JSON import-export"
       playback:
-        - "YonsoundMediaService.kt: MediaLibraryService foreground notification & audio routing host using YonsoundSessionPlayer & deduplicated custom layout"
+        - "YonsoundMediaService.kt: MediaLibraryService foreground notification & audio routing host using YonsoundSessionPlayer & YonsoundMediaNotificationProvider"
+        - "YonsoundMediaNotificationProvider.kt: Generation-gated MediaNotification.Provider wrapper preventing stale async artwork callbacks"
         - "YonsoundSessionPlayer.kt: ForwardingPlayer rewriting session metadata artworkUri to content:// URIs with revision bumping"
         - "YonsoundArtworkContentProvider.kt: Exported read-only ContentProvider serving SHA-256 JPEG cover cache with in-flight awaiting"
         - "YonsoundAudioFocusController.kt: Explicit AudioFocusStateMachine preventing notification auto-resume & handling Android 17 focus denial"

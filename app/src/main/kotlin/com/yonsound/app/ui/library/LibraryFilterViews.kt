@@ -47,9 +47,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -90,6 +92,7 @@ import com.yonsound.engine.api.ArtistItem
 import com.yonsound.engine.api.AuthState
 import com.yonsound.engine.api.LibraryFolder
 import com.yonsound.engine.api.LibraryState
+import com.yonsound.engine.api.ListeningEvent
 import com.yonsound.engine.api.LocalAudioState
 import com.yonsound.engine.api.OfflineDownloadEntry
 import com.yonsound.engine.api.OfflineDownloadState
@@ -652,7 +655,9 @@ internal fun LibraryTrackListFilterContent(
     offlineDownloads: OfflineDownloadState = OfflineDownloadState(),
     onDownloadTrack: ((TrackItem) -> Unit)? = null,
     onCancelDownload: ((String) -> Unit)? = null,
-    onDeleteDownload: ((String) -> Unit)? = null
+    onDeleteDownload: ((String) -> Unit)? = null,
+    listeningHistory: List<ListeningEvent> = emptyList(),
+    listState: LazyListState = rememberLazyListState()
 ) {
     val strings = LocalYonsoundStrings.current
     val palette = rememberGlassPalette()
@@ -687,6 +692,21 @@ internal fun LibraryTrackListFilterContent(
         }
     }
 
+    val showDateGroups = listeningHistory.isNotEmpty() &&
+        sortOption == LibrarySortOption.RECENT &&
+        filterQuery.isBlank()
+    val dateGroups = remember(sortedTracks, listeningHistory, showDateGroups, strings.isIndonesian) {
+        if (showDateGroups) {
+            groupRecentTracksByDate(
+                recentTracks = sortedTracks,
+                listeningHistory = listeningHistory,
+                isIndonesian = strings.isIndonesian
+            )
+        } else {
+            emptyList()
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         if (tracks.isNotEmpty()) {
             QuickInListFilterBar(
@@ -702,6 +722,7 @@ internal fun LibraryTrackListFilterContent(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -833,6 +854,45 @@ internal fun LibraryTrackListFilterContent(
                                 "No songs match \"${filterQuery.trim()}\"."
                             )
                         )
+                    }
+                } else if (dateGroups.isNotEmpty()) {
+                    dateGroups.forEach { group ->
+                        item(key = "recent_hdr_${group.key}") {
+                            Text(
+                                text = group.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 6.dp, top = 12.dp, bottom = 6.dp)
+                            )
+                        }
+                        itemsIndexed(
+                            items = group.tracks,
+                            key = { idx, track -> "lib_hist_${group.key}_${track.id}_$idx" },
+                            contentType = { _, _ -> "track_row" }
+                        ) { idx, track ->
+                            GroupedGlassRowContainer(
+                                index = idx,
+                                totalCount = group.tracks.size,
+                                cornerRadius = 20.dp
+                            ) {
+                                GroupedTrackRow(
+                                    track = track,
+                                    isPlaying = track.id == activeTrackId,
+                                    isLiked = allLiked || track.id in likedIds,
+                                    onClick = { onPlayTrack(track, sortedTracks) },
+                                    onToggleLike = { onToggleLike(track) },
+                                    onAddToQueue = { onAddToQueue(track) },
+                                    onPlayNext = { onPlayNext(track) },
+                                    onAddToPlaylist = { onAddToPlaylist(track) },
+                                    onTrackInfo = { onTrackInfo(track) },
+                                    downloadEntry = downloadsById[track.id],
+                                    onDownloadTrack = onDownloadTrack?.let { cb -> { cb(track) } },
+                                    onCancelDownload = onCancelDownload?.let { cb -> { cb(track.id) } },
+                                    onDeleteDownload = onDeleteDownload?.let { cb -> { cb(track.id) } }
+                                )
+                            }
+                        }
                     }
                 } else {
                     itemsIndexed(

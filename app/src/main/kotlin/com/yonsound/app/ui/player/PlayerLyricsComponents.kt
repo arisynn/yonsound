@@ -311,7 +311,14 @@ internal fun SeamlessLyricsPanel(
     }
     val hasNonLatin = remember(rawLines) { LyricsRomanizer.hasNonLatinScript(rawLines) }
     val targetLang = if (strings.isIndonesian) "id" else "en"
+    val lyricsContext = LocalContext.current
+    val lyricsPrefs = remember(lyricsContext) {
+        lyricsContext.getSharedPreferences("yonsound_ui_prefs", android.content.Context.MODE_PRIVATE)
+    }
     var showRomanized by remember(trackId) { mutableStateOf(false) }
+    var romanizeAsMainLine by remember {
+        mutableStateOf(lyricsPrefs.getBoolean("romanize_as_main_line", false))
+    }
     var showTranslated by remember(trackId) { mutableStateOf(false) }
     var translating by remember(trackId, targetLang) { mutableStateOf(false) }
     var translatedLines by remember(trackId, targetLang) { mutableStateOf<List<String?>?>(null) }
@@ -405,6 +412,37 @@ internal fun SeamlessLyricsPanel(
                                     )
                                 }
                             }
+                            if (showRomanized) {
+                                val swapInteraction = remember { MutableInteractionSource() }
+                                PastelClickableSurface(
+                                    onClick = {
+                                        val next = !romanizeAsMainLine
+                                        romanizeAsMainLine = next
+                                        lyricsPrefs.edit().putBoolean("romanize_as_main_line", next).apply()
+                                    },
+                                    interactionSource = swapInteraction,
+                                    shape = CircleShape,
+                                    color = if (romanizeAsMainLine) accent.copy(alpha = 0.24f) else chipPalette.fillBase,
+                                    contentColor = if (romanizeAsMainLine) accent else textSecondary,
+                                    border = BorderStroke(
+                                        0.85.dp,
+                                        if (romanizeAsMainLine) accent.copy(alpha = 0.45f) else chipPalette.borderColor
+                                    ),
+                                    pressedScale = 0.93f,
+                                    hapticOnTap = true
+                                ) {
+                                    Text(
+                                        text = if (romanizeAsMainLine) {
+                                            strings.t("Romaji Utama", "Romaji Main")
+                                        } else {
+                                            strings.t("Tukar Utama", "Swap Main")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (romanizeAsMainLine) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                         }
 
                         val translateInteraction = remember { MutableInteractionSource() }
@@ -467,16 +505,17 @@ internal fun SeamlessLyricsPanel(
                                 } else {
                                     val rom = romanizedLines.getOrNull(index)
                                     val tr = if (showTranslated) translatedLines?.getOrNull(index) else null
+                                    val swapRom = romanizeAsMainLine && !rom.isNullOrBlank()
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
-                                            text = rawLine,
+                                            text = if (swapRom) rom!! else rawLine,
                                             style = MaterialTheme.typography.titleLarge.copy(lineHeight = 32.sp),
                                             fontWeight = FontWeight.Bold,
                                             color = textPrimary
                                         )
                                         if (!rom.isNullOrBlank()) {
                                             Text(
-                                                text = rom,
+                                                text = if (swapRom) rawLine else rom,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = textSecondary.copy(alpha = 0.85f)
                                             )
@@ -533,15 +572,16 @@ internal fun SeamlessLyricsPanel(
                                         .padding(horizontal = 10.dp, vertical = 9.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
+                                    val swapRom = romanizeAsMainLine && !rom.isNullOrBlank()
                                     Text(
-                                        text = line.text,
+                                        text = if (swapRom) rom!! else line.text,
                                         style = MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp),
                                         fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
                                         color = lineColor
                                     )
                                     if (!rom.isNullOrBlank()) {
                                         Text(
-                                            text = rom,
+                                            text = if (swapRom) line.text else rom,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = lineColor.copy(alpha = if (selected) 0.78f else 0.62f)
                                         )

@@ -19,6 +19,22 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.Executor
 import kotlin.math.abs
 
+internal const val SLEEP_FADE_OUT_WINDOW_MS = 10_000L
+private const val SLEEP_FADE_STEPS = 20
+
+/**
+ * Pure-JVM volume envelope helper for the final [fadeWindowMs] of a timed sleep timer.
+ * Returns `1f` outside the window and scales smoothly down toward `0f` as [remainingMs] reaches 0.
+ */
+internal fun computeSleepFadeFactor(
+    remainingMs: Long,
+    fadeWindowMs: Long = SLEEP_FADE_OUT_WINDOW_MS
+): Float {
+    if (fadeWindowMs <= 0L || remainingMs >= fadeWindowMs) return 1f
+    if (remainingMs <= 0L) return 0f
+    return (remainingMs.toFloat() / fadeWindowMs.toFloat()).coerceIn(0f, 1f)
+}
+
 /**
  * Coordinates sleep timer, crossfade volume envelope, 5-band equalizer commands,
  * skip-silence, volume normalization, and preferred audio output device sync with [YonsoundMediaService].
@@ -33,31 +49,75 @@ internal class PlaybackEffectsController(
     private val onPause: () -> Unit
 ) {
     private var sleepTimerJob: Job? = null
+    private var sleepFadeApplied = false
     private var skipSilenceRequest = 0
     private var normalizeAudioRequest = 0
     private var audioDeviceRequest = 0
     private var crossfadeVolumeApplied = false
 
+    private fun restoreSleepFadeVolumeIfNeeded() {
+        if (sleepFadeApplied) {
+            sleepFadeApplied = false
+            playerCommand { volume = 1.0f }
+        }
+    }
+
     fun setSleepTimer(durationMinutes: Int?) {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
+        restoreSleepFadeVolumeIfNeeded()
         if (durationMinutes == null || durationMinutes <= 0) {
             flags.update { it.copy(sleepTimerEndsAtEpochMs = null, sleepAtEndOfTrack = false) }
             return
         }
-        val durationMs = durationMinutes.toLong() * 60_000L
-        val endsAt = System.currentTimeMillis() + durationMs
-        flags.update { it.copy(sleepTimerEndsAtEpochMs = endsAt, sleepAtEndOfTrack = false) }
+        scheduleSleepTimerUntil(System.currentTimeMillis() + durationMinutes.toLong() * 60_000L)
+    }
+
+    fun extendSleepTimer(addMinutes: Int = 5) {
+        if (addMinutes <= 0) return
+        val base = flags.value.sleepTimerEndsAtEpochMs?.takeIf { it > System.currentTimeMillis() }
+            ?: System.currentTimeMillis()
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        restoreSleepFadeVolumeIfNeeded()
+        scheduleSleepTimerUntil(base + addMinutes.toLong() * 60_000L)
+    }
+
+    private fun scheduleSleepTimerUntil(endsAtEpochMs: Long) {
+        flags.update { it.copy(sleepTimerEndsAtEpochMs = endsAtEpochMs, sleepAtEndOfTrack = false) }
         sleepTimerJob = scope.launch {
-            delay(durationMs)
+            val totalRemaining = (endsAtEpochMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            val preFadeMs = (totalRemaining - SLEEP_FADE_OUT_WINDOW_MS).coerceAtLeast(0L)
+            if (preFadeMs > 0L) {
+                delay(preFadeMs)
+            }
+            val fadeStartRemaining = (endsAtEpochMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            val fadeDuration = fadeStartRemaining.coerceAtMost(SLEEP_FADE_OUT_WINDOW_MS)
+            if (fadeDuration > 0L) {
+                val stepMs = (fadeDuration / SLEEP_FADE_STEPS).coerceAtLeast(100L)
+                while (true) {
+                    val rem = endsAtEpochMs - System.currentTimeMillis()
+                    if (rem <= 0L) break
+                    val targetVolume = computeSleepFadeFactor(rem, fadeDuration).coerceAtLeast(0.02f)
+                    sleepFadeApplied = true
+                    playerCommand { volume = targetVolume }
+                    delay(minOf(stepMs, rem))
+                }
+            }
             onPause()
+            restoreSleepFadeVolumeIfNeeded()
             flags.update { it.copy(sleepTimerEndsAtEpochMs = null) }
         }
+    }
+
+    fun onPlaybackResumed() {
+        restoreSleepFadeVolumeIfNeeded()
     }
 
     fun setSleepAtEndOfTrack(enabled: Boolean) {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
+        restoreSleepFadeVolumeIfNeeded()
         flags.update {
             it.copy(
                 sleepTimerEndsAtEpochMs = null,
@@ -87,6 +147,7 @@ internal class PlaybackEffectsController(
     }
 
     fun applyCrossfadeTick(player: Player, crossfadeSeconds: Int, durationMs: Long, positionMs: Long) {
+        if (sleepFadeApplied) return
         if (crossfadeSeconds > 0 && player.isPlaying) {
             val cfMs = crossfadeSeconds * 1000L
             if (durationMs > cfMs * 2) {
@@ -212,5 +273,6 @@ internal class PlaybackEffectsController(
     fun release() {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
+        restoreSleepFadeVolumeIfNeeded()
     }
 }

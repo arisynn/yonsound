@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.LruCache
 import androidx.annotation.OptIn
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.Futures
@@ -83,14 +84,41 @@ internal class YonsoundMediaArtworkLoader(
     }
     private val inFlightLoads = ConcurrentHashMap<String, SettableFuture<Bitmap>>()
 
+    @Volatile
+    private var activeProtectedHash: String? = null
+
     private val awaiter: (String, Long) -> Unit = { hash, timeoutMs ->
         runCatching {
             inFlightLoads[hash]?.get(timeoutMs, TimeUnit.MILLISECONDS)
         }
     }
 
+    private val coldTrigger: (String) -> Unit = { hash ->
+        if (!isCachedOnDisk(hash) && !inFlightLoads.containsKey(hash)) {
+            val sourceUri = hashToSourceUri[hash]
+            if (sourceUri != null) {
+                loadBitmapInternal(sourceUri, highPriority = true)
+            }
+        }
+    }
+
     init {
         YonsoundArtworkContentProvider.inFlightAwaiter = awaiter
+        YonsoundArtworkContentProvider.coldLoadTrigger = coldTrigger
+    }
+
+    fun setActiveProtectedHash(hash: String?) {
+        activeProtectedHash = hash
+    }
+
+    fun getCachedBitmap(hash: String): Bitmap? {
+        synchronized(bitmapCache) {
+            bitmapCache.get(hash)?.takeUnless { it.isRecycled }?.let { return it }
+        }
+        synchronized(decodedBytesCache) {
+            decodedBytesCache.get(hash)?.takeUnless { it.isRecycled }?.let { return it }
+        }
+        return null
     }
 
     /**
@@ -127,6 +155,16 @@ internal class YonsoundMediaArtworkLoader(
             }
         }
         return decodeAndCacheEmbeddedBytes(bytesKey, data)
+    }
+
+    override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap>? {
+        metadata.artworkUri?.let { uri ->
+            return loadBitmap(uri)
+        }
+        metadata.artworkData?.takeIf { it.isNotEmpty() }?.let { bytes ->
+            return decodeBitmap(bytes)
+        }
+        return null
     }
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> =
@@ -387,7 +425,8 @@ internal class YonsoundMediaArtworkLoader(
                 runCatching { tmpFile.delete() }
                 throw error
             }
-            pruneOldestArtworkFiles(diskCacheDir, MAX_DISK_CACHE_FILES)
+            val protected = activeProtectedHash?.let { setOf(it) } ?: emptySet()
+            pruneOldestArtworkFiles(diskCacheDir, MAX_DISK_CACHE_FILES, protected)
             target.isFile && target.length() > 0L
         }.getOrDefault(false)
     }
@@ -490,6 +529,10 @@ internal class YonsoundMediaArtworkLoader(
         if (YonsoundArtworkContentProvider.inFlightAwaiter === awaiter) {
             YonsoundArtworkContentProvider.inFlightAwaiter = null
         }
+        if (YonsoundArtworkContentProvider.coldLoadTrigger === coldTrigger) {
+            YonsoundArtworkContentProvider.coldLoadTrigger = null
+        }
+        activeProtectedHash = null
         activeExecutor.shutdownNow()
         prefetchExecutor.shutdownNow()
         inFlightLoads.values.forEach { it.cancel(false) }
@@ -500,7 +543,7 @@ internal class YonsoundMediaArtworkLoader(
     }
 
     private companion object {
-        const val MAX_NOTIFICATION_ARTWORK_PX = 320
+        const val MAX_NOTIFICATION_ARTWORK_PX = 384
         const val MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
         const val MAX_DISK_CACHE_FILES = 48
         const val MAX_DISK_JPEG_BYTES = 180 * 1024

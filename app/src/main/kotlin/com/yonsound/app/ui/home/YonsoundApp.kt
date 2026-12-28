@@ -136,6 +136,8 @@ internal fun YonsoundApp(
     onConsumeDeepLink: () -> Unit = {},
     pendingBackupUri: Uri? = null,
     onConsumeBackupUri: () -> Unit = {},
+    pendingShortcutAction: String? = null,
+    onConsumeShortcutAction: () -> Unit = {},
     checkingUpdate: Boolean = false,
     onCheckForUpdates: () -> Unit = {}
 ) {
@@ -170,6 +172,7 @@ internal fun YonsoundApp(
     val albumCatalog by viewModel.albumCatalog.collectAsStateWithLifecycle()
 
     val exploreListState = rememberLazyListState()
+    val libraryListState = rememberLazyListState()
     // The two lists coexist during the discovery/results transition. Keep scroll per filter
     // for the current query only, even while a detail page is covering Search.
     val discoverListState = rememberLazyListState()
@@ -325,6 +328,42 @@ internal fun YonsoundApp(
     )
 
     val latestSessionDisplayName by rememberUpdatedState(sessionDisplayName)
+
+    LaunchedEffect(pendingShortcutAction) {
+        val action = pendingShortcutAction ?: return@LaunchedEffect
+        onConsumeShortcutAction()
+        when (action) {
+            MainActivity.ACTION_SHORTCUT_SEARCH -> {
+                uiState.showPlayer = false
+                uiState.selectTab(YonsoundTab.SEARCH)
+            }
+            MainActivity.ACTION_SHORTCUT_LIKED -> {
+                uiState.showPlayer = false
+                uiState.selectTab(YonsoundTab.LIBRARY)
+                uiState.openedPlaylistId = LIKED_PLAYLIST_ID
+            }
+            MainActivity.ACTION_SHORTCUT_SHUFFLE -> {
+                val pool = when {
+                    library.likedTracks.isNotEmpty() -> library.likedTracks
+                    library.recentTracks.isNotEmpty() -> library.recentTracks
+                    localAudio.enabled && localAudio.tracks.isNotEmpty() -> localAudio.tracks
+                    else -> emptyList()
+                }
+                if (pool.isNotEmpty()) {
+                    val shuffled = pool.shuffled()
+                    viewModel.playPlaylist(
+                        queue = shuffled,
+                        startIndex = 0,
+                        shuffle = true,
+                        playlistTitle = currentStrings.t("Putar Acak", "Shuffle Play")
+                    )
+                    uiState.showPlayer = true
+                } else {
+                    uiState.selectTab(YonsoundTab.SEARCH)
+                }
+            }
+        }
+    }
 
     LaunchedEffect(pendingDeepLink) {
         val link = pendingDeepLink ?: return@LaunchedEffect
@@ -676,7 +715,7 @@ internal fun YonsoundApp(
                         }
                         list.requestScrollToItem(0)
                     }
-                    YonsoundTab.LIBRARY -> Unit
+                    YonsoundTab.LIBRARY -> libraryListState.requestScrollToItem(0)
                 }
             }
             uiState.selectTab(tab)
@@ -771,6 +810,7 @@ internal fun YonsoundApp(
                             likedIds = likedIds,
                             listeningHistory = listeningHistory,
                             exploreListState = exploreListState,
+                            libraryListState = libraryListState,
                             searchLists = searchLists,
                             discoverListState = discoverListState,
                             localAudio = localAudio,

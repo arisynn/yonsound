@@ -567,6 +567,7 @@ internal class YonsoundEngineImpl(
     }
 
     override fun setSleepTimer(durationMinutes: Int?) = playback.setSleepTimer(durationMinutes)
+    override fun extendSleepTimer(addMinutes: Int) = playback.extendSleepTimer(addMinutes)
     override fun setSleepAtEndOfTrack(enabled: Boolean) = playback.setSleepAtEndOfTrack(enabled)
     override fun setCrossfadeSeconds(seconds: Int) = playback.setCrossfadeSeconds(seconds)
     override fun setEqPreset(preset: EqPreset) = playback.setEqPreset(preset)

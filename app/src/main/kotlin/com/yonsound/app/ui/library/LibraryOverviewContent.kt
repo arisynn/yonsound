@@ -39,7 +39,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -122,7 +124,8 @@ internal fun LibraryOverviewContent(
     onTogglePinFolder: (LibraryFolder) -> Unit = {},
     onDownloadTrack: ((TrackItem) -> Unit)? = null,
     onCancelDownload: ((String) -> Unit)? = null,
-    onDeleteDownload: ((String) -> Unit)? = null
+    onDeleteDownload: ((String) -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val strings = LocalYonsoundStrings.current
     val palette = rememberGlassPalette()
@@ -145,6 +148,7 @@ internal fun LibraryOverviewContent(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp + LocalBottomDockInset.current),
         verticalArrangement = Arrangement.spacedBy(16.dp)

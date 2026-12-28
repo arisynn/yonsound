@@ -13,4 +13,10 @@
     <string name="widget_lyrics_label">YonSound Lirik Langsung</string>
     <string name="widget_lyrics_description">Widget lirik tersinkronisasi &amp; pemutar mini estetik</string>
     <string name="widget_lyrics_idle">Putar lagu untuk melihat lirik langsung</string>
+    <string name="shortcut_search_short">Cari</string>
+    <string name="shortcut_search_long">Cari lagu dan artis</string>
+    <string name="shortcut_liked_short">Disukai</string>
+    <string name="shortcut_liked_long">Buka lagu yang disukai</string>
+    <string name="shortcut_shuffle_short">Putar Acak</string>
+    <string name="shortcut_shuffle_long">Acak koleksi lagumu</string>
 </resources>

@@ -1063,6 +1063,7 @@ internal fun SleepTimerDialog(
     activeEndsAtMs: Long?,
     sleepAtEndOfTrack: Boolean,
     onSelectMinutes: (Int?) -> Unit,
+    onExtendMinutes: (Int) -> Unit = {},
     onSelectEndOfTrack: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1104,6 +1105,12 @@ internal fun SleepTimerDialog(
                 activeLabel,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                strings.t("Meredup lembut 10 detik terakhir", "Gentle 10s fade-out"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                 textAlign = TextAlign.Center
             )
 
@@ -1160,6 +1167,27 @@ internal fun SleepTimerDialog(
                             )
                         }
                     }
+                }
+            }
+            if (activeEndsAtMs != null) {
+                val extendInteraction = remember { MutableInteractionSource() }
+                PastelClickableSurface(
+                    onClick = { onExtendMinutes(5) },
+                    interactionSource = extendInteraction,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    pressedScale = 0.96f,
+                    hapticOnTap = true,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        strings.t("+5 menit", "+5 min"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(vertical = 11.dp)
+                    )
                 }
             }
             if (activeEndsAtMs != null || sleepAtEndOfTrack) {

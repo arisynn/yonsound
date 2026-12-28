@@ -1020,6 +1020,9 @@ internal fun YonsoundAppOverlays(
                 viewModel.setSleepTimer(mins)
                 uiState.showSleepTimerDialog = false
             },
+            onExtendMinutes = { addMins ->
+                viewModel.extendSleepTimer(addMins)
+            },
             onSelectEndOfTrack = {
                 viewModel.setSleepAtEndOfTrack(true)
                 uiState.showSleepTimerDialog = false

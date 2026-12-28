@@ -21,6 +21,19 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Pure-JVM source precedence selector for session artwork:
+ * explicit metadata URI wins, otherwise the queue item's authoritative URI beats extracted stream
+ * `artworkData` (preventing embedded ID3/MP4/Vorbis tags from flashing stale or mismatched covers).
+ */
+internal fun resolveEffectiveArtworkUriString(
+    rawArtworkUri: String?,
+    currentItemArtworkUri: String?
+): String? =
+    rawArtworkUri?.takeIf { it.isNotBlank() }
+        ?: currentItemArtworkUri?.takeIf { it.isNotBlank() }
 
 /**
  * [ForwardingPlayer] facade exposed to [androidx.media3.session.MediaSession] that rewrites
@@ -45,12 +58,15 @@ internal class YonsoundSessionPlayer(
 ) : ForwardingPlayer(exoPlayer) {
     private val wrappedListeners = LinkedHashMap<Player.Listener, EnrichingListener>()
 
+    private val revisionCounter = AtomicInteger(0)
     private var activeTrackKey: String? = null
     private var activeHash: String? = null
     private var activeRevision: Int = 0
     private var coldLoadPending: Boolean = false
     @Volatile
     private var detached: Boolean = false
+
+    private fun nextRevision(): Int = revisionCounter.incrementAndGet()
 
     /**
      * Explicit forwarding wrapper for [Player.Listener].
@@ -206,22 +222,26 @@ internal class YonsoundSessionPlayer(
         when {
             sourceUri != null -> {
                 val hash = artworkLoader.registerSourceUri(sourceUri)
+                artworkLoader.setActiveProtectedHash(hash)
                 val sameTrack = trackKey == activeTrackKey && hash == activeHash
                 val onDisk = artworkLoader.isCachedOnDisk(hash)
                 if (sameTrack) {
-                    if (!coldLoadPending) return
-                    if (onDisk) {
+                    if (!coldLoadPending && onDisk) return
+                    if (coldLoadPending && onDisk) {
                         coldLoadPending = false
-                        activeRevision += 1
+                        activeRevision = nextRevision()
                         dispatchEnrichedMetadataChanged()
                         return
                     }
+                    if (!onDisk) {
+                        coldLoadPending = true
+                    }
                     if (artworkLoader.isInFlight(hash)) return
-                    // Previous cold load failed transiently; fall through to retry.
+                    // Previous cold load failed or file was evicted; fall through to reload.
                 } else {
                     activeTrackKey = trackKey
                     activeHash = hash
-                    activeRevision = 0
+                    activeRevision = nextRevision()
                     coldLoadPending = !onDisk
                 }
                 artworkLoader.loadForActiveTrack(sourceUri) { completedHash ->
@@ -232,7 +252,7 @@ internal class YonsoundSessionPlayer(
                             coldLoadPending
                         ) {
                             coldLoadPending = false
-                            activeRevision += 1
+                            activeRevision = nextRevision()
                             dispatchEnrichedMetadataChanged()
                         }
                     }
@@ -240,22 +260,26 @@ internal class YonsoundSessionPlayer(
             }
             embeddedBytes != null && embeddedBytes.isNotEmpty() -> {
                 val hash = artworkBytesCacheKey(embeddedBytes)
+                artworkLoader.setActiveProtectedHash(hash)
                 val sameTrack = trackKey == activeTrackKey && hash == activeHash
                 val onDisk = artworkLoader.isCachedOnDisk(hash)
                 if (sameTrack) {
-                    if (!coldLoadPending) return
-                    if (onDisk) {
+                    if (!coldLoadPending && onDisk) return
+                    if (coldLoadPending && onDisk) {
                         coldLoadPending = false
-                        activeRevision += 1
+                        activeRevision = nextRevision()
                         dispatchEnrichedMetadataChanged()
                         return
                     }
+                    if (!onDisk) {
+                        coldLoadPending = true
+                    }
                     if (artworkLoader.isInFlight(hash)) return
-                    // Previous cold decode/write failed; fall through to retry.
+                    // Previous cold decode/write failed or file was evicted; fall through to retry.
                 } else {
                     activeTrackKey = trackKey
                     activeHash = hash
-                    activeRevision = 0
+                    activeRevision = nextRevision()
                     coldLoadPending = !onDisk
                 }
                 artworkLoader.ensureEmbeddedBytesCached(embeddedBytes) { completedHash ->
@@ -266,7 +290,7 @@ internal class YonsoundSessionPlayer(
                             coldLoadPending
                         ) {
                             coldLoadPending = false
-                            activeRevision += 1
+                            activeRevision = nextRevision()
                             dispatchEnrichedMetadataChanged()
                         }
                     }
@@ -276,8 +300,9 @@ internal class YonsoundSessionPlayer(
                 if (trackKey == activeTrackKey && activeHash == null) return
                 activeTrackKey = trackKey
                 activeHash = null
-                activeRevision = 0
+                activeRevision = nextRevision()
                 coldLoadPending = false
+                artworkLoader.setActiveProtectedHash(null)
             }
         }
     }
@@ -286,8 +311,12 @@ internal class YonsoundSessionPlayer(
 
     internal fun enrichMetadata(raw: MediaMetadata): MediaMetadata {
         val rawEmbeddedBytes = raw.artworkData?.takeIf { it.isNotEmpty() }
-        val sourceUri = raw.artworkUri
-            ?: if (rawEmbeddedBytes == null) exoPlayer.currentMediaItem?.mediaMetadata?.artworkUri else null
+        val currentItemArtworkUri = exoPlayer.currentMediaItem?.mediaMetadata?.artworkUri
+        val sourceUriString = resolveEffectiveArtworkUriString(
+            rawArtworkUri = raw.artworkUri?.toString(),
+            currentItemArtworkUri = currentItemArtworkUri?.toString()
+        )
+        val sourceUri = sourceUriString?.let { Uri.parse(it) }
         if (sourceUri != null) {
             if (extractArtworkHashFromProviderUriString(sourceUri.toString(), packageName) != null) {
                 return if (raw.artworkData != null) {

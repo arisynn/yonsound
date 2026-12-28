@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
     private var checkingUpdate by mutableStateOf(false)
     private var pendingDeepLink by mutableStateOf<YonsoundDeepLink?>(null)
     private var pendingBackupUri by mutableStateOf<Uri?>(null)
+    private var pendingShortcutAction by mutableStateOf<String?>(null)
     private var lastUpdateCheckMs: Long? = null
 
     private val playerViewModel: PlayerViewModel by viewModels {
@@ -173,6 +174,8 @@ class MainActivity : ComponentActivity() {
                             onConsumeDeepLink = { pendingDeepLink = null },
                             pendingBackupUri = pendingBackupUri,
                             onConsumeBackupUri = { pendingBackupUri = null },
+                            pendingShortcutAction = pendingShortcutAction,
+                            onConsumeShortcutAction = { pendingShortcutAction = null },
                             checkingUpdate = checkingUpdate,
                             onCheckForUpdates = { checkForUpdatesManually(strings.isIndonesian) }
                         )
@@ -212,6 +215,10 @@ class MainActivity : ComponentActivity() {
                 trackTitle = incoming.getStringExtra(EXTRA_VERIFICATION_TRACK_TITLE),
                 reason = incoming.getStringExtra(EXTRA_VERIFICATION_REASON)
             )
+        }
+        if (incoming.action in LAUNCHER_SHORTCUT_ACTIONS) {
+            pendingShortcutAction = incoming.action
+            return
         }
         parseYonsoundDeepLink(incoming.data)?.let { link ->
             pendingDeepLink = link
@@ -303,5 +310,17 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         playerViewModel.setAppInForeground(false)
         super.onStop()
+    }
+
+    companion object {
+        const val ACTION_SHORTCUT_SEARCH = "com.yonsound.app.action.SHORTCUT_SEARCH"
+        const val ACTION_SHORTCUT_LIKED = "com.yonsound.app.action.SHORTCUT_LIKED"
+        const val ACTION_SHORTCUT_SHUFFLE = "com.yonsound.app.action.SHORTCUT_SHUFFLE"
+
+        private val LAUNCHER_SHORTCUT_ACTIONS = setOf(
+            ACTION_SHORTCUT_SEARCH,
+            ACTION_SHORTCUT_LIKED,
+            ACTION_SHORTCUT_SHUFFLE
+        )
     }
 }
