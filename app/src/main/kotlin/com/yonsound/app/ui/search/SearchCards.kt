@@ -1,6 +1,8 @@
 package com.yonsound.app.ui.search
 
 import com.yonsound.app.ui.components.ArtistArtwork
+import com.yonsound.app.ui.player.MiniPeekingVinylCover
+import androidx.compose.ui.draw.shadow
 import com.yonsound.engine.core.withArtworkSize
 import com.yonsound.app.ui.theme.LiquidGlassTokens
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
@@ -311,37 +313,48 @@ internal fun SearchTopResultCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(62.dp)
-                .clip(artworkShape)
-                .background(
-                    Brush.radialGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.primaryContainer,
-                            MaterialTheme.colorScheme.surfaceVariant
-                        )
-                    )
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = when (topResult.type) {
-                    TopResultType.SONG -> YonsoundIcons.MusicNote
-                    TopResultType.ARTIST -> YonsoundIcons.Person
-                    TopResultType.ALBUM -> YonsoundIcons.Album
-                },
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(26.dp)
+        if (topResult.type != TopResultType.ARTIST && !topResult.thumbnailUrl.isNullOrBlank()) {
+            MiniPeekingVinylCover(
+                artworkUrl = topResult.thumbnailUrl,
+                contentDescription = topResult.title,
+                isDark = palette.isDark,
+                sleeveSize = 66.dp,
+                cornerRadius = 18.dp,
+                peekOffset = 18.dp
             )
-            if (!topResult.thumbnailUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = topResult.thumbnailUrl.withArtworkSize(180),
-                    contentDescription = topResult.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(artworkShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primaryContainer,
+                                MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = when (topResult.type) {
+                        TopResultType.SONG -> YonsoundIcons.MusicNote
+                        TopResultType.ARTIST -> YonsoundIcons.Person
+                        TopResultType.ALBUM -> YonsoundIcons.Album
+                    },
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(26.dp)
                 )
+                if (!topResult.thumbnailUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = topResult.thumbnailUrl.withArtworkSize(180),
+                        contentDescription = topResult.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
 
@@ -393,26 +406,25 @@ internal fun SearchTopResultCard(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    pressedScale = 0.92f,
-                    hapticOnTap = true
+                    pressedScale = 0.90f,
+                    hapticOnTap = true,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .shadow(
+                            elevation = 7.dp,
+                            shape = CircleShape,
+                            ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.40f),
+                            spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
+                        )
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        PressableDualStateIcon(
-                            icon = YonsoundIcons.Dual.Play,
-                            interactionSource = playTopInteraction,
-                            contentDescription = "Putar ${topResult.title}",
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = strings.play,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    PressableDualStateIcon(
+                        icon = YonsoundIcons.Dual.Play,
+                        active = true,
+                        interactionSource = playTopInteraction,
+                        contentDescription = "Putar ${topResult.title}",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
             topResult.type == TopResultType.ALBUM && topAlbum != null -> {

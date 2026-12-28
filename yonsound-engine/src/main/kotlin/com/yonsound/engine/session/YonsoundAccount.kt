@@ -208,6 +208,10 @@ internal class YonsoundAccount(
         )
     }
 
+    fun markVerificationPending() {
+        retryAfterLogin = true
+    }
+
     fun onVerificationRequired() {
         retryAfterLogin = true
         val signedIn = authStore.load() != null

@@ -38,6 +38,8 @@ modules:
           VinylQueuePanel.kt: "Autoplay progress and mood chips, per-occurrence drag, swipe-to-remove and undo"
           VinylLyricShareOverlays.kt: "Contiguous lyric-line picker & 12-swatch share card overlay"
           VinylTurntableHero.kt: "Spinning vinyl platter, tonearm, swipe track navigation"
+          SleeveVinylHero.kt: "Modern Blue Mist rounded-square album sleeve + peeking grooved 33⅓ RPM vinyl hero & MiniPeekingVinylCover"
+          SweepingWaveSeekBar.kt: "Minimalist sweeping single-arc sine-wave seek bar with fading left arc & circular thumb orb"
           TurntableControls.kt: "Hardware-synced STREAM_MUSIC TurntableVolumeFader & ActionPillButton"
           PlayerLyricsComponents.kt: "SeamlessLyricsPanel synced lyric scrolling & swatches"
           TrackInfoAndArtistSheet.kt: "TrackInfoSheet, splitArtistNames, multi-artist ArtistPickerDialog"
@@ -90,6 +92,7 @@ modules:
         description: "Shared bottom dock, track rows, segmented bars, reusable sheets & dialogs"
         files:
           BottomDock.kt: "CompactUnifiedBottomDock, MiniPlayerBar, FloatingGlassNavigationBar, CompositionLocals"
+          UnifiedScreenHeader.kt: "UnifiedBlueMistHeader & UnifiedHeaderActionOrb shared across Beranda, Pustaka, Search & Pengaturan"
           CommonControls.kt: "AudioQuality labels, SegmentedOptionBar, AudioQualityRow, LocalAudioQualityRow, ListSettingRow"
           AppDialogsAndSheets.kt: "QueueSheetContent, AudioControlsSheetContent, EqualizerControls, AddToPlaylistSheet, TextInputDialog, SleepTimerDialog"
           SharedRowComponents.kt: "GroupedTrackRow, GroupedGlassRowContainer, QuickInListFilterBar"

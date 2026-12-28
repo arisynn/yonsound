@@ -840,7 +840,9 @@ internal class YonsoundPlayback(
         if (mediaItemCount <= 0) return@playerCommand
         val needsReload = playerError != null ||
             failedPositionMs != null ||
-            _playbackState.value.status == PlaybackStatus.ERROR
+            _playbackState.value.status == PlaybackStatus.ERROR ||
+            playbackState == Player.STATE_IDLE ||
+            YonsoundSourceBridge.verificationPending
         if (!needsReload) return@playerCommand
         performFullReload(
             preservePositionMs = failedPositionMs ?: currentPosition,
@@ -1166,6 +1168,10 @@ internal class YonsoundPlayback(
                 autoRecoveryAttemptedKey = null
             } else if (player.playbackState == Player.STATE_READY && player.playerError == null) {
                 autoRecoveryAttemptedKey = null
+                if (player.isPlaying) {
+                    YonsoundSourceBridge.verificationPending = false
+                    YonsoundSourceBridge.verificationReason = null
+                }
             }
             val previousTrack = trackedTrack
             val previousDurationMs = trackedDurationMs

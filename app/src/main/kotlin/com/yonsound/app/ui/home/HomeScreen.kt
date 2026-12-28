@@ -7,6 +7,11 @@ package com.yonsound.app.ui.home
 
 import android.content.Context
 import com.yonsound.engine.core.withArtworkSize
+import com.yonsound.app.ui.components.UnifiedBlueMistHeader
+import com.yonsound.app.ui.components.UnifiedHeaderActionOrb
+import com.yonsound.app.ui.player.MiniPeekingVinylCover
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.unit.sp
 import android.content.Intent
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
@@ -558,122 +563,84 @@ internal fun HomeScreen(
     val palette = rememberGlassPalette()
     val recentTracks = library.recentTracks.take(6)
     val pinnedPlaylists = remember(library.playlists) { library.playlists.filter { it.isPinned } }
+    val spotlightTrack = remember(library.recentTracks, homeRecs.quickPicks, library.likedTracks) {
+        library.recentTracks.firstOrNull()
+            ?: homeRecs.quickPicks.firstOrNull()
+            ?: library.likedTracks.firstOrNull()
+    }
+    val spotlightQueue = remember(library.recentTracks, homeRecs.quickPicks, library.likedTracks) {
+        when {
+            library.recentTracks.isNotEmpty() -> library.recentTracks
+            homeRecs.quickPicks.isNotEmpty() -> homeRecs.quickPicks
+            else -> library.likedTracks
+        }
+    }
 
     CollapsibleMenuContainer(
         collapsed = collapsed,
         onCollapsedChange = { collapsed = it }
     ) {
-                // Header: YonSound Wordmark on left + round pastel Settings icon on top right (hidden when NavigationRail already shows Settings)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = 20.dp,
-                            end = 16.dp,
-                            top = if (layout.isCompactHeight) 2.dp else 4.dp,
-                            bottom = if (layout.isCompactHeight) 2.dp else 4.dp
-                        )
-                        .heightIn(min = if (layout.isCompactHeight) 36.dp else 44.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+        UnifiedBlueMistHeader(
+            compactHeight = layout.isCompactHeight,
+            titleContent = {
+                YonsoundWordmark(
+                    width = if (layout.isCompactHeight) 116.dp else 132.dp
+                )
+            }
+        ) {
+            if (isSessionActive) {
+                val homeSesiInteraction = remember { MutableInteractionSource() }
+                PastelClickableSurface(
+                    onClick = onOpenSession,
+                    interactionSource = homeSesiInteraction,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)),
+                    pressedScale = 0.89f,
+                    hapticOnTap = true,
+                    modifier = Modifier.height(38.dp)
                 ) {
-                    YonsoundWordmark(
-                        width = if (layout.isCompactHeight) 114.dp else 130.dp,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
                     Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val homeSesiInteraction = remember { MutableInteractionSource() }
-                        PastelClickableSurface(
-                            onClick = onOpenSession,
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF34A853))
+                        )
+                        PressableDualStateIcon(
+                            icon = YonsoundIcons.Dual.Session,
+                            active = true,
                             interactionSource = homeSesiInteraction,
-                            shape = CircleShape,
-                            color = if (isSessionActive) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                palette.fillBase
-                            },
-                            contentColor = if (isSessionActive) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            border = BorderStroke(
-                                0.95.dp,
-                                if (isSessionActive) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
-                                } else {
-                                    palette.borderColor
-                                }
-                            ),
-                            pressedScale = 0.89f,
-                            hapticOnTap = true,
-                            modifier = if (isSessionActive) {
-                                Modifier.height(38.dp)
-                            } else {
-                                Modifier.size(38.dp)
-                            }
-                        ) {
-                            if (isSessionActive) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF34A853))
-                                    )
-                                    PressableDualStateIcon(
-                                        icon = YonsoundIcons.Dual.Session,
-                                        active = true,
-                                        interactionSource = homeSesiInteraction,
-                                        contentDescription = strings.t("Sesi", "Session"),
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                    Text(
-                                        text = "${sessionParticipantCount.coerceAtLeast(1)}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            } else {
-                                PressableDualStateIcon(
-                                    icon = YonsoundIcons.Dual.Session,
-                                    active = false,
-                                    interactionSource = homeSesiInteraction,
-                                    contentDescription = strings.t("Sesi", "Session"),
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-                        if (!layout.useNavigationRail) {
-                            val homeSettingsInteraction = remember { MutableInteractionSource() }
-                            PastelClickableSurface(
-                                onClick = onOpenSettings,
-                                interactionSource = homeSettingsInteraction,
-                                shape = CircleShape,
-                                color = palette.fillBase,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                border = BorderStroke(0.95.dp, palette.borderColor),
-                                pressedScale = 0.89f,
-                                hapticOnTap = true,
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                PressableDualStateIcon(
-                                    icon = YonsoundIcons.Dual.Settings,
-                                    interactionSource = homeSettingsInteraction,
-                                    contentDescription = strings.settings,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
+                            contentDescription = strings.t("Sesi", "Session"),
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = "${sessionParticipantCount.coerceAtLeast(1)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
+            } else {
+                UnifiedHeaderActionOrb(
+                    icon = YonsoundIcons.Dual.Session,
+                    contentDescription = strings.t("Sesi", "Session"),
+                    onClick = onOpenSession
+                )
+            }
+            if (!layout.useNavigationRail) {
+                UnifiedHeaderActionOrb(
+                    icon = YonsoundIcons.Dual.Settings,
+                    contentDescription = strings.settings,
+                    onClick = onOpenSettings
+                )
+            }
+        }
 
         LazyColumn(
             state = listState,
@@ -681,11 +648,106 @@ internal fun HomeScreen(
             contentPadding = PaddingValues(
                 start = 20.dp,
                 end = 20.dp,
-                top = 8.dp,
-                bottom = 16.dp + LocalBottomDockInset.current
+                top = 6.dp,
+                bottom = 20.dp + LocalBottomDockInset.current
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // 0. Blue Mist Sleeve + Peeking Vinyl Hero Spotlight Card
+            if (spotlightTrack != null && addMode == null) {
+                item(key = "home_sleeve_spotlight") {
+                    val spotInteraction = remember(spotlightTrack.id) { MutableInteractionSource() }
+                    val isSpotActive = spotlightTrack.id == activeTrackId
+                    val isFromRecent = library.recentTracks.firstOrNull()?.id == spotlightTrack.id
+                    PastelClickableSurface(
+                        onClick = { onPlayTrack(spotlightTrack, spotlightQueue) },
+                        interactionSource = spotInteraction,
+                        shape = RoundedCornerShape(26.dp),
+                        color = palette.fillBase,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(0.85.dp, palette.borderColor.copy(alpha = 0.72f)),
+                        pressedScale = 0.98f,
+                        hapticOnTap = true,
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            MiniPeekingVinylCover(
+                                artworkUrl = spotlightTrack.thumbnailUrl,
+                                contentDescription = spotlightTrack.title,
+                                isDark = palette.isDark,
+                                sleeveSize = 72.dp,
+                                cornerRadius = 18.dp,
+                                peekOffset = 20.dp
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = if (isSpotActive) {
+                                        strings.t("SEDANG DIPUTAR", "NOW PLAYING")
+                                    } else if (isFromRecent) {
+                                        strings.t("LANJUTKAN DENGAR", "CONTINUE LISTENING")
+                                    } else {
+                                        strings.t("SOROTAN HARI INI", "TODAY'S SPOTLIGHT")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.0.sp),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = spotlightTrack.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = spotlightTrack.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            val spotPlayInteraction = remember(spotlightTrack.id) { MutableInteractionSource() }
+                            PastelClickableSurface(
+                                onClick = { onPlayTrack(spotlightTrack, spotlightQueue) },
+                                interactionSource = spotPlayInteraction,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                pressedScale = 0.90f,
+                                hapticOnTap = true,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .shadow(
+                                        elevation = 8.dp,
+                                        shape = CircleShape,
+                                        ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                                        spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                                    )
+                            ) {
+                                PressableDualStateIcon(
+                                    icon = YonsoundIcons.Dual.Play,
+                                    active = true,
+                                    interactionSource = spotPlayInteraction,
+                                    contentDescription = strings.play,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             // 1. Pinned Playlists Quick Access (only shown when user pinned >= 1 playlist)
             if (pinnedPlaylists.isNotEmpty()) {
                 item(key = "home_pinned_header") {

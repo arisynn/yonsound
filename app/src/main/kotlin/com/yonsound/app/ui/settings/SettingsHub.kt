@@ -1,17 +1,21 @@
 package com.yonsound.app.ui.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -25,20 +29,39 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.yonsound.app.BuildConfig
+import com.yonsound.app.state.CacheBreakdown
 import com.yonsound.app.ui.theme.AnimatedDualStateIcon
 import com.yonsound.app.ui.theme.DualStateIcon
+import com.yonsound.app.ui.theme.FontPreference
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.PastelClickableSurface
 import com.yonsound.app.ui.theme.PressableDualStateIcon
+import com.yonsound.app.ui.theme.SplashStyle
+import com.yonsound.app.ui.theme.ThemeMode
+import com.yonsound.app.ui.theme.YonsoundBrandColors
 import com.yonsound.app.ui.theme.YonsoundIcons
 import com.yonsound.app.ui.theme.YonsoundStrings
+import com.yonsound.app.ui.theme.YonsoundWordmark
 import com.yonsound.app.ui.theme.rememberGlassPalette
+import com.yonsound.engine.api.EngineFlags
+import com.yonsound.engine.api.LocalAudioState
+import com.yonsound.engine.api.OfflineDownloadState
 
 /**
  * Focused Settings categories inspired by Mornye's Settings Places architecture.
@@ -392,5 +415,395 @@ internal fun SettingsSearchResultsCard(
                 }
             }
         }
+    }
+}
+
+/**
+ * Live Blue Mist visual hero banner rendered at the top of each Settings subpage
+ * ("Settings you can see" — reflects the user's real live state and offers a direct 1-tap action).
+ */
+@Composable
+internal fun SettingsPlaceVisualHero(
+    place: SettingsPlace,
+    themeMode: ThemeMode,
+    fontPreference: FontPreference,
+    splashStyle: SplashStyle,
+    flags: EngineFlags,
+    localAudioState: LocalAudioState,
+    offlineDownloadState: OfflineDownloadState,
+    cacheSizeBytes: Long,
+    cacheBreakdown: CacheBreakdown,
+    proxyEnabled: Boolean,
+    healthyRouteCount: Int,
+    totalRouteCount: Int,
+    checkingUpdate: Boolean,
+    onCycleTheme: () -> Unit,
+    onPreviewSplash: () -> Unit,
+    onRescanLocal: () -> Unit,
+    onClearCache: () -> Unit,
+    onRefreshRoutes: () -> Unit,
+    onCheckUpdates: (() -> Unit)?
+) {
+    val strings = LocalYonsoundStrings.current
+    val palette = rememberGlassPalette()
+    val primary = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(26.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 6.dp,
+                shape = shape,
+                ambientColor = primary.copy(alpha = 0.14f),
+                spotColor = primary.copy(alpha = 0.14f)
+            )
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = if (palette.isDark) {
+                        listOf(
+                            YonsoundBrandColors.PastelDarkElevated,
+                            YonsoundBrandColors.DarkSurfaceVariant.copy(alpha = 0.85f)
+                        )
+                    } else {
+                        listOf(
+                            YonsoundBrandColors.PastelLightElevated,
+                            YonsoundBrandColors.LightSurfaceVariant.copy(alpha = 0.88f)
+                        )
+                    }
+                )
+            )
+            .border(0.85.dp, palette.borderColor.copy(alpha = 0.65f), shape)
+            .padding(horizontal = 18.dp, vertical = 16.dp)
+    ) {
+        when (place) {
+            SettingsPlace.APPEARANCE -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Miniature Blue Mist Sleeve & Peeking Vinyl preview window
+                    Canvas(modifier = Modifier.size(width = 74.dp, height = 58.dp)) {
+                        val discR = size.height * 0.44f
+                        val discC = Offset(size.width - discR - 2.dp.toPx(), size.height / 2f)
+                        drawCircle(color = Color(0xFF17202B), radius = discR, center = discC)
+                        drawCircle(
+                            color = YonsoundBrandColors.IceTint.copy(alpha = 0.18f),
+                            radius = discR * 0.72f,
+                            center = discC,
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                        drawCircle(color = primary, radius = discR * 0.34f, center = discC)
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                listOf(primary, YonsoundBrandColors.SteelMid)
+                            ),
+                            topLeft = Offset(0f, 3.dp.toPx()),
+                            size = Size(52.dp.toPx(), 52.dp.toPx()),
+                            cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "BLUE MIST · ${
+                                when (themeMode) {
+                                    ThemeMode.AUTO -> strings.t("OTOMATIS", "AUTO")
+                                    ThemeMode.LIGHT -> strings.t("TERANG", "LIGHT")
+                                    ThemeMode.DARK -> strings.t("GELAP", "DARK")
+                                }
+                            }",
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.9.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = primary
+                        )
+                        Text(
+                            text = "${fontPreference.label} · ${splashStyle.displayName}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsHeroActionPill(
+                                label = strings.t("Ganti Tema", "Switch Theme"),
+                                onClick = onCycleTheme
+                            )
+                            SettingsHeroActionPill(
+                                label = strings.t("Coba Splash", "Test Splash"),
+                                onClick = onPreviewSplash
+                            )
+                        }
+                    }
+                }
+            }
+
+            SettingsPlace.AUDIO -> {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "DSP & STREAM · ${flags.preferredQuality.targetBitrateKbps} KBPS",
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.9.sp),
+                                fontWeight = FontWeight.Bold,
+                                color = primary
+                            )
+                            Text(
+                                text = buildString {
+                                    append("EQ ${flags.eqPreset.name}")
+                                    append(" · ${flags.playbackSpeed}x")
+                                    append(if (flags.crossfadeSeconds > 0) " · Crossfade ${flags.crossfadeSeconds}s" else " · Gapless")
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(primary.copy(alpha = 0.14f))
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = if (flags.normalizeAudio) strings.t("Normalisasi ON", "Normalize ON")
+                                else strings.t("Dinamis Asli", "Pure Dynamic"),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = primary
+                            )
+                        }
+                    }
+                    // Live 5-Band EQ curve & bars canvas reflecting flags.eqBandLevelsMb
+                    val bands = flags.eqBandLevelsMb
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        val count = 5
+                        val stepX = size.width / (count + 1)
+                        val midY = size.height * 0.52f
+                        val maxAmp = size.height * 0.38f
+                        val path = Path()
+                        for (i in 0 until count) {
+                            val mb = bands.getOrElse(i) { 0 }.coerceIn(-600, 600)
+                            val norm = mb / 600f
+                            val x = stepX * (i + 1)
+                            val y = midY - norm * maxAmp
+                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                            drawLine(
+                                color = primary.copy(alpha = 0.22f),
+                                start = Offset(x, size.height * 0.90f),
+                                end = Offset(x, y),
+                                strokeWidth = 6.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                            drawCircle(color = primary, radius = 4.dp.toPx(), center = Offset(x, y))
+                        }
+                        drawPath(
+                            path = path,
+                            color = primary,
+                            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                }
+            }
+
+            SettingsPlace.LOCAL_MUSIC -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = if (localAudioState.enabled) strings.t("PUSTAKA PERANGKAT AKTIF", "ON-DEVICE LIBRARY ACTIVE")
+                            else strings.t("PUSTAKA PERANGKAT NONAKTIF", "ON-DEVICE LIBRARY OFF"),
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.9.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = primary
+                        )
+                        Text(
+                            text = strings.t(
+                                "${localAudioState.tracks.size} lagu · ${localAudioState.folders.size} folder",
+                                "${localAudioState.tracks.size} songs · ${localAudioState.folders.size} folders"
+                            ),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = strings.t("Mendukung FLAC, MP3, M4A & lirik .lrc", "FLAC, MP3, M4A & offline .lrc lyrics"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (localAudioState.enabled) {
+                        SettingsHeroActionPill(
+                            label = strings.t("Pindai", "Rescan"),
+                            onClick = onRescanLocal
+                        )
+                    }
+                }
+            }
+
+            SettingsPlace.DATA -> {
+                val audioBytes = cacheBreakdown.audioBytes.coerceAtLeast(0L)
+                val artBytes = cacheBreakdown.artworkBytes.coerceAtLeast(0L)
+                val otherBytes = cacheBreakdown.otherBytes.coerceAtLeast(0L)
+                val total = (audioBytes + artBytes + otherBytes).coerceAtLeast(1L)
+                val totalMb = cacheSizeBytes / (1024L * 1024L)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = strings.t("PENYIMPANAN & CADANGAN", "STORAGE & BACKUP"),
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.9.sp),
+                                fontWeight = FontWeight.Bold,
+                                color = primary
+                            )
+                            Text(
+                                text = strings.t(
+                                    "$totalMb MB cache · ${offlineDownloadState.entries.size} lagu offline",
+                                    "$totalMb MB cache · ${offlineDownloadState.entries.size} offline songs"
+                                ),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (cacheSizeBytes > 0L) {
+                            SettingsHeroActionPill(
+                                label = strings.t("Bersihkan", "Clean"),
+                                onClick = onClearCache
+                            )
+                        }
+                    }
+                    // Segmented Blue Mist storage bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(CircleShape)
+                            .background(primary.copy(alpha = 0.12f)),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        val aFrac = (audioBytes.toFloat() / total.toFloat()).coerceIn(0.08f, 1f)
+                        val cFrac = (artBytes.toFloat() / total.toFloat()).coerceIn(0.06f, 1f)
+                        val oFrac = (otherBytes.toFloat() / total.toFloat()).coerceIn(0.05f, 1f)
+                        Box(Modifier.weight(aFrac).fillMaxHeight().background(primary))
+                        Box(Modifier.weight(cFrac).fillMaxHeight().background(YonsoundBrandColors.SteelMid))
+                        Box(Modifier.weight(oFrac).fillMaxHeight().background(YonsoundBrandColors.MistLight))
+                    }
+                }
+            }
+
+            SettingsPlace.NETWORK -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = if (proxyEnabled) strings.t("MODE PROXY AKTIF", "PROXY ROUTING ACTIVE")
+                            else strings.t("KONEKSI LANGSUNG", "DIRECT CONNECTION"),
+                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.9.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = primary
+                        )
+                        val routeLine = if (totalRouteCount > 0) {
+                            strings.t("$healthyRouteCount/$totalRouteCount jalur sehat", "$healthyRouteCount/$totalRouteCount routes healthy")
+                        } else {
+                            strings.t("Mesin multi-jalur siap", "Multi-route resolver ready")
+                        }
+                        Text(
+                            text = routeLine,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = flags.routeHealth.lastSuccessfulClient?.let {
+                                strings.t("Jalur terakhir: $it", "Last active: $it")
+                            } ?: strings.t("Otomatis pilih jalur tercepat", "Auto-selects fastest healthy route"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    SettingsHeroActionPill(
+                        label = strings.refresh,
+                        onClick = onRefreshRoutes
+                    )
+                }
+            }
+
+            SettingsPlace.ABOUT -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        YonsoundWordmark(width = 118.dp)
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Media3 1.7.1",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (onCheckUpdates != null) {
+                        SettingsHeroActionPill(
+                            label = if (checkingUpdate) strings.t("Mengecek…", "Checking…")
+                            else strings.t("Cek Update", "Check Update"),
+                            onClick = onCheckUpdates
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsHeroActionPill(
+    label: String,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    PastelClickableSurface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        pressedScale = 0.92f,
+        hapticOnTap = true
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+        )
     }
 }

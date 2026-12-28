@@ -3,6 +3,8 @@ package com.yonsound.app.ui.library
 import com.yonsound.app.state.normalizeArtistKey
 import com.yonsound.app.ui.components.LocalPlaylistAddMode
 import com.yonsound.app.ui.components.TextInputDialog
+import com.yonsound.app.ui.components.UnifiedBlueMistHeader
+import com.yonsound.app.ui.components.UnifiedHeaderActionOrb
 import com.yonsound.app.ui.home.extractPrimaryArtistName
 import com.yonsound.app.ui.player.CollapsibleMenuContainer
 import com.yonsound.app.ui.player.TrackInfoSheet
@@ -461,85 +463,46 @@ internal fun MinimalLibraryScreen(
         return
     }
 
+    val librarySummarySubtitle = remember(library.playlists.size, library.likedTracks.size, strings.isIndonesian) {
+        strings.t(
+            "${library.playlists.size} playlist · ${library.likedTracks.size} disukai",
+            "${library.playlists.size} playlists · ${library.likedTracks.size} liked"
+        )
+    }
+
     CollapsibleMenuContainer(
         collapsed = collapsed,
         onCollapsedChange = { collapsed = it }
     ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                UnifiedBlueMistHeader(
+                    title = strings.library,
+                    subtitle = librarySummarySubtitle,
+                    compactHeight = layout.isCompactHeight
                 ) {
-                    Text(
-                        text = strings.library,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    // Compact YT Music Sync icon button (ONLY when signed in)
                     if (auth.isSignedIn) {
-                        val syncInteraction = remember { MutableInteractionSource() }
-                        PastelClickableSurface(
+                        UnifiedHeaderActionOrb(
+                            icon = YonsoundIcons.Dual.Sync,
+                            contentDescription = strings.sync,
                             onClick = onSyncYtMusic,
-                            interactionSource = syncInteraction,
-                            enabled = !auth.isSyncing,
-                            shape = CircleShape,
-                            color = palette.fillBase,
-                            contentColor = MaterialTheme.colorScheme.primary,
-                            border = BorderStroke(0.85.dp, palette.borderColor),
-                            pressedScale = 0.89f,
-                            hapticOnTap = true,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            if (auth.isSyncing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(15.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            } else {
-                                PressableDualStateIcon(
-                                    icon = YonsoundIcons.Dual.Sync,
-                                    active = auth.isSyncing,
-                                    interactionSource = syncInteraction,
-                                    contentDescription = strings.sync,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
+                            active = auth.isSyncing,
+                            loading = auth.isSyncing,
+                            enabled = !auth.isSyncing
+                        )
                     }
 
-                    // Conditional Local Music Folder round button (ONLY when local music is enabled & has local tracks)
                     if (hasLocalMusicReady) {
-                        val folderInteraction = remember { MutableInteractionSource() }
-                        PastelClickableSurface(
+                        UnifiedHeaderActionOrb(
+                            icon = YonsoundIcons.Dual.FolderMusic,
+                            contentDescription = strings.t("Musik Lokal", "Local Music"),
                             onClick = { showLocalMusicView = true },
-                            interactionSource = folderInteraction,
-                            shape = CircleShape,
-                            color = palette.fillBase,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            border = BorderStroke(0.85.dp, palette.borderColor),
-                            pressedScale = 0.89f,
-                            hapticOnTap = true,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            PressableDualStateIcon(
-                                icon = YonsoundIcons.Dual.FolderMusic,
-                                active = showLocalMusicView,
-                                interactionSource = folderInteraction,
-                                contentDescription = strings.t("Musik Lokal", "Local Music"),
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
+                            active = showLocalMusicView
+                        )
                     }
 
-                    // Import / Backup round button
                     Box {
-                        val importInteraction = remember { MutableInteractionSource() }
-                        PastelClickableSurface(
+                        UnifiedHeaderActionOrb(
+                            icon = YonsoundIcons.Dual.Link,
+                            contentDescription = strings.importAction,
                             onClick = {
                                 if (hasExtendedImportMenu) {
                                     importMenuExpanded = true
@@ -547,23 +510,8 @@ internal fun MinimalLibraryScreen(
                                     onImportPublicUrl()
                                 }
                             },
-                            interactionSource = importInteraction,
-                            shape = CircleShape,
-                            color = palette.fillBase,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            border = BorderStroke(0.85.dp, palette.borderColor),
-                            pressedScale = 0.89f,
-                            hapticOnTap = true,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            PressableDualStateIcon(
-                                icon = YonsoundIcons.Dual.Link,
-                                active = importMenuExpanded,
-                                interactionSource = importInteraction,
-                                contentDescription = strings.importAction,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
+                            active = importMenuExpanded
+                        )
 
                         if (hasExtendedImportMenu && importMenuExpanded) {
                             DropdownMenu(
@@ -627,10 +575,10 @@ internal fun MinimalLibraryScreen(
                         }
                     }
 
-                    // Combined + Create Playlist / Create Folder button (0 extra space when no folders)
                     Box {
-                        val createInteraction = remember { MutableInteractionSource() }
-                        PastelClickableSurface(
+                        UnifiedHeaderActionOrb(
+                            icon = YonsoundIcons.Dual.Add,
+                            contentDescription = strings.create,
                             onClick = {
                                 if (onCreateFolder != null) {
                                     createMenuExpanded = true
@@ -638,23 +586,9 @@ internal fun MinimalLibraryScreen(
                                     onCreatePlaylist()
                                 }
                             },
-                            interactionSource = createInteraction,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                            pressedScale = 0.89f,
-                            hapticOnTap = true,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            PressableDualStateIcon(
-                                icon = YonsoundIcons.Dual.Add,
-                                active = createMenuExpanded,
-                                interactionSource = createInteraction,
-                                contentDescription = strings.create,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                            active = true,
+                            emphasized = true
+                        )
                         if (onCreateFolder != null && createMenuExpanded) {
                             DropdownMenu(
                                 expanded = createMenuExpanded,
@@ -707,7 +641,7 @@ internal fun MinimalLibraryScreen(
                     label = "lib_chip_fg"
                 )
                 val chipBorder by animateColorAsState(
-                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary else palette.borderColor,
+                    targetValue = if (isSelected) MaterialTheme.colorScheme.primary else palette.borderColor.copy(alpha = 0.45f),
                     animationSpec = tween(180),
                     label = "lib_chip_border"
                 )

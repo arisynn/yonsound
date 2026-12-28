@@ -24,6 +24,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,7 +41,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -57,6 +62,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -66,10 +74,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import com.yonsound.app.ui.components.TrackArtwork
@@ -104,9 +114,16 @@ internal fun VinylPlayerTopHeader(
     onTogglePlay: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenAudioControls: () -> Unit,
+    onAddToPlaylist: () -> Unit = {},
+    onShowTrackInfo: () -> Unit = {},
+    onShareTrack: (() -> Unit)? = null,
+    onOpenSession: (() -> Unit)? = null,
+    isSessionActive: Boolean = false,
     onArtistTap: (String, String?) -> Unit
 ) {
     val strings = LocalYonsoundStrings.current
+    var menuExpanded by remember { mutableStateOf(false) }
+
     AnimatedContent(
         targetState = compactHeader,
         modifier = modifier,
@@ -117,45 +134,71 @@ internal fun VinylPlayerTopHeader(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(end = 14.dp, top = 6.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                // Left edge-hugging curved Blue Mist pill tab (matching playingscreen.jpg)
                 val closeTopInteraction = remember { MutableInteractionSource() }
-                IconButton(
-                    onClick = {
-                        if (activePanel != NowPlayingPanel.NONE) onCollapsePanel()
-                        else onClose()
-                    },
-                    interactionSource = closeTopInteraction,
-                    modifier = Modifier.pressBounceScale(closeTopInteraction, pressedScale = 0.88f)
+                val tabPillShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
+                Box(
+                    modifier = Modifier
+                        .pressBounceScale(closeTopInteraction, pressedScale = 0.92f)
+                        .clip(tabPillShape)
+                        .background(colors.pillBg)
+                        .clickable(
+                            interactionSource = closeTopInteraction,
+                            indication = null,
+                            role = Role.Button
+                        ) {
+                            if (activePanel != NowPlayingPanel.NONE) onCollapsePanel()
+                            else onClose()
+                        }
+                        .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    PressableDualStateIcon(
-                        icon = YonsoundIcons.Dual.ChevronDown,
-                        contentDescription = strings.close,
-                        interactionSource = closeTopInteraction,
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(28.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .shadow(
+                                elevation = 6.dp,
+                                shape = CircleShape,
+                                ambientColor = colors.accent.copy(alpha = 0.35f),
+                                spotColor = colors.accent.copy(alpha = 0.35f)
+                            )
+                            .clip(CircleShape)
+                            .background(colors.accent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PressableDualStateIcon(
+                            icon = YonsoundIcons.Dual.MusicNote,
+                            active = true,
+                            contentDescription = strings.close,
+                            interactionSource = closeTopInteraction,
+                            tint = colors.onAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
+
+                // Centered airy context title (e.g. "Favorite music" / Playlist / Radio)
                 Column(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        strings.nowPlaying,
-                        style = MaterialTheme.typography.titleSmall,
+                        text = playbackContextLabel.ifBlank { strings.nowPlaying },
+                        style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 0.5.sp),
                         fontWeight = FontWeight.Bold,
                         color = colors.textPrimary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
-                    val subtitle = buildString {
-                        append(playbackContextLabel)
-                        if (flags.playbackSpeed != 1.0f) {
-                            if (isNotEmpty()) append(" · ")
-                            append("${flags.playbackSpeed}x")
-                        }
+                    val metaBadge = buildString {
+                        if (flags.playbackSpeed != 1.0f) append("${flags.playbackSpeed}x")
                         if (flags.sleepAtEndOfTrack) {
                             if (isNotEmpty()) append(" · ")
                             append(strings.endOfTrack)
@@ -164,44 +207,163 @@ internal fun VinylPlayerTopHeader(
                             append(strings.sleepTimer)
                         }
                     }
-                    if (subtitle.isNotEmpty()) {
+                    if (metaBadge.isNotEmpty()) {
                         Text(
-                            text = subtitle,
+                            text = metaBadge,
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.textSecondary,
+                            color = colors.accent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val timerTopInteraction = remember { MutableInteractionSource() }
-                    val audioTopInteraction = remember { MutableInteractionSource() }
+
+                // Right minimalist staggered 2-bar menu button (matching playingscreen.jpg)
+                Box {
+                    val menuInteraction = remember { MutableInteractionSource() }
                     val sleepActive = flags.sleepTimerEndsAtEpochMs != null || flags.sleepAtEndOfTrack
                     IconButton(
-                        onClick = onOpenSleepTimer,
-                        interactionSource = timerTopInteraction,
-                        modifier = Modifier.pressBounceScale(timerTopInteraction, pressedScale = 0.88f)
+                        onClick = { menuExpanded = true },
+                        interactionSource = menuInteraction,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .pressBounceScale(menuInteraction, pressedScale = 0.88f)
                     ) {
-                        PressableDualStateIcon(
-                            icon = YonsoundIcons.Dual.SleepTimer,
-                            active = sleepActive,
-                            interactionSource = timerTopInteraction,
-                            contentDescription = strings.sleepTimer,
-                            tint = if (sleepActive) colors.accent else colors.textPrimary
-                        )
+                        val barColor = if (isAudioControlsOpen || sleepActive || isSessionActive) {
+                            colors.accent
+                        } else {
+                            colors.textPrimary
+                        }
+                        Canvas(modifier = Modifier.size(22.dp)) {
+                            val strokeH = 3.1.dp.toPx()
+                            val corner = CornerRadius(strokeH / 2f, strokeH / 2f)
+                            // Shorter upper bar + longer lower bar (exact playingscreen.jpg glyph)
+                            drawRoundRect(
+                                color = barColor,
+                                topLeft = Offset(0f, size.height * 0.28f),
+                                size = Size(size.width * 0.62f, strokeH),
+                                cornerRadius = corner
+                            )
+                            drawRoundRect(
+                                color = barColor,
+                                topLeft = Offset(0f, size.height * 0.62f),
+                                size = Size(size.width, strokeH),
+                                cornerRadius = corner
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = onOpenAudioControls,
-                        interactionSource = audioTopInteraction,
-                        modifier = Modifier.pressBounceScale(audioTopInteraction, pressedScale = 0.88f)
+
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
                     ) {
-                        PressableDualStateIcon(
-                            icon = YonsoundIcons.Dual.AudioControls,
-                            active = isAudioControlsOpen,
-                            interactionSource = audioTopInteraction,
-                            contentDescription = strings.audioControls,
-                            tint = if (isAudioControlsOpen) colors.accent else colors.textPrimary
+                        DropdownMenuItem(
+                            text = { Text(strings.audioControls) },
+                            leadingIcon = {
+                                AnimatedDualStateIcon(
+                                    icon = YonsoundIcons.Dual.AudioControls,
+                                    active = isAudioControlsOpen,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenAudioControls()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(strings.sleepTimer) },
+                            leadingIcon = {
+                                AnimatedDualStateIcon(
+                                    icon = YonsoundIcons.Dual.SleepTimer,
+                                    active = sleepActive,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenSleepTimer()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(strings.addToPlaylist) },
+                            leadingIcon = {
+                                AnimatedDualStateIcon(
+                                    icon = YonsoundIcons.Dual.PlaylistAdd,
+                                    active = false,
+                                    contentDescription = null,
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToPlaylist()
+                            }
+                        )
+                        if (onOpenSession != null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isSessionActive) {
+                                            strings.t("Sesi (Aktif)", "Session (Active)")
+                                        } else {
+                                            strings.t("Sesi Dengar Bareng", "Listen Together")
+                                        }
+                                    )
+                                },
+                                leadingIcon = {
+                                    AnimatedDualStateIcon(
+                                        icon = YonsoundIcons.Dual.Session,
+                                        active = isSessionActive,
+                                        contentDescription = null,
+                                        tint = if (isSessionActive) colors.accent else colors.textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenSession()
+                                }
+                            )
+                        }
+                        if (onShareTrack != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.share) },
+                                leadingIcon = {
+                                    AnimatedDualStateIcon(
+                                        icon = YonsoundIcons.Dual.Share,
+                                        active = false,
+                                        contentDescription = null,
+                                        tint = colors.textPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onShareTrack()
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(strings.t("Info Lagu", "Track Info")) },
+                            leadingIcon = {
+                                AnimatedDualStateIcon(
+                                    icon = YonsoundIcons.Dual.Info,
+                                    active = false,
+                                    contentDescription = null,
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onShowTrackInfo()
+                            }
                         )
                     }
                 }
@@ -482,7 +644,8 @@ internal fun VinylPlayerTransportSection(
     onPreviousClick: () -> Unit,
     onPlayPauseTap: () -> Unit,
     onNextClick: () -> Unit,
-    onCycleRepeat: () -> Unit
+    onCycleRepeat: () -> Unit,
+    onOpenAudioControls: () -> Unit = {}
 ) {
     val strings = LocalYonsoundStrings.current
     val haptics = LocalHapticFeedback.current
@@ -535,35 +698,46 @@ internal fun VinylPlayerTransportSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = contentPadding)
+            .padding(horizontal = contentPadding),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // Centered modern tracked title & Artist - Album subtitle (matching playingscreen.jpg)
         AnimatedContent(
-            targetState = track.title to track.artist,
+            targetState = Triple(track.title, track.artist, track.album),
             transitionSpec = { YonsoundMotion.directionalSlideTransition(forward = trackNavForward) },
             label = "meta_switch"
-        ) { (title, artist) ->
-            Column {
+        ) { (title, artist, album) ->
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Text(
-                    text = title,
-                    style = if (shortScreen) MaterialTheme.typography.titleLarge
-                    else MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold,
+                    text = title.uppercase(),
+                    style = (if (shortScreen) MaterialTheme.typography.titleMedium
+                    else MaterialTheme.typography.titleLarge).copy(letterSpacing = 1.6.sp),
+                    fontWeight = FontWeight.Medium,
                     color = lerp(colors.textPrimary, Color(0xFF777D84), ambientProgress),
                     maxLines = if (widePlayer) 2 else 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(5.dp))
                 val mainArtistInteraction = remember { MutableInteractionSource() }
                 val mainArtistPressed by mainArtistInteraction.collectIsPressedAsState()
                 val artistBaseColor = lerp(colors.textSecondary, Color(0xFF62686F), ambientProgress)
+                val subtitleLine = remember(artist, album) {
+                    val cleanAlbum = album?.trim()?.takeIf { it.isNotBlank() && !it.equals(artist, ignoreCase = true) }
+                    if (cleanAlbum != null && artist.isNotBlank()) "$artist · $cleanAlbum" else artist
+                }
                 Text(
-                    text = artist,
+                    text = subtitleLine,
                     style = MaterialTheme.typography.bodyMedium,
                     color = artistBaseColor.copy(
                         alpha = artistBaseColor.alpha * if (mainArtistPressed) 0.58f else 1f
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(
@@ -578,23 +752,18 @@ internal fun VinylPlayerTransportSection(
             }
         }
 
-        if (!widePlayer) actionPillsSlot()
-
-        if (activePanel != NowPlayingPanel.NONE) {
-            Spacer(Modifier.height(6.dp))
-        }
+        Spacer(Modifier.height(if (shortScreen) 8.dp else 16.dp))
 
         val effectiveDurationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs.coerceAtLeast(0L)
         val safeDurationMs = if (effectiveDurationMs > 0L) effectiveDurationMs else duration.coerceAtLeast(1L)
-        WavyPlaybackSlider(
+        SweepingWaveSeekBar(
             value = currentSlider,
             bufferedValue = bufferedSlider,
-            isPlaying = isPlaying && !draggingSeek && !ambientVisible,
             activeColor = colors.accent,
             trackColor = colors.waveTrack,
             bufferedColor = colors.accent.copy(alpha = 0.30f),
+            thumbInnerColor = colors.bgTop,
             modifier = controlsFade,
-            durationMs = safeDurationMs,
             onValueChange = onSeekDragChange,
             onValueChangeFinished = onSeekCommit
         )
@@ -640,34 +809,45 @@ internal fun VinylPlayerTransportSection(
             )
         }
 
-        Spacer(Modifier.height(if (shortScreen) 4.dp else 10.dp))
+        Spacer(Modifier.height(if (shortScreen) 10.dp else 18.dp))
 
+        // Spacious 5-icon transport row matching playingscreen.jpg:
+        // [Repeat]   [Prev]   ( Large Soft-Halo Circular Blue Mist Play/Pause )   [Next]   [Equalizer Bars]
         Row(
             modifier = controlsFade
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
+                .padding(bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            val shuffleInteraction = remember { MutableInteractionSource() }
+            val repeatInteraction = remember { MutableInteractionSource() }
             val prevInteraction = remember { MutableInteractionSource() }
             val playInteraction = remember { MutableInteractionSource() }
             val nextInteraction = remember { MutableInteractionSource() }
-            val repeatInteraction = remember { MutableInteractionSource() }
+            val eqInteraction = remember { MutableInteractionSource() }
 
             IconButton(
-                onClick = onToggleShuffle,
-                interactionSource = shuffleInteraction,
-                modifier = Modifier.pressBounceScale(shuffleInteraction, pressedScale = 0.90f)
+                onClick = onCycleRepeat,
+                interactionSource = repeatInteraction,
+                modifier = Modifier.pressBounceScale(repeatInteraction, pressedScale = 0.90f)
             ) {
-                PressableDualStateIcon(
-                    icon = YonsoundIcons.Dual.Shuffle,
-                    active = flags.isShuffleEnabled,
-                    interactionSource = shuffleInteraction,
-                    contentDescription = strings.shuffle,
-                    tint = shuffleTint,
-                    modifier = Modifier.scale(shuffleScale)
-                )
+                AnimatedContent(
+                    targetState = flags.repeatMode,
+                    transitionSpec = {
+                        (fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.82f)) togetherWith
+                            (fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.82f))
+                    },
+                    label = "repeat_mode_icon"
+                ) { mode ->
+                    PressableDualStateIcon(
+                        icon = if (mode == RepeatMode.ONE) YonsoundIcons.Dual.RepeatOne else YonsoundIcons.Dual.Repeat,
+                        active = mode != RepeatMode.OFF,
+                        interactionSource = repeatInteraction,
+                        contentDescription = strings.t("Ulangi", "Repeat"),
+                        tint = repeatTint,
+                        modifier = Modifier.scale(repeatScale)
+                    )
+                }
             }
             IconButton(
                 onClick = {
@@ -684,59 +864,67 @@ internal fun VinylPlayerTransportSection(
                     interactionSource = prevInteraction,
                     contentDescription = strings.t("Sebelumnya", "Previous"),
                     tint = colors.textPrimary,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 )
             }
-            FilledIconButton(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onPlayPauseTap()
-                },
-                interactionSource = playInteraction,
-                modifier = Modifier
-                    .size(if (shortScreen) 54.dp else 68.dp)
-                    .pressBounceScale(playInteraction, pressedScale = 0.92f)
-                    .shadow(
-                        elevation = playShadowElevation,
-                        shape = RoundedCornerShape(playCorner),
-                        ambientColor = colors.accent.copy(alpha = 0.45f),
-                        spotColor = colors.accent.copy(alpha = 0.45f)
-                    )
-                    .border(
-                        width = 1.dp,
-                        brush = Brush.linearGradient(
-                            listOf(
-                                Color.White.copy(alpha = if (isDark) 0.34f else 0.72f),
-                                Color.Transparent
-                            )
-                        ),
-                        shape = RoundedCornerShape(playCorner)
-                    ),
-                shape = RoundedCornerShape(playCorner),
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = colors.accent,
-                    contentColor = colors.onAccent
+            val playSize = if (shortScreen) 60.dp else 72.dp
+            Box(contentAlignment = Alignment.Center) {
+                // Soft diffused Blue Mist halo glow behind circular Play button (matching playingscreen.jpg)
+                Box(
+                    modifier = Modifier
+                        .size(playSize + 18.dp)
+                        .offset(y = 6.dp)
+                        .background(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    colors.accent.copy(alpha = if (isDark) 0.42f else 0.34f),
+                                    Color.Transparent
+                                )
+                            ),
+                            shape = CircleShape
+                        )
                 )
-            ) {
-                AnimatedContent(
-                    targetState = visualPlaying,
-                    transitionSpec = {
-                        if (!animEnabled) {
-                            EnterTransition.None togetherWith ExitTransition.None
-                        } else {
-                            (fadeIn(tween(150)) + scaleIn(tween(170, easing = YonsoundMotion.EmphasizedDecelerate), initialScale = 0.72f)) togetherWith
-                                (fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.72f))
-                        }
+                FilledIconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onPlayPauseTap()
                     },
-                    label = "main_play_icon"
-                ) { activelyPlaying ->
-                    AnimatedDualStateIcon(
-                        icon = if (activelyPlaying) YonsoundIcons.Dual.Pause else YonsoundIcons.Dual.Play,
-                        active = true,
-                        contentDescription = if (activelyPlaying) strings.pause else strings.play,
-                        tint = colors.onAccent,
-                        modifier = Modifier.size(34.dp)
+                    interactionSource = playInteraction,
+                    modifier = Modifier
+                        .size(playSize)
+                        .pressBounceScale(playInteraction, pressedScale = 0.92f)
+                        .shadow(
+                            elevation = playShadowElevation,
+                            shape = CircleShape,
+                            ambientColor = colors.accent.copy(alpha = 0.48f),
+                            spotColor = colors.accent.copy(alpha = 0.48f)
+                        ),
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent
                     )
+                ) {
+                    AnimatedContent(
+                        targetState = visualPlaying,
+                        transitionSpec = {
+                            if (!animEnabled) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                (fadeIn(tween(150)) + scaleIn(tween(170, easing = YonsoundMotion.EmphasizedDecelerate), initialScale = 0.72f)) togetherWith
+                                    (fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.72f))
+                            }
+                        },
+                        label = "main_play_icon"
+                    ) { activelyPlaying ->
+                        AnimatedDualStateIcon(
+                            icon = if (activelyPlaying) YonsoundIcons.Dual.Pause else YonsoundIcons.Dual.Play,
+                            active = true,
+                            contentDescription = if (activelyPlaying) strings.pause else strings.play,
+                            tint = colors.onAccent,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
                 }
             }
             IconButton(
@@ -767,31 +955,22 @@ internal fun VinylPlayerTransportSection(
                     interactionSource = nextInteraction,
                     contentDescription = strings.t("Berikutnya", "Next"),
                     tint = colors.textPrimary,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(30.dp)
                 )
             }
             IconButton(
-                onClick = onCycleRepeat,
-                interactionSource = repeatInteraction,
-                modifier = Modifier.pressBounceScale(repeatInteraction, pressedScale = 0.90f)
+                onClick = onOpenAudioControls,
+                interactionSource = eqInteraction,
+                modifier = Modifier.pressBounceScale(eqInteraction, pressedScale = 0.90f)
             ) {
-                AnimatedContent(
-                    targetState = flags.repeatMode,
-                    transitionSpec = {
-                        (fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.82f)) togetherWith
-                            (fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.82f))
-                    },
-                    label = "repeat_mode_icon"
-                ) { mode ->
-                    PressableDualStateIcon(
-                        icon = if (mode == RepeatMode.ONE) YonsoundIcons.Dual.RepeatOne else YonsoundIcons.Dual.Repeat,
-                        active = mode != RepeatMode.OFF,
-                        interactionSource = repeatInteraction,
-                        contentDescription = strings.t("Ulangi", "Repeat"),
-                        tint = repeatTint,
-                        modifier = Modifier.scale(repeatScale)
-                    )
-                }
+                PressableDualStateIcon(
+                    icon = YonsoundIcons.Dual.Equalizer,
+                    active = flags.eqPreset != com.yonsound.engine.api.EqPreset.FLAT,
+                    interactionSource = eqInteraction,
+                    contentDescription = strings.audioControls,
+                    tint = if (flags.eqPreset != com.yonsound.engine.api.EqPreset.FLAT) colors.accent else colors.textPrimary,
+                    modifier = Modifier.size(24.dp)
+                )
             }
         }
     }

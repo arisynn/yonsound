@@ -336,7 +336,7 @@ internal class YonsoundEngineImpl(
     }
 
     private fun onPlaybackVerificationRequired(trackId: String?, trackTitle: String?, reason: String) {
-        account.onVerificationRequired()
+        account.markVerificationPending()
         _events.tryEmit(
             EngineEvent.VerificationConsentRequired(
                 trackId = trackId,

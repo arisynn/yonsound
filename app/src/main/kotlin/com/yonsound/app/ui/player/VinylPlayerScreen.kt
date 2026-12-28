@@ -482,6 +482,7 @@ internal fun VinylNowPlayingScreen(
                     }
                 } else Modifier
 
+                val shareableTrackAction = if (!track.isLocal && !flags.activePlaybackIsLocal) onShareTrack else null
                 VinylPlayerTopHeader(
                     compactHeader = compactHeader,
                     activePanel = activePanel,
@@ -497,19 +498,22 @@ internal fun VinylNowPlayingScreen(
                     onTogglePlay = onTogglePlay,
                     onOpenSleepTimer = onOpenSleepTimer,
                     onOpenAudioControls = onOpenAudioControls,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onShowTrackInfo = { handleShowTrackInfo(track) },
+                    onShareTrack = shareableTrackAction,
+                    onOpenSession = onOpenSession,
+                    isSessionActive = isSessionActive,
                     onArtistTap = handleArtistTap
                 )
 
                 val turntable: @Composable (Modifier) -> Unit = { modifier ->
-                    VinylTurntableHero(
+                    SleeveVinylHero(
                         track = track,
                         isPlaying = visualPlaying,
                         isBuffering = isBuffering,
                         isDark = isDark,
-                        isScrubbing = draggingSeek,
-                        ambientProgress = ambientProgress,
                         playbackSpeed = flags.playbackSpeed,
-                        progress = currentSlider,
+                        ambientProgress = ambientProgress,
                         modifier = modifier
                             .clipToBounds()
                             .padding(
@@ -550,7 +554,7 @@ internal fun VinylNowPlayingScreen(
                                 } else Modifier
                             )
                             .graphicsLayer { alpha = 1f - 0.45f * ambientProgress },
-                        onVinylOrArmTap = {
+                        onTapPlayPause = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             handlePlayPauseTap()
                         },
@@ -568,7 +572,6 @@ internal fun VinylNowPlayingScreen(
                 }
 
                 val actions: @Composable () -> Unit = {
-                    val shareableTrackAction = if (!track.isLocal && !flags.activePlaybackIsLocal) onShareTrack else null
                     VinylPlayerActionPills(
                         activePanel = activePanel,
                         widePlayer = widePlayer,
@@ -631,7 +634,8 @@ internal fun VinylNowPlayingScreen(
                             trackNavForward = true
                             onNext()
                         },
-                        onCycleRepeat = onCycleRepeat
+                        onCycleRepeat = onCycleRepeat,
+                        onOpenAudioControls = onOpenAudioControls
                     )
                 }
 
@@ -763,27 +767,119 @@ internal fun VinylNowPlayingScreen(
                                 .background(colors.handleColor)
                         )
                         if (activePanel == NowPlayingPanel.NONE && panelExpansion < 0.15f) {
+                            // Minimalist rounded Blue Mist bottom peek capsule (matching bottom peek of playingscreen.jpg)
                             Row(
-                                modifier = Modifier.padding(horizontal = 24.dp),
+                                modifier = Modifier
+                                    .padding(horizontal = 24.dp, vertical = 2.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.pillBg)
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(18.dp)
                             ) {
-                                PressableDualStateIcon(
-                                    icon = YonsoundIcons.Dual.QueueMusic,
-                                    active = activePanel == NowPlayingPanel.QUEUE,
-                                    interactionSource = handleInteraction,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = playbackContextLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                val likePeekInteraction = remember { MutableInteractionSource() }
+                                Box(
+                                    modifier = Modifier
+                                        .pressBounceScale(likePeekInteraction, pressedScale = 0.88f)
+                                        .clickable(
+                                            interactionSource = likePeekInteraction,
+                                            indication = null,
+                                            role = Role.Button,
+                                            onClick = onToggleLike
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    PressableDualStateIcon(
+                                        icon = YonsoundIcons.Dual.Favorite,
+                                        active = isLiked,
+                                        interactionSource = likePeekInteraction,
+                                        contentDescription = strings.liked,
+                                        tint = if (isLiked) colors.accent else colors.textSecondary,
+                                        modifier = Modifier.size(18.dp).scale(likeScale)
+                                    )
+                                }
+
+                                val lyricsPeekInteraction = remember { MutableInteractionSource() }
+                                Row(
+                                    modifier = Modifier
+                                        .pressBounceScale(lyricsPeekInteraction, pressedScale = 0.92f)
+                                        .clickable(
+                                            interactionSource = lyricsPeekInteraction,
+                                            indication = null,
+                                            role = Role.Button
+                                        ) {
+                                            activePanel = NowPlayingPanel.LYRICS
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    PressableDualStateIcon(
+                                        icon = YonsoundIcons.Dual.Lyrics,
+                                        active = false,
+                                        interactionSource = lyricsPeekInteraction,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = strings.lyrics,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textSecondary
+                                    )
+                                }
+
+                                val queuePeekInteraction = remember { MutableInteractionSource() }
+                                Row(
+                                    modifier = Modifier
+                                        .pressBounceScale(queuePeekInteraction, pressedScale = 0.92f)
+                                        .clickable(
+                                            interactionSource = queuePeekInteraction,
+                                            indication = null,
+                                            role = Role.Button
+                                        ) {
+                                            activePanel = NowPlayingPanel.QUEUE
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    PressableDualStateIcon(
+                                        icon = YonsoundIcons.Dual.QueueMusic,
+                                        active = false,
+                                        interactionSource = queuePeekInteraction,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = strings.queue,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textSecondary
+                                    )
+                                }
+
+                                val shufflePeekInteraction = remember { MutableInteractionSource() }
+                                Box(
+                                    modifier = Modifier
+                                        .pressBounceScale(shufflePeekInteraction, pressedScale = 0.88f)
+                                        .clickable(
+                                            interactionSource = shufflePeekInteraction,
+                                            indication = null,
+                                            role = Role.Button,
+                                            onClick = onToggleShuffle
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    PressableDualStateIcon(
+                                        icon = YonsoundIcons.Dual.Shuffle,
+                                        active = flags.isShuffleEnabled,
+                                        interactionSource = shufflePeekInteraction,
+                                        contentDescription = strings.shuffle,
+                                        tint = if (flags.isShuffleEnabled) colors.accent else colors.textSecondary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                         }
                     }
