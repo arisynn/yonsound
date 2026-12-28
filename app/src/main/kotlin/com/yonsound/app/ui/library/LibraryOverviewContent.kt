@@ -68,8 +68,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import com.yonsound.app.ui.player.MiniPeekingVinylCover
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -155,193 +153,193 @@ internal fun LibraryOverviewContent(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp + LocalBottomDockInset.current),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Elevated Blue Mist Duo Cards: Disukai (Sleeve + Peeking Vinyl) & Rekap (Rewind)
+        // 1. Compact 2-Column Shortcut Row: Suka/Liked + Rekap/Recap (adaptive proportional layout — never truncates!)
         item(key = "lib_shortcuts_row") {
             val metrics = LocalYonsoundMetrics.current
             val compactShortcut = metrics.isNarrowWidth || metrics.uiScale < 0.92f || metrics.fontScale > 1.15f
-            val shortcutArtSize = if (compactShortcut) 40.dp else 50.dp
-            val shortcutPadH = if (compactShortcut) 12.dp else 14.dp
-            val shortcutPadV = if (compactShortcut) 12.dp else 14.dp
+            val shortcutArtSize = if (compactShortcut) 34.dp else 42.dp
+            val shortcutPadH = if (compactShortcut) 8.dp else 10.dp
+            val shortcutPadV = if (compactShortcut) 9.dp else 10.dp
+            val shortcutGap = if (compactShortcut) 7.dp else 9.dp
 
             ProvideClampedFontScale(1.15f) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (compactShortcut) 8.dp else 10.dp)
                 ) {
-                    // Liked Blue Mist Sleeve card
+                    // Liked mini card
                     val likedCardInteraction = remember { MutableInteractionSource() }
-                    val likedThumb = library.likedTracks.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
                     PastelClickableSurface(
                         onClick = onOpenLiked,
                         interactionSource = likedCardInteraction,
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = palette.fillBase,
                         contentColor = MaterialTheme.colorScheme.onSurface,
-                        border = BorderStroke(0.85.dp, palette.borderColor.copy(alpha = 0.65f)),
+                        border = BorderStroke(0.9.dp, palette.borderColor),
                         pressedScale = 0.97f,
                         hapticOnTap = true,
-                        contentAlignment = Alignment.TopStart,
+                        contentAlignment = Alignment.CenterStart,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = shortcutPadH, vertical = shortcutPadV),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(shortcutGap)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            val likedThumb = library.likedTracks.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
+                            Box(
+                                modifier = Modifier
+                                    .size(shortcutArtSize)
+                                    .clip(RoundedCornerShape(if (compactShortcut) 10.dp else 12.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
                             ) {
-                                if (!likedThumb.isNullOrBlank() && !compactShortcut) {
-                                    MiniPeekingVinylCover(
-                                        artworkUrl = likedThumb,
-                                        contentDescription = strings.liked,
-                                        isDark = palette.isDark,
-                                        sleeveSize = shortcutArtSize,
-                                        cornerRadius = 14.dp,
-                                        peekOffset = 14.dp
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(shortcutArtSize)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(MaterialTheme.colorScheme.primaryContainer),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        PressableDualStateIcon(
-                                            icon = YonsoundIcons.Dual.Favorite,
-                                            active = true,
-                                            interactionSource = likedCardInteraction,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-
-                                if (library.likedTracks.isNotEmpty()) {
-                                    val likedPlayInteraction = remember { MutableInteractionSource() }
-                                    PastelClickableSurface(
-                                        onClick = { onPlayPlaylist(library.likedTracks) },
-                                        interactionSource = likedPlayInteraction,
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        pressedScale = 0.88f,
-                                        hapticOnTap = true,
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .shadow(
-                                                elevation = 6.dp,
-                                                shape = CircleShape,
-                                                ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                                                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                                            )
-                                    ) {
-                                        PressableDualStateIcon(
-                                            icon = YonsoundIcons.Dual.Play,
-                                            active = true,
-                                            interactionSource = likedPlayInteraction,
-                                            contentDescription = strings.play,
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = strings.liked,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (library.likedTracks.isEmpty()) strings.t("Belum ada lagu", "No songs yet") else strings.songCount(library.likedTracks.size),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    // Recap Blue Mist card
-                    PastelClickableSurface(
-                        onClick = onOpenRewind,
-                        shape = RoundedCornerShape(24.dp),
-                        color = palette.fillBase,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        border = BorderStroke(0.85.dp, palette.borderColor.copy(alpha = 0.65f)),
-                        pressedScale = 0.97f,
-                        hapticOnTap = true,
-                        contentAlignment = Alignment.TopStart,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = shortcutPadH, vertical = shortcutPadV),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(shortcutArtSize)
-                                        .clip(RoundedCornerShape(14.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Image(
-                                        painter = painterResource(R.drawable.ic_launcher_background),
+                                if (!likedThumb.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = likedThumb.withArtworkSize(180),
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
-                                    Image(
-                                        painter = painterResource(R.drawable.ic_launcher_foreground),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(if (compactShortcut) 32.dp else 40.dp)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = YonsoundIcons.ChevronRight,
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AnimatedDualStateIcon(
+                                            icon = YonsoundIcons.Dual.Favorite,
+                                            active = true,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(if (compactShortcut) 16.dp else 18.dp)
+                                        )
+                                    }
+                                } else {
+                                    PressableDualStateIcon(
+                                        icon = YonsoundIcons.Dual.Favorite,
+                                        active = library.likedTracks.isNotEmpty(),
+                                        interactionSource = likedCardInteraction,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(if (compactShortcut) 17.dp else 20.dp)
                                     )
                                 }
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
                                 Text(
-                                    text = strings.recap,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = strings.liked,
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (hasRewindHistory) strings.t("Kilas balik musikmu", "Your listening story") else strings.t("Mulai mendengarkan", "Start listening"),
+                                    text = if (library.likedTracks.isEmpty()) strings.t("Kosong", "Empty") else strings.songCount(library.likedTracks.size),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (!compactShortcut && library.likedTracks.isNotEmpty()) {
+                                val likedPlayInteraction = remember { MutableInteractionSource() }
+                                PastelClickableSurface(
+                                    onClick = { onPlayPlaylist(library.likedTracks) },
+                                    interactionSource = likedPlayInteraction,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    pressedScale = 0.88f,
+                                    hapticOnTap = true,
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    PressableDualStateIcon(
+                                        icon = YonsoundIcons.Dual.Play,
+                                        interactionSource = likedPlayInteraction,
+                                        contentDescription = strings.play,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Recap mini card
+                    PastelClickableSurface(
+                        onClick = onOpenRewind,
+                        shape = RoundedCornerShape(18.dp),
+                        color = palette.fillBase,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(0.9.dp, palette.borderColor),
+                        pressedScale = 0.97f,
+                        hapticOnTap = true,
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = shortcutPadH, vertical = shortcutPadV),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(shortcutGap)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(shortcutArtSize)
+                                    .clip(RoundedCornerShape(if (compactShortcut) 10.dp else 12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_launcher_background),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Image(
+                                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(if (compactShortcut) 29.dp else 36.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = strings.recap,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!compactShortcut) {
+                                    Text(
+                                        text = if (hasRewindHistory) strings.t("Kilas balik", "Rewind") else strings.t("Mulai", "Start"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (!compactShortcut) {
+                                Icon(
+                                    imageVector = YonsoundIcons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }

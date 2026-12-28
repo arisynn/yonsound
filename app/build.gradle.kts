@@ -50,7 +50,7 @@ android {
         create("beta") {
             initWith(getByName("release"))
             applicationIdSuffix = ".beta"
-            versionNameSuffix = "-beta2"
+            versionNameSuffix = "-beta3"
             buildConfigField("boolean", "IS_BETA", "true")
             matchingFallbacks += listOf("release")
         }

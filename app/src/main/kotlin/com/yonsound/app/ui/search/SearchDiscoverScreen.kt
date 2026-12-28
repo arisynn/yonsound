@@ -96,9 +96,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
-import com.yonsound.app.ui.components.UnifiedBlueMistHeader
-import com.yonsound.app.ui.components.UnifiedHeaderActionOrb
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -313,45 +310,53 @@ internal fun SearchDiscoverScreen(
         collapsed = collapsed,
         onCollapsedChange = { collapsed = it }
     ) {
-                UnifiedBlueMistHeader(
-                    title = strings.search,
-                    subtitle = if (!isSearchingMode) {
-                        strings.t("Jelajahi katalog, mood & tangga lagu", "Explore catalog, moods & global charts")
-                    } else null,
-                    compactHeight = layout.isCompactHeight
+                // Header "Cari" + Refresh button in discovery mode
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    Text(
+                        text = strings.search,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                     if (!isSearchingMode) {
-                        UnifiedHeaderActionOrb(
-                            icon = YonsoundIcons.Dual.Refresh,
-                            contentDescription = strings.refresh,
+                        val refreshInteraction = remember { MutableInteractionSource() }
+                        PastelClickableSurface(
                             onClick = onRefreshDiscover,
-                            loading = discoverLoading,
-                            enabled = !discoverLoading
-                        )
+                            interactionSource = refreshInteraction,
+                            enabled = !discoverLoading,
+                            shape = CircleShape,
+                            color = palette.fillBase,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(0.85.dp, palette.borderColor),
+                            pressedScale = 0.89f,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            if (discoverLoading) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                PressableDualStateIcon(
+                                    icon = YonsoundIcons.Dual.Refresh,
+                                    interactionSource = refreshInteraction,
+                                    contentDescription = strings.refresh,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
-        // Soft-Elevated Blue Mist Search Capsule
-        val searchShape = RoundedCornerShape(24.dp)
+        // Full CircleShape Capsule Search Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp)
-                .height(50.dp)
-                .shadow(
-                    elevation = if (searchFocused) 8.dp else 3.dp,
-                    shape = searchShape,
-                    ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = if (searchFocused) 0.24f else 0.10f),
-                    spotColor = MaterialTheme.colorScheme.primary.copy(alpha = if (searchFocused) 0.24f else 0.10f)
-                )
-                .clip(searchShape)
-                .background(palette.fillBase)
-                .border(
-                    width = if (searchFocused) 1.1.dp else 0.75.dp,
-                    color = if (searchFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                    else palette.borderColor.copy(alpha = 0.65f),
-                    shape = searchShape
-                )
+                .padding(horizontal = 20.dp, vertical = 2.dp)
+                .height(48.dp)
+                .liquidGlass(shape = CircleShape, emphasized = true, borderWidth = 1.dp)
                 .padding(start = 16.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)

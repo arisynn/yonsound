@@ -23,7 +23,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.yonsound.app.ui.components.LocalBottomDockInset
 import com.yonsound.app.ui.components.MediaNotificationStatusBanner
-import com.yonsound.app.ui.components.UnifiedBlueMistHeader
 import com.yonsound.app.ui.components.checkMediaNotificationStatus
 import com.yonsound.app.ui.components.hasRequestedMediaNotificationPermission
 import com.yonsound.app.ui.components.markMediaNotificationPermissionRequested
@@ -152,9 +151,9 @@ internal fun SettingsGroupLabel(
     Text(
         text = title,
         style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(start = 10.dp, top = 10.dp, bottom = 2.dp)
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+        modifier = modifier.padding(start = 10.dp, top = 12.dp, bottom = 3.dp)
     )
 }
 
@@ -164,20 +163,14 @@ internal fun SettingsGroupCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = rememberGlassPalette()
-    val shape = RoundedCornerShape(24.dp)
-    val hairline = palette.borderColor.copy(alpha = if (palette.isDark) 0.55f else 0.52f)
+    val shape = RoundedCornerShape(20.dp)
+    val hairline = palette.borderColor.copy(alpha = if (palette.isDark) 0.50f else 0.42f)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = 3.dp,
-                shape = shape,
-                ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-            )
             .clip(shape)
-            .background(palette.fillBase, shape)
-            .border(BorderStroke(0.75.dp, hairline), shape),
+            .background(palette.containerColor.copy(alpha = if (palette.isDark) 0.88f else 0.94f), shape)
+            .border(BorderStroke(0.5.dp, hairline), shape),
         content = content
     )
 }
@@ -513,67 +506,56 @@ internal fun SettingsScreen(
         minGap = 6.dp,
         maxGap = 16.dp
     ) {
-        // Unified Blue Mist header matching Beranda, Pustaka, and Search
-        UnifiedBlueMistHeader(
-            title = activePlace?.title(strings) ?: strings.settings,
-            subtitle = if (activePlace == null) {
-                strings.t("Personalisasi tampilan, audio & penyimpanan", "Personalize look, audio & storage")
-            } else {
-                hubFacts[activePlace]
-            },
-            onBack = {
-                if (activePlace != null) {
-                    activePlace = null
-                } else {
-                    onBack()
-                }
+        // Grounded compact header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 20.dp, top = 2.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val settingsBackInteraction = remember { MutableInteractionSource() }
+            PastelClickableSurface(
+                onClick = {
+                    if (activePlace != null) {
+                        activePlace = null
+                    } else {
+                        onBack()
+                    }
+                },
+                interactionSource = settingsBackInteraction,
+                shape = CircleShape,
+                color = palette.containerColor.copy(alpha = if (palette.isDark) 0.9f else 0.95f),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(0.5.dp, palette.borderColor.copy(alpha = 0.45f)),
+                pressedScale = 0.89f,
+                hapticOnTap = true,
+                modifier = Modifier.size(36.dp)
+            ) {
+                PressableDualStateIcon(
+                    icon = YonsoundIcons.Dual.ArrowBack,
+                    interactionSource = settingsBackInteraction,
+                    contentDescription = strings.back,
+                    modifier = Modifier.size(17.dp)
+                )
             }
-        )
+            Text(
+                text = activePlace?.title(strings) ?: strings.settings,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
 
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(settingsScrollState)
-                .padding(horizontal = 20.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (activePlace != null) {
-                val healthyRoutes = remember(streamSourceHealth) {
-                    streamSourceHealth.count { it.enabled && !it.circuitOpen }
-                }
-                val activeRouteTotal = remember(streamSourceHealth) {
-                    streamSourceHealth.count { it.enabled }.takeIf { it > 0 } ?: streamSourceHealth.size
-                }
-                SettingsPlaceVisualHero(
-                    place = activePlace!!,
-                    themeMode = themeMode,
-                    fontPreference = fontPreference,
-                    splashStyle = splashStyle,
-                    flags = flags,
-                    localAudioState = localAudioState,
-                    offlineDownloadState = offlineDownloadState,
-                    cacheSizeBytes = cacheSizeBytes,
-                    cacheBreakdown = cacheBreakdown,
-                    proxyEnabled = proxySettings.enabled,
-                    healthyRouteCount = healthyRoutes,
-                    totalRouteCount = activeRouteTotal,
-                    checkingUpdate = checkingUpdate,
-                    onCycleTheme = {
-                        val next = when (themeMode) {
-                            ThemeMode.AUTO -> ThemeMode.LIGHT
-                            ThemeMode.LIGHT -> ThemeMode.DARK
-                            ThemeMode.DARK -> ThemeMode.AUTO
-                        }
-                        onThemeModeChange(next)
-                    },
-                    onPreviewSplash = { onPreviewSplash(splashStyle) },
-                    onRescanLocal = onRescanLocalFolders,
-                    onClearCache = onClearCache,
-                    onRefreshRoutes = onRefreshStreamingRoutes,
-                    onCheckUpdates = onCheckForUpdates
-                )
-            }
             if (activePlace == null) {
                 SettingsSearchField(
                     query = settingsSearchQuery,
@@ -883,10 +865,10 @@ internal fun SettingsScreen(
                 } // end activePlace == null
 
             // =================================================================
-            // 2. Tampilan (Split cleanly into Theme & Text + Motion & Display)
+            // 2. Tampilan
             // =================================================================
             if (activePlace == SettingsPlace.APPEARANCE) {
-            SettingsGroupLabel(strings.t("Tema & Tipografi", "Theme & Typography"))
+            SettingsGroupLabel(strings.appearance)
             SettingsGroupCard {
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
@@ -1023,14 +1005,13 @@ internal fun SettingsScreen(
                         onSelect = onAppLanguageChange
                     )
                 }
-            }
 
-            SettingsGroupLabel(strings.t("Gerak & Layar", "Motion & Screen"))
-            SettingsGroupCard {
+                SettingsInsetDivider()
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -1053,7 +1034,7 @@ internal fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { showSplashPickerDialog = true }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -1107,6 +1088,7 @@ internal fun SettingsScreen(
                 onDispose { settingsLifecycleOwner.lifecycle.removeObserver(observer) }
             }
             if (activePlace == SettingsPlace.AUDIO) {
+            SettingsGroupLabel(strings.t("Audio & Pemutaran", "Audio & Playback"))
             if (mediaNotifStatus.isBlocked) {
                 MediaNotificationStatusBanner(
                     status = mediaNotifStatus,
@@ -1123,13 +1105,12 @@ internal fun SettingsScreen(
                     }
                 )
             }
-            SettingsGroupLabel(strings.t("Kualitas & DSP", "Quality & Equalizer"))
             SettingsGroupCard(
                 modifier = Modifier.onGloballyPositioned {
                     playbackCardTopPx = it.positionInParent().y.toInt()
                 }
             ) {
-                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) {
                     AudioQualityRow(strings.streamingQuality, flags.preferredQuality, onQualityChange)
                 }
 
@@ -1138,7 +1119,7 @@ internal fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -1168,7 +1149,7 @@ internal fun SettingsScreen(
 
                 SettingsInsetDivider()
 
-                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                     EqualizerControls(
                         flags = flags,
                         onSelectEqPreset = onSelectEqPreset,
@@ -1184,12 +1165,11 @@ internal fun SettingsScreen(
                         }
                     )
                 }
-            }
 
-            SettingsGroupLabel(strings.t("Transisi & Kecepatan", "Transitions & Speed"))
-            SettingsGroupCard {
+                SettingsInsetDivider()
+
                 Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
@@ -1207,7 +1187,7 @@ internal fun SettingsScreen(
                 SettingsInsetDivider()
 
                 Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
@@ -1227,7 +1207,7 @@ internal fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -1243,10 +1223,9 @@ internal fun SettingsScreen(
                         contentDescription = strings.skipSilence
                     )
                 }
-            }
 
-            SettingsGroupLabel(strings.t("Otomatisasi & Timer", "Automation & Timer"))
-            SettingsGroupCard {
+                SettingsInsetDivider()
+
                 // Autoplay row (interactive when wired, clean status badge otherwise)
                 Row(
                     modifier = Modifier
@@ -1382,10 +1361,10 @@ internal fun SettingsScreen(
             }
 
             // =================================================================
-            // 5. Data & Backup (Split into Backup Card + Downloads & Cache Card)
+            // 5. Data & Backup
             // =================================================================
             if (activePlace == SettingsPlace.DATA) {
-            SettingsGroupLabel(strings.t("Cadangan Pustaka (.yonsound)", "Library Backup (.yonsound)"))
+            SettingsGroupLabel(strings.t("Data & Backup", "Data & Backup"))
             SettingsGroupCard {
                 LibraryBackupSettingsCard(
                     onExportBackup = onExportBackup,
@@ -1393,9 +1372,7 @@ internal fun SettingsScreen(
                     busy = backupBusy,
                     embeddedInGroup = true
                 )
-            }
-            SettingsGroupLabel(strings.t("Unduhan Offline & Cache", "Offline Downloads & Cache"))
-            SettingsGroupCard {
+                SettingsInsetDivider()
                 DownloadsAndStorageSettingsCard(
                     offlineDownloadState = offlineDownloadState,
                     cacheSizeBytes = cacheSizeBytes,
@@ -1413,32 +1390,93 @@ internal fun SettingsScreen(
             }
 
             // =================================================================
-            // 6. Jaringan & Stream (Direct cards — zero nested accordion!)
+            // 6. Jaringan & Stream (Lanjutan)
             // =================================================================
             if (activePlace == SettingsPlace.NETWORK) {
-            SettingsGroupLabel(strings.t("Rute & Kesehatan Stream", "Stream Routes & Health"))
+            SettingsGroupLabel(strings.t("Jaringan & Stream", "Network & Stream"))
             SettingsGroupCard {
-                StreamingStatusCard(
-                    routeHealth = flags.routeHealth,
-                    metrics = streamingMetrics,
-                    sourceHealth = streamSourceHealth,
-                    settings = streamingSettings,
-                    onRefreshRoutes = onRefreshStreamingRoutes,
-                    onUpdateSettings = onUpdateStreamingSettings,
-                    onBuildDiagnosticsText = onBuildDiagnosticsText,
-                    isRefreshingRoutes = isRefreshingRoutes,
-                    embeddedInGroup = true
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (advancedExpanded) 180f else 0f,
+                    animationSpec = tween(200, easing = YonsoundMotion.EmphasizedDecelerate),
+                    label = "advanced_chevron_rotation"
                 )
-            }
-            SettingsGroupLabel("Proxy (HTTP / SOCKS)")
-            SettingsGroupCard {
-                ProxySettingsCard(
-                    settings = proxySettings,
-                    busy = proxySettingsBusy,
-                    routeHealth = flags.routeHealth,
-                    onSettingsChange = onProxySettingsChange,
-                    embeddedInGroup = true
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { advancedExpanded = !advancedExpanded }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AnimatedDualStateIcon(
+                        icon = YonsoundIcons.Dual.AudioControls,
+                        active = advancedExpanded || proxySettings.enabled,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = strings.t("Proxy, Cadangan & Diagnostik", "Proxy, Backup & Diagnostics"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = strings.t(
+                                "Pengaturan rute jaringan & statistik YonSound Stream",
+                                "Network routing & YonSound Stream diagnostics"
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = YonsoundIcons.ChevronDown,
+                        contentDescription = if (advancedExpanded) {
+                            strings.t("Tutup lanjutan", "Collapse advanced")
+                        } else {
+                            strings.t("Buka lanjutan", "Expand advanced")
+                        },
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(chevronRotation)
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = advancedExpanded,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = YonsoundMotion.EmphasizedDecelerate)),
+                    exit = fadeOut(tween(130)) + shrinkVertically(tween(180))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsInsetDivider()
+                        StreamingStatusCard(
+                            routeHealth = flags.routeHealth,
+                            metrics = streamingMetrics,
+                            sourceHealth = streamSourceHealth,
+                            settings = streamingSettings,
+                            onRefreshRoutes = onRefreshStreamingRoutes,
+                            onUpdateSettings = onUpdateStreamingSettings,
+                            onBuildDiagnosticsText = onBuildDiagnosticsText,
+                            isRefreshingRoutes = isRefreshingRoutes,
+                            embeddedInGroup = true
+                        )
+                        SettingsInsetDivider()
+                        ProxySettingsCard(
+                            settings = proxySettings,
+                            busy = proxySettingsBusy,
+                            routeHealth = flags.routeHealth,
+                            onSettingsChange = onProxySettingsChange,
+                            embeddedInGroup = true
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(20.dp + LocalBottomDockInset.current))
