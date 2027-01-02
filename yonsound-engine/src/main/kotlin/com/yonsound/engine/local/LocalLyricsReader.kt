@@ -261,10 +261,12 @@ internal object LocalLyricsReader {
                         if (childSize < 16 || childPos + childSize > boxEnd) break
                         val childType = String(buf, childPos + 4, 4, Charsets.ISO_8859_1)
                         if (childType == "data") {
+                            val dataType = readIntBE(buf, childPos + 8)
+                            val charset = if (dataType == 2) Charsets.UTF_16BE else Charsets.UTF_8
                             val textStart = childPos + 16
                             val textLen = (childPos + childSize) - textStart
                             if (textLen > 0) {
-                                return String(buf, textStart, textLen, Charsets.UTF_8)
+                                return String(buf, textStart, textLen, charset)
                                     .trim()
                                     .takeIf { it.isNotEmpty() }
                             }

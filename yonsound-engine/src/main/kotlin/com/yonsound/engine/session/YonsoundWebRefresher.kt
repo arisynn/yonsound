@@ -55,12 +55,22 @@ internal class YonsoundWebRefresher(
             val web = WebView(appContext)
             active = ActiveRefresh(web, ticket)
             web.settings.allowFileAccess = false
+            web.settings.allowContentAccess = false
+            web.settings.setSupportMultipleWindows(false)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                web.settings.safeBrowsingEnabled = true
+            }
             web.settings.javaScriptEnabled = true
             web.settings.domStorageEnabled = true
             sanitizeWebViewUserAgent(web.settings.userAgentString)?.let { realDeviceUa ->
                 web.settings.userAgentString = realDeviceUa
             }
             web.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: android.webkit.WebResourceRequest
+                ): Boolean = !isAllowedGoogleAuthUrl(request.url)
+
                 override fun onPageFinished(view: WebView, url: String) {
                     val page = Uri.parse(url)
                     if (active?.web !== view || page.scheme != "https" || page.host != "music.youtube.com") return

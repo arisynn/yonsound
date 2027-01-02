@@ -268,18 +268,20 @@ internal fun VinylTurntableHero(
     var syncedTrackId by remember { mutableStateOf(track.id) }
     val latestProgress by rememberUpdatedState(progress)
     val latestCueState by rememberUpdatedState(armCueState)
-    val latestArmLift by rememberUpdatedState(armLiftAnim.value)
 
-    var recordRotation by remember { mutableFloatStateOf(0f) }
-    var angularVelocity by remember { mutableFloatStateOf(0f) }
-    val motorActive = isPlaying || isBuffering || angularVelocity > 0.35f
+    val recordRotationState = remember { mutableFloatStateOf(0f) }
+    val angularVelocityRef = remember { FloatArray(1) }
+    var motorCoasting by remember { mutableStateOf(false) }
+    val motorActive = isPlaying || isBuffering || motorCoasting
 
     LaunchedEffect(motorActive, animate) {
         if (!animate) {
-            angularVelocity = 0f
+            angularVelocityRef[0] = 0f
+            motorCoasting = false
             return@LaunchedEffect
         }
         if (!motorActive) return@LaunchedEffect
+        motorCoasting = true
         var lastFrame = 0L
         while (true) {
             val shouldStop = withFrameNanos { frame ->
@@ -288,24 +290,29 @@ internal fun VinylTurntableHero(
                     // A 33⅓ RPM LP rotates 200 deg/sec scaled by playbackSpeed.
                     // Motor spools up smoothly as the stylus approaches touchdown and locks at 100% on contact!
                     val targetVel = when {
-                        latestIsPlaying && (latestCueState == 1 || latestArmLift < 0.25f) -> 200f * latestSpeed
+                        latestIsPlaying && (latestCueState == 1 || armLiftAnim.value < 0.25f) -> 200f * latestSpeed
                         latestIsPlaying -> 125f * latestSpeed
                         latestIsBuffering -> 36f
                         else -> 0f
                     }
                     // Snappy direct-drive spin-up torque (~0.17s tau) & weighty platter coast-down (~0.34s tau)
-                    val tau = if (targetVel > angularVelocity) 0.17f else 0.34f
+                    var vel = angularVelocityRef[0]
+                    val tau = if (targetVel > vel) 0.17f else 0.34f
                     val alpha = 1f - exp(-dt / tau)
-                    angularVelocity += (targetVel - angularVelocity) * alpha
-                    if (!latestIsPlaying && !latestIsBuffering && angularVelocity < 0.35f) {
-                        angularVelocity = 0f
+                    vel += (targetVel - vel) * alpha
+                    if (!latestIsPlaying && !latestIsBuffering && vel < 0.35f) {
+                        vel = 0f
                     }
-                    recordRotation = (recordRotation + angularVelocity * dt) % 360f
+                    angularVelocityRef[0] = vel
+                    recordRotationState.floatValue = (recordRotationState.floatValue + vel * dt) % 360f
                 }
                 lastFrame = frame
-                !latestIsPlaying && !latestIsBuffering && angularVelocity <= 0.35f
+                !latestIsPlaying && !latestIsBuffering && angularVelocityRef[0] <= 0.35f
             }
-            if (shouldStop) break
+            if (shouldStop) {
+                motorCoasting = false
+                break
+            }
         }
     }
 
@@ -437,9 +444,6 @@ internal fun VinylTurntableHero(
             }
         }
     }
-
-    val armAngle = armAngleAnim.value
-    val armLift = armLiftAnim.value
 
     // Horizontal swipe on platter for quick Next/Prev with spring follow-through
     val swipeDragX = remember { Animatable(0f) }
@@ -621,7 +625,7 @@ internal fun VinylTurntableHero(
                     contentDescription = null,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { rotationZ = recordRotation },
+                        .graphicsLayer { rotationZ = recordRotationState.floatValue },
                     contentScale = ContentScale.FillBounds
                 )
 
@@ -671,7 +675,7 @@ internal fun VinylTurntableHero(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            rotationZ = recordRotation
+                            rotationZ = recordRotationState.floatValue
                             alpha = (activeLight * 0.92f).coerceIn(0f, 1f)
                         }
                         .drawWithCache {
@@ -715,7 +719,6 @@ internal fun VinylTurntableHero(
                 // LAYER 1C: Physically Layered Anisotropic Bowtie Specular + Directional Lamp Falloff
                 // Combines a broad diffuse brushed halo, tight cylindrical micro-groove specular peaks (brighter toward
                 // the ~10:30 studio lamp, softer on the opposite side), subtle optical diffraction fringes, and warm-dimmer bloom!
-                val shimmerPhase = sin(Math.toRadians((recordRotation * 2.0))).toFloat()
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -797,6 +800,8 @@ internal fun VinylTurntableHero(
                             val grooveStroke = Stroke(width = grooveBandWidth * 0.96f)
                             val sharpStroke = Stroke(width = grooveBandWidth * 0.90f)
                             onDrawBehind {
+                                // Read recordRotationState strictly in the Draw phase so playback never triggers recomposition.
+                                val shimmerPhase = sin(Math.toRadians(recordRotationState.floatValue * 2.0)).toFloat()
                                 // Subtle ambient sheen even when paused so vinyl remains dimensional matte black
                                 val ambientHaloAlpha = 0.12f + 0.88f * activeLight
                                 rotate(degrees = -39f + shimmerPhase * 1.4f, pivot = center) {
@@ -877,7 +882,7 @@ internal fun VinylTurntableHero(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                rotationZ = recordRotation
+                                rotationZ = recordRotationState.floatValue
                                 shape = CircleShape
                                 clip = true
                             },
@@ -1012,25 +1017,25 @@ internal fun VinylTurntableHero(
             )
 
             // LAYER 4A: DYNAMIC 3D DROP SHADOW BENEATH TONEARM (shifts further & softer when lifted!)
-            val shadowOffsetX = (3f + 7.5f * armLift).dp
-            val shadowOffsetY = (4f + 9.5f * armLift).dp
-            val shadowAlpha = (0.36f - 0.15f * armLift).coerceIn(0.12f, 0.42f)
             Image(
                 painterResource(R.drawable.vinyl_tonearm),
                 contentDescription = null,
                 colorFilter = ColorFilter.tint(Color.Black),
                 modifier = Modifier
                     .absoluteOffset(
-                        x = disc * PivotX - spriteWidth / 2f + shadowOffsetX,
-                        y = disc * PivotY - spriteHeight * bearingCenter + shadowOffsetY
+                        x = disc * PivotX - spriteWidth / 2f,
+                        y = disc * PivotY - spriteHeight * bearingCenter
                     )
                     .size(width = spriteWidth, height = spriteHeight)
                     .graphicsLayer {
+                        val lift = armLiftAnim.value
+                        translationX = (3f + 7.5f * lift).dp.toPx()
+                        translationY = (4f + 9.5f * lift).dp.toPx()
                         transformOrigin = TransformOrigin(0.5f, bearingCenter)
-                        rotationZ = armAngle
-                        alpha = shadowAlpha * (1f - 0.6f * ambientProgress)
-                        scaleX = 1f + 0.015f * armLift
-                        scaleY = 1f + 0.015f * armLift
+                        rotationZ = armAngleAnim.value
+                        alpha = (0.36f - 0.15f * lift).coerceIn(0.12f, 0.42f) * (1f - 0.6f * ambientProgress)
+                        scaleX = 1f + 0.015f * lift
+                        scaleY = 1f + 0.015f * lift
                     },
                 contentScale = ContentScale.FillBounds
             )
@@ -1043,10 +1048,11 @@ internal fun VinylTurntableHero(
                     .absoluteOffset(x = disc * PivotX - spriteWidth / 2f, y = disc * PivotY - spriteHeight * bearingCenter)
                     .size(width = spriteWidth, height = spriteHeight)
                     .graphicsLayer {
+                        val lift = armLiftAnim.value
                         transformOrigin = TransformOrigin(0.5f, bearingCenter)
-                        rotationZ = armAngle
-                        scaleX = 1f + 0.024f * armLift
-                        scaleY = 1f + 0.024f * armLift
+                        rotationZ = armAngleAnim.value
+                        scaleX = 1f + 0.024f * lift
+                        scaleY = 1f + 0.024f * lift
                     }
                     .clickable(
                         interactionSource = null,

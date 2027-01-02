@@ -40,6 +40,9 @@ object YonsoundSourceBridge {
     internal const val SET_PREFERRED_AUDIO_DEVICE_ACTION = "com.yonsound.engine.SET_PREFERRED_AUDIO_DEVICE"
     internal const val PREFERRED_AUDIO_DEVICE_ID = "preferred_audio_device_id"
     internal const val PREFERRED_AUDIO_DEVICE_APPLIED = "preferred_audio_device_applied"
+    internal const val SET_VOLUME_FACTORS_ACTION = "com.yonsound.engine.SET_VOLUME_FACTORS"
+    internal const val VOLUME_SLEEP_FADE_FACTOR = "sleep_fade_factor"
+    internal const val VOLUME_CROSSFADE_FACTOR = "crossfade_factor"
     internal const val AUDIO_DEVICE_UNSET = -1
     internal const val AUDIO_DEVICE_BUILTIN_SPEAKER = -2
     const val WIDGET_STATE_BROADCAST = "com.yonsound.app.WIDGET_STATE_CHANGED"
@@ -192,7 +195,11 @@ object YonsoundSourceBridge {
         val path = entry.filePath.trim()
         if (path.isEmpty()) return null
         val file = File(path)
-        if (!file.isFile || file.length() <= 0L) return null
+        val onMain = runCatching {
+            val main = android.os.Looper.getMainLooper()
+            main != null && android.os.Looper.myLooper() == main
+        }.getOrDefault(false)
+        if (!onMain && (!file.isFile || file.length() <= 0L)) return null
         return file.toURI().toString()
     }
 
@@ -343,6 +350,8 @@ object YonsoundSourceBridge {
     internal fun setEqCommand() = SessionCommand(SET_EQ_ACTION, Bundle.EMPTY)
 
     internal fun setPreferredAudioDeviceCommand() = SessionCommand(SET_PREFERRED_AUDIO_DEVICE_ACTION, Bundle.EMPTY)
+
+    internal fun setVolumeFactorsCommand() = SessionCommand(SET_VOLUME_FACTORS_ACTION, Bundle.EMPTY)
 
     internal data class ActiveAudioInfo(
         val formatLabel: String? = null,

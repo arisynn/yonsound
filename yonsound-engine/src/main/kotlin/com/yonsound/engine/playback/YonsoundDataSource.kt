@@ -77,6 +77,9 @@ internal class HybridLocalBypassDataSource(
                 } catch (_: IOException) {
                     runCatching { localSource.close() }
                     activeSource = null
+                } catch (_: SecurityException) {
+                    runCatching { localSource.close() }
+                    activeSource = null
                 }
             }
             if (cachedStreamingSource != null && YonsoundAudioCache.isCachingEnabled()) {
@@ -104,6 +107,27 @@ internal class HybridLocalBypassDataSource(
             activeSource?.close()
         } finally {
             activeSource = null
+        }
+    }
+}
+
+internal data class StreamFormatFingerprint(
+    val containerMime: String,
+    val itag: String?,
+    val isSabr: Boolean
+) {
+    companion object {
+        private val itagRegex = Regex("""(?:[?&]|%3F|%26)itag(?:=|%3D)(\d+)""", RegexOption.IGNORE_CASE)
+
+        fun from(stream: ResolvedStream): StreamFormatFingerprint {
+            val container = stream.mimeType.substringBefore(';').trim().lowercase()
+            val itag = stream.sabrDescriptor?.preferredItag?.toString()
+                ?: itagRegex.find(stream.url)?.groupValues?.getOrNull(1)
+            return StreamFormatFingerprint(
+                containerMime = container,
+                itag = itag,
+                isSabr = stream.sabrDescriptor != null
+            )
         }
     }
 }
@@ -141,6 +165,7 @@ internal class YonsoundDataSource(
     private var currentQuality = AudioQuality.HIGH
     private var activeDataSpec: DataSpec? = null
     private var activeStream: ResolvedStream? = null
+    private var activeStreamFingerprint: StreamFormatFingerprint? = null
     private var bytesRead: Long = 0L
     private var remainingExpiredRetries: Int = MAX_EXPIRED_URL_RETRIES
     private val attemptedRawClients = LinkedHashSet<String>()
@@ -171,36 +196,61 @@ internal class YonsoundDataSource(
             currentQuality = YonsoundSourceBridge.getQuality()
             attemptedRawClients.clear()
             YonsoundDiagnostics.clearAttemptedClients()
-            poToken403Encountered = false
         }
+        poToken403Encountered = false
         bytesRead = 0L
         activeDataSpec = dataSpec
         activeStream = null
+        activeStreamFingerprint = null
         sabrProtectionRequired.set(false)
         lastSabrError.set(null)
         remainingExpiredRetries = MAX_EXPIRED_URL_RETRIES
-        return openWithFallback(dataSpec, trackId, currentQuality)
+        return openWithFallback(dataSpec, trackId, currentQuality, expectedFingerprint = null)
     }
 
-    private fun openWithFallback(dataSpec: DataSpec, trackId: String, quality: AudioQuality): Long {
+    private fun openWithFallback(
+        dataSpec: DataSpec,
+        trackId: String,
+        quality: AudioQuality,
+        expectedFingerprint: StreamFormatFingerprint?
+    ): Long {
         if (!YonsoundSourceBridge.isNetworkAvailable()) {
             YonsoundSourceBridge.offlineErrorPending = true
-            throw TerminalStreamException("Device is offline", StreamOfflineException())
+            throw TerminalStreamException(
+                message = "Device is offline",
+                cause = StreamOfflineException(),
+                trackId = trackId,
+                isOffline = true
+            )
         }
+        val deadlineMs = System.currentTimeMillis() + TOTAL_OPEN_DEADLINE_MS
         while (true) {
-            val stream = resolve(trackId, quality)
+            val remainingDeadlineMs = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(1_500L)
+            val stream = resolve(trackId, quality, timeoutMs = minOf(INTERACTIVE_RESOLVE_TIMEOUT_MS, remainingDeadlineMs))
             recordAttempt(stream.sourceClient)
+            val fingerprint = StreamFormatFingerprint.from(stream)
+            if (expectedFingerprint != null && dataSpec.position > 0L && fingerprint != expectedFingerprint) {
+                throw StreamContainerMismatchException(
+                    "Mid-stream recovery switched format from $expectedFingerprint to $fingerprint"
+                )
+            }
             sabrProtectionRequired.set(false)
             lastSabrError.set(null)
             try {
                 val length = openStream(dataSpec, stream, trackId)
                 activeStream = stream
+                activeStreamFingerprint = fingerprint
                 activeDataSpec = dataSpec
                 return length
             } catch (error: IOException) {
                 if (isOfflineNetworkError(error)) {
                     YonsoundSourceBridge.offlineErrorPending = true
-                    throw TerminalStreamException("Device is offline", StreamOfflineException(cause = error))
+                    throw TerminalStreamException(
+                        message = "Device is offline",
+                        cause = StreamOfflineException(cause = error),
+                        trackId = trackId,
+                        isOffline = true
+                    )
                 }
                 val httpStatus = findInvalidResponseCode(error)?.responseCode
                 val isPoToken403 = isPoToken403Signal(httpStatus, bytesRead = 0L)
@@ -210,7 +260,9 @@ internal class YonsoundDataSource(
                     reportPoToken403(stream.sourceClient, bytesRead = 0L)
                 }
                 val isSabrFailure = stream.sabrDescriptor != null
-                if ((isSabrSps3 || isSabrFailure || (httpStatus != null && isRecoverableHttpStatus(httpStatus))) &&
+                val withinDeadline = System.currentTimeMillis() < deadlineMs
+                if (withinDeadline &&
+                    (isSabrSps3 || isSabrFailure || (httpStatus != null && isRecoverableHttpStatus(httpStatus))) &&
                     remainingExpiredRetries > 0
                 ) {
                     remainingExpiredRetries--
@@ -235,7 +287,13 @@ internal class YonsoundDataSource(
                 if (isSabrSps3 || poToken403Encountered) {
                     YonsoundSourceBridge.verificationPending = true
                     YonsoundSourceBridge.verificationReason = reason
-                    throw TerminalStreamException("Verification required ($reason)", error)
+                    throw TerminalStreamException(
+                        message = "Verification required ($reason)",
+                        cause = error,
+                        trackId = trackId,
+                        verificationRequired = true,
+                        verificationReason = reason
+                    )
                 }
                 throw error
             }
@@ -252,26 +310,28 @@ internal class YonsoundDataSource(
                 if (count > 0) bytesRead += count
                 return count
             } catch (error: IOException) {
+                val safeTrackId = currentTrackId
                 if (isOfflineNetworkError(error)) {
                     YonsoundSourceBridge.offlineErrorPending = true
-                    throw TerminalStreamException("Device is offline", StreamOfflineException(cause = error))
+                    throw TerminalStreamException(
+                        message = "Device is offline",
+                        cause = StreamOfflineException(cause = error),
+                        trackId = safeTrackId,
+                        isOffline = true
+                    )
                 }
                 val httpStatus = findInvalidResponseCode(error)?.responseCode
-                val spec = activeDataSpec
-                val failed = activeStream
-                val trackId = currentTrackId
+                val safeSpec = activeDataSpec
+                val safeFailed = activeStream
                 val isPoToken403 = isPoToken403Signal(httpStatus, bytesRead)
                 val isSabrSps3 = error is SabrProtectionRequiredException || sabrProtectionRequired.get()
-                if (isPoToken403 && failed != null) {
+                if (isPoToken403 && safeFailed != null) {
                     poToken403Encountered = true
-                    reportPoToken403(failed.sourceClient, bytesRead)
+                    reportPoToken403(safeFailed.sourceClient, bytesRead)
                 }
-                val canRecover = (isSabrSps3 || (failed?.sabrDescriptor != null) ||
+                val canRecover = (isSabrSps3 || (safeFailed?.sabrDescriptor != null) ||
                     (httpStatus != null && isRecoverableHttpStatus(httpStatus))) &&
                     remainingExpiredRetries > 0
-                val safeSpec = spec
-                val safeFailed = failed
-                val safeTrackId = trackId
                 if (!canRecover || safeSpec == null || safeFailed == null || safeTrackId == null) {
                     val reason = when {
                         isSabrSps3 -> "SABR_SPS_3"
@@ -279,20 +339,26 @@ internal class YonsoundDataSource(
                         httpStatus != null -> "HTTP $httpStatus"
                         else -> error.javaClass.simpleName
                     }
-                    if (trackId != null) {
+                    if (safeTrackId != null) {
                         YonsoundDiagnostics.recordPlaybackDiagnostic(
-                            trackId = trackId,
+                            trackId = safeTrackId,
                             trackTitle = null,
                             reason = reason,
                             httpStatus = httpStatus,
                             attemptedClients = attemptedRawClients.toList(),
-                            activeClient = failed?.sourceClient
+                            activeClient = safeFailed?.sourceClient
                         )
                     }
                     if (isSabrSps3 || poToken403Encountered) {
                         YonsoundSourceBridge.verificationPending = true
                         YonsoundSourceBridge.verificationReason = reason
-                        throw TerminalStreamException("Verification required ($reason)", error)
+                        throw TerminalStreamException(
+                            message = "Verification required ($reason)",
+                            cause = error,
+                            trackId = safeTrackId,
+                            verificationRequired = true,
+                            verificationReason = reason
+                        )
                     }
                     throw error
                 }
@@ -303,6 +369,7 @@ internal class YonsoundDataSource(
                     C.LENGTH_UNSET.toLong()
                 }
                 if (nextLength == 0L) return C.RESULT_END_OF_INPUT
+                val expectedFingerprint = activeStreamFingerprint ?: StreamFormatFingerprint.from(safeFailed)
                 remainingExpiredRetries--
                 closeActiveDelegate()
                 invalidateStream(currentQuality, safeFailed)
@@ -312,7 +379,7 @@ internal class YonsoundDataSource(
                     .build()
                 bytesRead = 0L
                 activeDataSpec = resumedSpec
-                openWithFallback(resumedSpec, safeTrackId, currentQuality)
+                openWithFallback(resumedSpec, safeTrackId, currentQuality, expectedFingerprint = expectedFingerprint)
             }
         }
     }
@@ -324,6 +391,7 @@ internal class YonsoundDataSource(
             activeDelegate = upstream
             activeDataSpec = null
             activeStream = null
+            activeStreamFingerprint = null
             bytesRead = 0L
             sabrProtectionRequired.set(false)
             lastSabrError.set(null)
@@ -442,12 +510,16 @@ internal class YonsoundDataSource(
         }
     }
 
-    private fun resolve(trackId: String, quality: AudioQuality): ResolvedStream {
+    private fun resolve(
+        trackId: String,
+        quality: AudioQuality,
+        timeoutMs: Long = INTERACTIVE_RESOLVE_TIMEOUT_MS
+    ): ResolvedStream {
         YonsoundSourceBridge.notifyResolving(true)
         try {
             // F12: jalankan pada Dispatchers.IO dengan timeout eksplisit agar thread loader Media3 tidak tertahan tanpa batas.
             val stream = runBlocking(Dispatchers.IO) {
-                withTimeout(INTERACTIVE_RESOLVE_TIMEOUT_MS) {
+                withTimeout(timeoutMs) {
                     resolveStream(trackId, quality)
                 }
             }
@@ -460,21 +532,43 @@ internal class YonsoundDataSource(
             throw IOException("Audio stream resolution timed out", error)
         } catch (error: StreamOfflineException) {
             YonsoundSourceBridge.offlineErrorPending = true
-            throw TerminalStreamException("Device is offline", error)
+            throw TerminalStreamException(
+                message = "Device is offline",
+                cause = error,
+                trackId = trackId,
+                isOffline = true
+            )
         } catch (error: StreamSignInRequiredException) {
             YonsoundSourceBridge.verificationPending = true
             YonsoundSourceBridge.verificationReason = "LOGIN_REQUIRED"
-            throw TerminalStreamException("Source requires verification", error)
+            throw TerminalStreamException(
+                message = "Source requires verification",
+                cause = error,
+                trackId = trackId,
+                verificationRequired = true,
+                verificationReason = "LOGIN_REQUIRED"
+            )
         } catch (error: StreamRateLimitedException) {
             YonsoundSourceBridge.verificationPending = true
             YonsoundSourceBridge.verificationReason = "HTTP_429"
-            throw TerminalStreamException("Source is rate limited", error)
+            throw TerminalStreamException(
+                message = "Source is rate limited",
+                cause = error,
+                trackId = trackId,
+                verificationRequired = true,
+                verificationReason = "HTTP_429"
+            )
         } catch (error: StreamUnavailableException) {
-            throw TerminalStreamException("Track unavailable", error)
+            throw TerminalStreamException("Track unavailable", error, trackId = trackId)
         } catch (error: Exception) {
             if (isOfflineNetworkError(error)) {
                 YonsoundSourceBridge.offlineErrorPending = true
-                throw TerminalStreamException("Device is offline", StreamOfflineException(cause = error))
+                throw TerminalStreamException(
+                    message = "Device is offline",
+                    cause = StreamOfflineException(cause = error),
+                    trackId = trackId,
+                    isOffline = true
+                )
             }
             throw IOException("Could not resolve audio stream", error)
         } finally {
@@ -495,6 +589,7 @@ internal class YonsoundDataSource(
 
     internal companion object {
         const val INTERACTIVE_RESOLVE_TIMEOUT_MS = 15_000L
+        const val TOTAL_OPEN_DEADLINE_MS = 25_000L
         const val MAX_EXPIRED_URL_RETRIES = 2
         const val MAX_ATTEMPTED_CLIENTS = 12
         const val PO_TOKEN_MIDSTREAM_CUTOFF_MAX_BYTES = 2L * 1024L * 1024L
@@ -509,13 +604,24 @@ internal class YonsoundDataSource(
 
 internal class SabrProtectionRequiredException(message: String) : IOException(message)
 
-internal class TerminalStreamException(message: String, cause: Throwable? = null) : IOException(message, cause)
+internal class StreamContainerMismatchException(message: String) : IOException(message)
+
+internal class TerminalStreamException(
+    message: String,
+    cause: Throwable? = null,
+    val trackId: String? = null,
+    val isOffline: Boolean = false,
+    val verificationRequired: Boolean = false,
+    val verificationReason: String? = null
+) : IOException(message, cause)
 
 @OptIn(UnstableApi::class)
 internal class YonsoundLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(2) {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
-        if (loadErrorInfo.errorCount > 2 || error is TerminalStreamException) return C.TIME_UNSET
+        if (loadErrorInfo.errorCount > 2 || error is TerminalStreamException || error is StreamContainerMismatchException) {
+            return C.TIME_UNSET
+        }
         if (error is HttpDataSource.InvalidResponseCodeException &&
             error.responseCode in 400..499 && error.responseCode != 408
         ) return C.TIME_UNSET

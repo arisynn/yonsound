@@ -200,6 +200,14 @@ internal class OfflineDownloadManager(
                 currentCoroutineContext().ensureActive()
 
                 val resolvedUrl = stream.url.trim()
+                if (stream.sabrDescriptor != null || resolvedUrl.isEmpty()) {
+                    invalidateStream(quality, stream)
+                    if (attempt < 2) {
+                        attempt++
+                        continue
+                    }
+                    throw IOException("Stream SABR-only tidak didukung untuk unduhan offline langsung")
+                }
                 if (resolvedUrl.startsWith("file://") || resolvedUrl.startsWith("content://")) {
                     throw IOException("Sumber audio bukan stream jaringan")
                 }

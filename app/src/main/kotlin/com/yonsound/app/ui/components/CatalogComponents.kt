@@ -231,6 +231,7 @@ import com.yonsound.app.ui.player.AnimatedEqualizerBars
 import com.yonsound.app.ui.theme.LocalYonsoundStrings
 import com.yonsound.app.ui.theme.PastelClickableSurface
 import com.yonsound.app.ui.theme.PressableDualStateIcon
+import com.yonsound.app.ui.theme.BackdropSoftBlurTransformation
 import com.yonsound.app.ui.theme.SmartCenterSquareTransformation
 import com.yonsound.app.ui.theme.YonsoundIcons
 import com.yonsound.app.ui.theme.liquidGlass
@@ -559,7 +560,8 @@ internal fun TrackArtwork(
     modifier: Modifier,
     cornerRadius: Dp,
     smartCenterSquare: Boolean = true,
-    decodeSizePx: Int = 0
+    decodeSizePx: Int = 0,
+    backdropBlur: Boolean = false
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     if (decodeSizePx > 0) {
@@ -573,7 +575,8 @@ internal fun TrackArtwork(
                 url = url,
                 contentDescription = contentDescription,
                 smartCenterSquare = smartCenterSquare,
-                effectiveDecodePx = decodeSizePx
+                effectiveDecodePx = decodeSizePx,
+                backdropBlur = backdropBlur
             )
         }
     } else {
@@ -598,7 +601,8 @@ internal fun TrackArtwork(
                 url = url,
                 contentDescription = contentDescription,
                 smartCenterSquare = smartCenterSquare,
-                effectiveDecodePx = effectiveDecodePx
+                effectiveDecodePx = effectiveDecodePx,
+                backdropBlur = backdropBlur
             )
         }
     }
@@ -609,7 +613,8 @@ private fun TrackArtworkImage(
     url: String?,
     contentDescription: String?,
     smartCenterSquare: Boolean,
-    effectiveDecodePx: Int
+    effectiveDecodePx: Int,
+    backdropBlur: Boolean = false
 ) {
     val context = LocalContext.current
     val artworkUrlPx = when {
@@ -626,15 +631,19 @@ private fun TrackArtworkImage(
     )
     val isLocalUri = sizedUrl != null && (sizedUrl.startsWith("content://") || sizedUrl.startsWith("file://") || sizedUrl.startsWith("/"))
     val useSmartCrop = smartCenterSquare && !(isLocalUri && effectiveDecodePx <= 192)
-    val request = remember(sizedUrl, useSmartCrop, effectiveDecodePx) {
+    val request = remember(sizedUrl, useSmartCrop, effectiveDecodePx, backdropBlur) {
         ImageRequest.Builder(context)
             .data(sizedUrl)
             .size(effectiveDecodePx, effectiveDecodePx)
             .crossfade(if (effectiveDecodePx <= 192) 120 else 220)
             .apply {
-                if (useSmartCrop) {
+                val transforms = buildList {
+                    if (useSmartCrop) add(SmartCenterSquareTransformation)
+                    if (backdropBlur) add(BackdropSoftBlurTransformation)
+                }
+                if (transforms.isNotEmpty()) {
                     allowHardware(false)
-                    transformations(SmartCenterSquareTransformation)
+                    transformations(transforms)
                 }
             }
             .build()

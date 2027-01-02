@@ -50,6 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.yonsound.app.state.AlbumCatalogState
 import com.yonsound.app.state.ArtistCatalogState
 import com.yonsound.app.ui.components.ExpandingPlaylistAddDockCard
@@ -276,7 +278,15 @@ internal fun YonsoundBottomDockBar(
     onNext: () -> Unit
 ) {
     if (hasTrack || !sideNavigation || addModeContext.isActive) {
-        val playback by playbackFlow.collectAsStateWithLifecycle()
+        val coarsePlaybackFlow = remember(playbackFlow) {
+            playbackFlow
+                .map { it.copy(positionMs = 0L, bufferedPositionMs = 0L) }
+                .distinctUntilChanged()
+        }
+        val initialCoarsePlayback = remember(playbackFlow) { snapshotCoarsePlayback(playbackFlow) }
+        val playback by coarsePlaybackFlow.collectAsStateWithLifecycle(
+            initialValue = initialCoarsePlayback
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -297,6 +307,7 @@ internal fun YonsoundBottomDockBar(
             }
             MorphingYonsoundBottomDock(
                 playback = playback,
+                playbackFlow = playbackFlow,
                 isResolving = isResolvingStream,
                 hasTrack = hasTrack,
                 isLiked = isCurrentTrackLiked,
@@ -315,3 +326,6 @@ internal fun YonsoundBottomDockBar(
         }
     }
 }
+
+internal fun snapshotCoarsePlayback(flow: StateFlow<PlaybackState>): PlaybackState =
+    flow.value.copy(positionMs = 0L, bufferedPositionMs = 0L)

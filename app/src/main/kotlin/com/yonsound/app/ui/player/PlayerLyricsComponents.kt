@@ -499,7 +499,10 @@ internal fun SeamlessLyricsPanel(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (lyrics.lines.isEmpty()) {
-                            itemsIndexed(rawLines) { index, rawLine ->
+                            itemsIndexed(
+                                items = rawLines,
+                                key = { index, _ -> "${trackId}_raw_$index" }
+                            ) { index, rawLine ->
                                 if (rawLine.isBlank()) {
                                     Spacer(Modifier.height(6.dp))
                                 } else {
@@ -531,7 +534,10 @@ internal fun SeamlessLyricsPanel(
                                 }
                             }
                         } else {
-                            itemsIndexed(lyrics.lines) { index, line ->
+                            itemsIndexed(
+                                items = lyrics.lines,
+                                key = { index, line -> "${trackId}_${line.startsAtMs}_$index" }
+                            ) { index, line ->
                                 val selected = index == active
                                 val lineColor by animateColorAsState(
                                     targetValue = when {

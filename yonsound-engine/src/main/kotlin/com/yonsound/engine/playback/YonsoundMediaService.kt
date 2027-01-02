@@ -61,6 +61,15 @@ class YonsoundMediaService : MediaSessionService() {
     private var userManuallyPaused: Boolean = true
     private var internalFocusActionInFlight: Boolean = false
     private var hasPlacedWidgets: Boolean = false
+    private var focusGrantedForPendingPlay: Boolean = false
+    private var lastWidgetCheckAtMs: Long = 0L
+
+    private fun refreshPlacedWidgetsIfStale() {
+        val now = System.currentTimeMillis()
+        if (now - lastWidgetCheckAtMs < WIDGET_CHECK_MIN_INTERVAL_MS) return
+        lastWidgetCheckAtMs = now
+        hasPlacedWidgets = checkHasPlacedWidgets()
+    }
     private val widgetLyricTickRunnable = object : Runnable {
         override fun run() {
             val player = exoPlayer ?: mediaSession?.player ?: return
@@ -209,26 +218,37 @@ class YonsoundMediaService : MediaSessionService() {
         audioFocusController = focusController
 
         lastCustomLayoutSignature = currentCustomLayoutSignature(player)
+        val callbackHandler = MediaSessionCallbackHandler(
+            player = player,
+            onApplyEq = audioEffects::applyEqualizerBands,
+            onApplyNormalizeAudio = { enabled -> audioEffects.setNormalizeAudioEnabled(player, enabled) },
+            getNormalizeAudioEnabled = { audioEffects.normalizeAudioEnabled },
+            onApplyPreferredAudioDevice = audioEffects::applyPreferredAudioDevice,
+            getPreferredAudioDeviceId = { audioEffects.preferredAudioDeviceId },
+            onApplyVolumeFactors = { sleepFade, crossfade ->
+                audioEffects.setVolumeFactors(player, sleepFade = sleepFade, crossfade = crossfade)
+            },
+            onMediaButtonPlayIntent = {
+                userManuallyPaused = false
+                val granted = focusController.requestFocusForPlayback()
+                if (granted) {
+                    focusGrantedForPendingPlay = !player.playWhenReady
+                } else {
+                    userManuallyPaused = true
+                    focusGrantedForPendingPlay = false
+                }
+                granted
+            },
+            onMediaButtonPauseIntent = {
+                userManuallyPaused = true
+                focusGrantedForPendingPlay = false
+                focusController.onUserPausedOrStopped()
+            }
+        )
+        forwardingPlayer.onShuffleTailAppended = callbackHandler::appendShuffledTailAtomically
         val sessionBuilder = MediaSession.Builder(this, forwardingPlayer)
             .setBitmapLoader(loader)
-            .setCallback(
-                MediaSessionCallbackHandler(
-                    player = player,
-                    onApplyEq = audioEffects::applyEqualizerBands,
-                    onApplyNormalizeAudio = { enabled -> audioEffects.setNormalizeAudioEnabled(player, enabled) },
-                    getNormalizeAudioEnabled = { audioEffects.normalizeAudioEnabled },
-                    onApplyPreferredAudioDevice = audioEffects::applyPreferredAudioDevice,
-                    getPreferredAudioDeviceId = { audioEffects.preferredAudioDeviceId },
-                    onMediaButtonPlayIntent = {
-                        userManuallyPaused = false
-                        focusController.requestFocusForPlayback()
-                    },
-                    onMediaButtonPauseIntent = {
-                        userManuallyPaused = true
-                        focusController.onUserPausedOrStopped()
-                    }
-                )
-            )
+            .setCallback(callbackHandler)
             .setCustomLayout(MediaSessionCallbackHandler.buildNotificationButtons(player))
         packageManager.getLaunchIntentForPackage(packageName)?.let { intent ->
             sessionBuilder.setSessionActivity(
@@ -261,7 +281,7 @@ class YonsoundMediaService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 updateBackgroundPlaybackFlag(player)
-                hasPlacedWidgets = checkHasPlacedWidgets()
+                refreshPlacedWidgetsIfStale()
                 broadcastWidgetState(player)
                 mainHandler.removeCallbacks(widgetLyricTickRunnable)
                 if (isPlaying && player.currentMediaItem != null && hasPlacedWidgets) {
@@ -273,14 +293,26 @@ class YonsoundMediaService : MediaSessionService() {
                 if (!internalFocusActionInFlight) {
                     if (playWhenReady) {
                         userManuallyPaused = false
-                        if (player.mediaItemCount > 0 && player.playbackState != Player.STATE_ENDED) {
-                            focusController.requestFocusForPlayback()
+                        if (focusGrantedForPendingPlay) {
+                            focusGrantedForPendingPlay = false
+                        } else if (player.mediaItemCount > 0 && player.playbackState != Player.STATE_ENDED) {
+                            val granted = focusController.requestFocusForPlayback()
+                            if (!granted) {
+                                userManuallyPaused = true
+                                internalFocusActionInFlight = true
+                                try {
+                                    player.playWhenReady = false
+                                } finally {
+                                    internalFocusActionInFlight = false
+                                }
+                            }
                         }
                     } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST ||
                         reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ||
                         reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
                     ) {
                         userManuallyPaused = true
+                        focusGrantedForPendingPlay = false
                         focusController.onUserPausedOrStopped()
                     }
                 }
@@ -339,6 +371,7 @@ class YonsoundMediaService : MediaSessionService() {
             }
         }
         hasPlacedWidgets = checkHasPlacedWidgets()
+        lastWidgetCheckAtMs = System.currentTimeMillis()
         broadcastWidgetState(player)
     }
 
@@ -380,20 +413,28 @@ class YonsoundMediaService : MediaSessionService() {
 
     fun handleWidgetCommand(action: String) {
         mainHandler.post {
+            hasPlacedWidgets = true
+            lastWidgetCheckAtMs = System.currentTimeMillis()
             val player = exoPlayer ?: mediaSession?.player ?: return@post
             when (action) {
                 YonsoundSourceBridge.WIDGET_ACTION_PLAY_PAUSE -> {
-                    if (player.isPlaying) {
+                    if (player.playWhenReady) {
                         userManuallyPaused = true
+                        focusGrantedForPendingPlay = false
                         audioFocusController?.onUserPausedOrStopped()
                         player.pause()
-                    } else {
+                    } else if (player.mediaItemCount > 0) {
                         userManuallyPaused = false
-                        if (player.mediaItemCount > 0 && player.playbackState == Player.STATE_IDLE) {
-                            player.prepare()
-                        }
-                        if (audioFocusController?.requestFocusForPlayback() != false) {
+                        val granted = audioFocusController?.requestFocusForPlayback() != false
+                        if (granted) {
+                            focusGrantedForPendingPlay = true
+                            if (player.playbackState == Player.STATE_IDLE) {
+                                player.prepare()
+                            }
                             player.play()
+                        } else {
+                            userManuallyPaused = true
+                            focusGrantedForPendingPlay = false
                         }
                     }
                     broadcastWidgetState(player)
@@ -554,6 +595,7 @@ class YonsoundMediaService : MediaSessionService() {
 
     companion object {
         const val PLAYBACK_NOTIFICATION_CHANNEL_ID = "yonsound_playback_channel"
+        private const val WIDGET_CHECK_MIN_INTERVAL_MS = 60_000L
 
         @Volatile
         var activeInstance: YonsoundMediaService? = null

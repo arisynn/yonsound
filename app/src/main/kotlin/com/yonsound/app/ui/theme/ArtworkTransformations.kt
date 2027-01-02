@@ -134,7 +134,7 @@ internal fun computeSmartCenterSquareCrop(
  * a crisp centered 1:1 square bitmap so covers fit vinyl labels & cards seamlessly.
  */
 internal object SmartCenterSquareTransformation : Transformation {
-    override val cacheKey: String = "yonsound_smart_center_square_v1"
+    override val cacheKey: String = "yonsound_smart_center_square_v2"
 
     override suspend fun transform(input: Bitmap, size: Size): Bitmap {
         val readable = if (input.config == Bitmap.Config.HARDWARE) {
@@ -143,11 +143,16 @@ internal object SmartCenterSquareTransformation : Transformation {
             input
         }
         return try {
-            val bounds = computeSmartCenterSquareCrop(readable.width, readable.height) { x, y ->
-                readable.getPixel(x, y)
+            val w = readable.width
+            val h = readable.height
+            if (w <= 0 || h <= 0) return input
+            val pixels = IntArray(w * h)
+            readable.getPixels(pixels, 0, w, 0, 0, w, h)
+            val bounds = computeSmartCenterSquareCrop(w, h) { x, y ->
+                pixels[y * w + x]
             }
             if (bounds.left == 0 && bounds.top == 0 &&
-                bounds.right == readable.width && bounds.bottom == readable.height
+                bounds.right == w && bounds.bottom == h
             ) {
                 if (readable !== input) readable else input
             } else {
@@ -155,6 +160,101 @@ internal object SmartCenterSquareTransformation : Transformation {
             }
         } catch (_: Throwable) {
             input
+        }
+    }
+}
+
+/**
+ * Coil Transformation that pre-blurs a small backdrop cover once off the main thread using a
+ * fast 2-pass separable box blur, eliminating expensive per-frame GPU `.blur(48.dp)` overdraw
+ * on full-screen player backdrops.
+ */
+internal object BackdropSoftBlurTransformation : Transformation {
+    override val cacheKey: String = "yonsound_backdrop_soft_blur_v1"
+
+    override suspend fun transform(input: Bitmap, size: Size): Bitmap {
+        val src = if (input.config == Bitmap.Config.HARDWARE) {
+            input.copy(Bitmap.Config.ARGB_8888, false) ?: return input
+        } else {
+            input
+        }
+        val targetSide = 64
+        val scaled = if (src.width > targetSide || src.height > targetSide) {
+            Bitmap.createScaledBitmap(src, targetSide, targetSide, true)
+        } else {
+            src.copy(Bitmap.Config.ARGB_8888, true) ?: return input
+        }
+        return try {
+            val w = scaled.width
+            val h = scaled.height
+            if (w <= 2 || h <= 2) return scaled
+            val pixels = IntArray(w * h)
+            val scratch = IntArray(w * h)
+            scaled.getPixels(pixels, 0, w, 0, 0, w, h)
+            // 2-pass separable box blur (radius 6 on 64px bitmap ~= smooth ~48dp ambient veil)
+            repeat(2) {
+                boxBlurHorizontal(pixels, scratch, w, h, radius = 6)
+                boxBlurVertical(scratch, pixels, w, h, radius = 6)
+            }
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            out.setPixels(pixels, 0, w, 0, 0, w, h)
+            out
+        } catch (_: Throwable) {
+            scaled
+        } finally {
+            if (scaled !== src && scaled !== input) {
+                scaled.recycle()
+            }
+            if (src !== input) {
+                src.recycle()
+            }
+        }
+    }
+
+    private fun boxBlurHorizontal(src: IntArray, dst: IntArray, w: Int, h: Int, radius: Int) {
+        val div = radius * 2 + 1
+        for (y in 0 until h) {
+            val row = y * w
+            var rSum = 0
+            var gSum = 0
+            var bSum = 0
+            for (k in -radius..radius) {
+                val px = src[row + k.coerceIn(0, w - 1)]
+                rSum += (px shr 16) and 0xFF
+                gSum += (px shr 8) and 0xFF
+                bSum += px and 0xFF
+            }
+            for (x in 0 until w) {
+                dst[row + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                val removePx = src[row + (x - radius).coerceIn(0, w - 1)]
+                val addPx = src[row + (x + radius + 1).coerceIn(0, w - 1)]
+                rSum += ((addPx shr 16) and 0xFF) - ((removePx shr 16) and 0xFF)
+                gSum += ((addPx shr 8) and 0xFF) - ((removePx shr 8) and 0xFF)
+                bSum += (addPx and 0xFF) - (removePx and 0xFF)
+            }
+        }
+    }
+
+    private fun boxBlurVertical(src: IntArray, dst: IntArray, w: Int, h: Int, radius: Int) {
+        val div = radius * 2 + 1
+        for (x in 0 until w) {
+            var rSum = 0
+            var gSum = 0
+            var bSum = 0
+            for (k in -radius..radius) {
+                val px = src[k.coerceIn(0, h - 1) * w + x]
+                rSum += (px shr 16) and 0xFF
+                gSum += (px shr 8) and 0xFF
+                bSum += px and 0xFF
+            }
+            for (y in 0 until h) {
+                dst[y * w + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                val removePx = src[(y - radius).coerceIn(0, h - 1) * w + x]
+                val addPx = src[(y + radius + 1).coerceIn(0, h - 1) * w + x]
+                rSum += ((addPx shr 16) and 0xFF) - ((removePx shr 16) and 0xFF)
+                gSum += ((addPx shr 8) and 0xFF) - ((removePx shr 8) and 0xFF)
+                bSum += (addPx and 0xFF) - (removePx and 0xFF)
+            }
         }
     }
 }

@@ -48,10 +48,17 @@ internal class PlaybackSessionPersistence(
         onRestoredContext: (playlistContextTracks: List<TrackItem>, preferredStandaloneAutoplay: Boolean?) -> Unit
     ) {
         if (sessionRestored) return
+        if (player.mediaItemCount > 0 || player.playbackState != Player.STATE_IDLE) {
+            sessionRestored = true
+            return
+        }
+        val store = sessionStore ?: run {
+            sessionRestored = true
+            return
+        }
+        val saved = withContext(sessionIo) { store.load() }
         sessionRestored = true
-        if (player.mediaItemCount > 0 || player.playbackState != Player.STATE_IDLE) return
-        val store = sessionStore ?: return
-        val saved = withContext(sessionIo) { store.load() } ?: return
+        if (saved == null) return
         // A new request may have arrived during disk I/O. Never overwrite live playback.
         if (player.mediaItemCount > 0 || player.playbackState != Player.STATE_IDLE) return
         val valid = saved.queue.mapIndexedNotNull { index, track ->
@@ -90,11 +97,17 @@ internal class PlaybackSessionPersistence(
                 isShuffleEnabled = saved.shuffleEnabled
             )
         }
-        player.shuffleModeEnabled = saved.shuffleEnabled
         player.repeatMode = PlaybackMediaMapper.toExoRepeatMode(saved.repeatMode)
         // Prepare in paused/ready state without auto-starting playback
         player.playWhenReady = false
         player.setMediaItems(mediaItems, safeIdx, safePos)
+        val shuffleCmd = androidx.media3.session.SessionCommand(ACTION_TOGGLE_SHUFFLE, android.os.Bundle.EMPTY)
+        if (saved.shuffleEnabled && player.availableSessionCommands.contains(shuffleCmd)) {
+            val args = android.os.Bundle().apply { putBoolean(EXTRA_SHUFFLE_ENABLED, true) }
+            player.sendCustomCommand(shuffleCmd, args)
+        } else {
+            player.shuffleModeEnabled = saved.shuffleEnabled
+        }
         player.prepare()
     }
 

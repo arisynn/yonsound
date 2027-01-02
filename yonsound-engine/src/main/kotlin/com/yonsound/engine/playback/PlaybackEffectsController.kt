@@ -54,11 +54,32 @@ internal class PlaybackEffectsController(
     private var normalizeAudioRequest = 0
     private var audioDeviceRequest = 0
     private var crossfadeVolumeApplied = false
+    private var currentSleepFadeFactor = 1.0f
+    private var currentCrossfadeFactor = 1.0f
+
+    private fun pushVolumeFactors(
+        player: Player,
+        sleepFade: Float? = null,
+        crossfade: Float? = null
+    ) {
+        if (sleepFade != null) currentSleepFadeFactor = sleepFade.coerceIn(0f, 1f)
+        if (crossfade != null) currentCrossfadeFactor = crossfade.coerceIn(0f, 1f)
+        val cmd = YonsoundSourceBridge.setVolumeFactorsCommand()
+        if (player is MediaController && player.isConnected && player.availableSessionCommands.contains(cmd)) {
+            val args = Bundle().apply {
+                if (sleepFade != null) putFloat(YonsoundSourceBridge.VOLUME_SLEEP_FADE_FACTOR, currentSleepFadeFactor)
+                if (crossfade != null) putFloat(YonsoundSourceBridge.VOLUME_CROSSFADE_FACTOR, currentCrossfadeFactor)
+            }
+            player.sendCustomCommand(cmd, args)
+        } else {
+            runCatching { player.volume = (currentSleepFadeFactor * currentCrossfadeFactor).coerceIn(0f, 1f) }
+        }
+    }
 
     private fun restoreSleepFadeVolumeIfNeeded() {
         if (sleepFadeApplied) {
             sleepFadeApplied = false
-            playerCommand { volume = 1.0f }
+            playerCommand { pushVolumeFactors(this, sleepFade = 1.0f) }
         }
     }
 
@@ -100,7 +121,7 @@ internal class PlaybackEffectsController(
                     if (rem <= 0L) break
                     val targetVolume = computeSleepFadeFactor(rem, fadeDuration).coerceAtLeast(0.02f)
                     sleepFadeApplied = true
-                    playerCommand { volume = targetVolume }
+                    playerCommand { pushVolumeFactors(this, sleepFade = targetVolume) }
                     delay(minOf(stepMs, rem))
                 }
             }
@@ -132,7 +153,7 @@ internal class PlaybackEffectsController(
             player.pause()
             if (crossfadeVolumeApplied) {
                 crossfadeVolumeApplied = false
-                player.volume = 1.0f
+                pushVolumeFactors(player, crossfade = 1.0f)
             }
         }
     }
@@ -142,7 +163,7 @@ internal class PlaybackEffectsController(
         flags.update { it.copy(crossfadeSeconds = clamped) }
         if (clamped == 0 && crossfadeVolumeApplied) {
             crossfadeVolumeApplied = false
-            playerCommand { volume = 1.0f }
+            playerCommand { pushVolumeFactors(this, crossfade = 1.0f) }
         }
     }
 
@@ -158,17 +179,17 @@ internal class PlaybackEffectsController(
                         (positionMs.toFloat() / cfMs.coerceAtMost(2_500L).toFloat()).coerceIn(0.15f, 1f)
                     else -> 1f
                 }
-                if (abs(player.volume - targetVol) > 0.02f) {
-                    player.volume = targetVol
+                if (abs(currentCrossfadeFactor - targetVol) > 0.02f || (targetVol == 1f && crossfadeVolumeApplied)) {
+                    pushVolumeFactors(player, crossfade = targetVol)
                     crossfadeVolumeApplied = targetVol < 0.99f
                 }
             } else if (crossfadeVolumeApplied) {
                 crossfadeVolumeApplied = false
-                player.volume = 1f
+                pushVolumeFactors(player, crossfade = 1f)
             }
         } else if (crossfadeVolumeApplied) {
             crossfadeVolumeApplied = false
-            player.volume = 1f
+            pushVolumeFactors(player, crossfade = 1f)
         }
     }
 

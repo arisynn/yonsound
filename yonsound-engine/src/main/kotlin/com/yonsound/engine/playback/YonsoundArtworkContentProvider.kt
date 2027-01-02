@@ -14,7 +14,7 @@ import java.io.FileNotFoundException
 
 internal const val ARTWORK_DISK_CACHE_DIR = "media_artwork"
 internal const val ARTWORK_AUTHORITY_SUFFIX = ".media_artwork"
-internal const val ARTWORK_OPEN_FILE_AWAIT_TIMEOUT_MS = 4_000L
+internal const val ARTWORK_OPEN_FILE_AWAIT_TIMEOUT_MS = 1_500L
 
 private const val STALE_TMP_FILE_AGE_MS = 60_000L
 private val ARTWORK_FILE_NAME_REGEX = Regex("^[0-9a-f]{64}\\.jpg$")

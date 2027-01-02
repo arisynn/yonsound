@@ -127,6 +127,8 @@ internal class MediaServiceAudioEffects(
 
     private var isDucked: Boolean = false
     private var normalizationLinearGain: Float = 1.0f
+    private var sleepFadeFactor: Float = 1.0f
+    private var crossfadeFactor: Float = 1.0f
 
     fun setDucking(player: ExoPlayer?, ducked: Boolean) {
         if (isDucked == ducked) return
@@ -134,8 +136,38 @@ internal class MediaServiceAudioEffects(
         applyEffectiveVolume(player)
     }
 
+    fun setVolumeFactors(
+        player: ExoPlayer?,
+        sleepFade: Float? = null,
+        crossfade: Float? = null
+    ) {
+        var changed = false
+        if (sleepFade != null) {
+            val clamped = sleepFade.coerceIn(0f, 1f)
+            if (clamped != sleepFadeFactor) {
+                sleepFadeFactor = clamped
+                changed = true
+            }
+        }
+        if (crossfade != null) {
+            val clamped = crossfade.coerceIn(0f, 1f)
+            if (clamped != crossfadeFactor) {
+                crossfadeFactor = clamped
+                changed = true
+            }
+        }
+        if (changed) {
+            applyEffectiveVolume(player)
+        }
+    }
+
     private fun applyEffectiveVolume(player: ExoPlayer?) {
-        val target = if (isDucked) (normalizationLinearGain * DUCK_VOLUME_FACTOR).coerceIn(0.1f, 1.0f) else normalizationLinearGain
+        val target = computeEffectiveVolume(
+            normalizationLinearGain = normalizationLinearGain,
+            isDucked = isDucked,
+            sleepFadeFactor = sleepFadeFactor,
+            crossfadeFactor = crossfadeFactor
+        )
         runCatching { player?.volume = target }
     }
 
@@ -289,6 +321,22 @@ internal class MediaServiceAudioEffects(
 
     companion object {
         private const val DUCK_VOLUME_FACTOR = 0.25f
+
+        internal fun computeEffectiveVolume(
+            normalizationLinearGain: Float,
+            isDucked: Boolean,
+            sleepFadeFactor: Float = 1.0f,
+            crossfadeFactor: Float = 1.0f
+        ): Float {
+            val baseGain = normalizationLinearGain.coerceIn(0f, 1f)
+            val duckedBase = if (isDucked) {
+                (baseGain * DUCK_VOLUME_FACTOR).coerceIn(0.1f, 1.0f)
+            } else {
+                baseGain
+            }
+            return (duckedBase * sleepFadeFactor.coerceIn(0f, 1f) * crossfadeFactor.coerceIn(0f, 1f))
+                .coerceIn(0f, 1f)
+        }
         private val replayGainTrackRegex = Regex(
             """(?i)replaygain_track_gain\s*[=:,\]\s]*?(?:values?\s*=\s*\[)?\s*([+-]?\d+(?:\.\d+)?)\s*(?:db)?"""
         )

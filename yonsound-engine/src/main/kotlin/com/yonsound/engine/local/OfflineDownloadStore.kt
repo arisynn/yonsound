@@ -30,6 +30,24 @@ internal class OfflineDownloadStore(
     private val _state = MutableStateFlow(loadAndVerifyFromDisk())
     val state: StateFlow<OfflineDownloadState> = _state.asStateFlow()
 
+    @Volatile
+    private var completedByTrackId: Map<String, OfflineDownloadEntry> = buildCompletedIndex(_state.value)
+
+    private fun buildCompletedIndex(state: OfflineDownloadState): Map<String, OfflineDownloadEntry> {
+        val map = HashMap<String, OfflineDownloadEntry>(state.entries.size)
+        for (entry in state.entries) {
+            if (entry.status == OfflineDownloadStatus.COMPLETED && entry.filePath.isNotBlank()) {
+                map[entry.track.id] = entry
+            }
+        }
+        return map
+    }
+
+    private fun isOnMainThread(): Boolean = runCatching {
+        val main = android.os.Looper.getMainLooper()
+        main != null && android.os.Looper.myLooper() == main
+    }.getOrDefault(false)
+
     @Synchronized
     fun upsertEntry(entry: OfflineDownloadEntry) {
         update(persist = true) { current ->
@@ -115,14 +133,14 @@ internal class OfflineDownloadStore(
         update(persist = true) { it.copy(downloadQuality = quality) }
     }
 
-    @Synchronized
     fun findCompleted(trackId: String): OfflineDownloadEntry? {
-        val entry = _state.value.entries.firstOrNull {
-            it.track.id == trackId && it.status == OfflineDownloadStatus.COMPLETED
-        } ?: return null
+        val entry = completedByTrackId[trackId] ?: return null
+        // Avoid synchronous disk I/O and JSON rewrites on the UI/main thread; disk verification
+        // happens at startup and on IO loader threads.
+        if (isOnMainThread()) return entry
         val file = entry.filePath.takeIf { it.isNotBlank() }?.let(::File)
         if (file == null || !file.isFile || file.length() <= 0L) {
-            // File disappeared from disk; prune stale entry lazily.
+            // File disappeared from disk; prune stale entry off main thread.
             removeEntry(trackId, deleteFile = false)
             return null
         }
@@ -150,6 +168,7 @@ internal class OfflineDownloadStore(
 
     private fun update(persist: Boolean, transform: (OfflineDownloadState) -> OfflineDownloadState) {
         val next = transform(_state.value)
+        completedByTrackId = buildCompletedIndex(next)
         _state.value = next
         if (persist) persistToDisk(next)
     }

@@ -510,6 +510,19 @@ internal class SabrAudioSession(
             }
         }
 
+        // If server rejected the request with SPS 3 and delivered zero audio bytes (even when a
+        // cached/expired PO-Token was attached), throw SabrProtectionException so SabrAudioDataSource
+        // invalidates the stale token instead of ending silently with 0 bytes.
+        if (responseProtectionStatus == StreamProtectionStatus.STATUS_ATTESTATION_REQUIRED &&
+            audioOut.size() == 0 &&
+            redirectUrl == null
+        ) {
+            throw SabrProtectionException(
+                status = responseProtectionStatus,
+                message = "SABR stream rejected PO-Token with zero audio payload (sps=$responseProtectionStatus)"
+            )
+        }
+
         return ParsedUmpResponse(
             audioBytes = audioOut.toByteArray(),
             initSegmentIncluded = initIncluded,

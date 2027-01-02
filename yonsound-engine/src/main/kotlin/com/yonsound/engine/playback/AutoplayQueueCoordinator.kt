@@ -495,6 +495,13 @@ internal class AutoplayQueueCoordinator(
         persistSession(activeController, true)
     }
 
+    fun trimUpcomingAutoplayItemsIfDisabled(player: MediaController) {
+        if (isReleased() || flags.value.autoplayEnabled) return
+        trimUpcomingAutoplayItems(player)
+        invalidateSnapshotTimeline()
+        syncPlaybackSnapshot(player)
+    }
+
     fun setRadioMood(mood: RadioMood, rewindSoundtrackToken: String?) {
         if (isReleased()) return
         val inCollection = flags.value.hasCollectionQueue()

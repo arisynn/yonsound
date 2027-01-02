@@ -148,7 +148,10 @@ internal fun SelectLyricLinesOverlay(
                     contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    itemsIndexed(allLines) { idx, line ->
+                    itemsIndexed(
+                        items = allLines,
+                        key = { idx, line -> "share_${lyrics.hashCode()}_${idx}_${line.hashCode()}" }
+                    ) { idx, line ->
                         val isSel = idx in selectedSet
                         val topRadius by animateDpAsState(
                             targetValue = if (!isSel || idx == minSel) 14.dp else 4.dp,

@@ -30,15 +30,37 @@ class YonsoundLoginActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         webView = WebView(this)
-        setContentView(
-            FrameLayout(this).apply {
-                fitsSystemWindows = true
-                addView(webView)
+        val container = FrameLayout(this).apply {
+            fitsSystemWindows = true
+            setOnApplyWindowInsetsListener { view, insets ->
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    val bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime()
+                    )
+                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    view.setPadding(
+                        insets.systemWindowInsetLeft,
+                        insets.systemWindowInsetTop,
+                        insets.systemWindowInsetRight,
+                        insets.systemWindowInsetBottom
+                    )
+                }
+                insets
             }
-        )
+            addView(webView)
+        }
+        setContentView(container)
+        container.requestApplyInsets()
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.allowFileAccess = false
+        webView.settings.allowContentAccess = false
+        webView.settings.setSupportMultipleWindows(false)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            webView.settings.safeBrowsingEnabled = true
+        }
         sanitizeWebViewUserAgent(webView.settings.userAgentString)?.let { realDeviceUa ->
             webView.settings.userAgentString = realDeviceUa
         }
@@ -46,7 +68,7 @@ class YonsoundLoginActivity : Activity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                request.url.scheme != "https"
+                !isAllowedGoogleAuthUrl(request.url)
 
             override fun onPageFinished(view: WebView, url: String) = captureSession(url)
         }
@@ -88,6 +110,37 @@ class YonsoundLoginActivity : Activity() {
         const val LOGIN_URL =
             "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"
     }
+}
+
+/**
+ * Allowlist for interactive sign-in & silent cookie refresh WebViews: strictly HTTPS on
+ * Google / YouTube domains so compromised redirects cannot hijack the WebView session.
+ */
+internal fun isAllowedGoogleAuthUrl(uri: android.net.Uri?): Boolean {
+    if (uri == null || !uri.scheme.equals("https", ignoreCase = true)) return false
+    return isAllowedGoogleAuthHost(uri.host)
+}
+
+internal fun isAllowedGoogleAuthHost(rawHost: String?): Boolean {
+    val host = rawHost?.trim()?.lowercase()?.trimEnd('.') ?: return false
+    if (host.isEmpty()) return false
+    return host == "youtube.com" ||
+        host.endsWith(".youtube.com") ||
+        host == "google.com" ||
+        host.endsWith(".google.com") ||
+        host == "googleapis.com" ||
+        host.endsWith(".googleapis.com") ||
+        host == "gstatic.com" ||
+        host.endsWith(".gstatic.com") ||
+        host == "googleusercontent.com" ||
+        host.endsWith(".googleusercontent.com") ||
+        host == "googlevideo.com" ||
+        host.endsWith(".googlevideo.com") ||
+        host == "youtube-nocookie.com" ||
+        host.endsWith(".youtube-nocookie.com") ||
+        host == "google.co.id" ||
+        host.endsWith(".google.co.id") ||
+        host.matches(Regex("""^(?:[a-z0-9-]+\.)?google\.[a-z]{2,3}(?:\.[a-z]{2})?$"""))
 }
 
 /**

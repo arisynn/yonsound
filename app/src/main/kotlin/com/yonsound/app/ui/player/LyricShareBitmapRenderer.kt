@@ -251,9 +251,17 @@ internal suspend fun shareLyricCard(
             }
             val bitmap = renderLyricCardBitmap(context, track, lines, swatch, artworkBmp)
             val dir = File(context.cacheDir, "shared_lyrics").apply { mkdirs() }
+            // Prune stale shared lyric cards so cacheDir stays bounded
+            dir.listFiles()
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(4)
+                ?.forEach { runCatching { it.delete() } }
             val outFile = File(dir, "yonsound_lyric_${System.currentTimeMillis()}.png")
-            FileOutputStream(outFile).use { bitmap.compress(Bitmap.CompressFormat.PNG, 95, it) }
-            bitmap.recycle()
+            try {
+                FileOutputStream(outFile).use { bitmap.compress(Bitmap.CompressFormat.PNG, 95, it) }
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
             FileProvider.getUriForFile(context, "${context.packageName}.updates", outFile)
         }.getOrNull()
     }

@@ -83,6 +83,7 @@ internal class YonsoundMediaArtworkLoader(
         override fun sizeOf(key: String, value: Bitmap): Int = 1
     }
     private val inFlightLoads = ConcurrentHashMap<String, SettableFuture<Bitmap>>()
+    private val cachedDiskHashes = ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var activeProtectedHash: String? = null
@@ -105,7 +106,28 @@ internal class YonsoundMediaArtworkLoader(
     init {
         YonsoundArtworkContentProvider.inFlightAwaiter = awaiter
         YonsoundArtworkContentProvider.coldLoadTrigger = coldTrigger
+        runCatching {
+            prefetchExecutor.execute { refreshDiskHashIndex() }
+        }
     }
+
+    private fun refreshDiskHashIndex() {
+        val files = runCatching { diskCacheDir.listFiles() }.getOrNull() ?: return
+        val live = HashSet<String>(files.size)
+        for (file in files) {
+            val name = file.name
+            if (isValidArtworkFileName(name) && file.isFile && file.length() > 0L) {
+                live.add(name.removeSuffix(".jpg"))
+            }
+        }
+        cachedDiskHashes.retainAll(live)
+        cachedDiskHashes.addAll(live)
+    }
+
+    private fun isOnMainThread(): Boolean = runCatching {
+        val main = android.os.Looper.getMainLooper()
+        main != null && android.os.Looper.myLooper() == main
+    }.getOrDefault(false)
 
     fun setActiveProtectedHash(hash: String?) {
         activeProtectedHash = hash
@@ -136,7 +158,11 @@ internal class YonsoundMediaArtworkLoader(
 
     fun isCachedOnDisk(hash: String): Boolean {
         if (!isValidArtworkFileName("$hash.jpg")) return false
-        return File(diskCacheDir, "$hash.jpg").let { it.isFile && it.length() > 0L }
+        if (cachedDiskHashes.contains(hash)) return true
+        if (isOnMainThread()) return false
+        val exists = File(diskCacheDir, "$hash.jpg").let { it.isFile && it.length() > 0L }
+        if (exists) cachedDiskHashes.add(hash)
+        return exists
     }
 
     fun isInFlight(hash: String): Boolean = inFlightLoads.containsKey(hash)
@@ -370,6 +396,7 @@ internal class YonsoundMediaArtworkLoader(
     private fun loadAndCacheBitmap(hash: String, sourceUri: Uri?): Bitmap? {
         val diskFile = File(diskCacheDir, "$hash.jpg")
         if (diskFile.isFile && diskFile.length() > 0L) {
+            cachedDiskHashes.add(hash)
             val diskBytes = runCatching {
                 diskFile.inputStream().use { readBoundedBytes(it, MAX_DOWNLOAD_BYTES) }
             }.getOrNull()
@@ -425,9 +452,16 @@ internal class YonsoundMediaArtworkLoader(
                 runCatching { tmpFile.delete() }
                 throw error
             }
+            val written = target.isFile && target.length() > 0L
+            if (written) {
+                cachedDiskHashes.add(hash)
+            }
             val protected = activeProtectedHash?.let { setOf(it) } ?: emptySet()
             pruneOldestArtworkFiles(diskCacheDir, MAX_DISK_CACHE_FILES, protected)
-            target.isFile && target.length() > 0L
+            if (cachedDiskHashes.size > MAX_DISK_CACHE_FILES) {
+                refreshDiskHashIndex()
+            }
+            written
         }.getOrDefault(false)
     }
 
@@ -537,6 +571,7 @@ internal class YonsoundMediaArtworkLoader(
         prefetchExecutor.shutdownNow()
         inFlightLoads.values.forEach { it.cancel(false) }
         inFlightLoads.clear()
+        cachedDiskHashes.clear()
         hashToSourceUri.clear()
         synchronized(bitmapCache) { bitmapCache.evictAll() }
         synchronized(decodedBytesCache) { decodedBytesCache.evictAll() }

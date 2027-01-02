@@ -208,6 +208,24 @@ internal class YonsoundSessionPlayer(
         super.addListener(wrapper)
     }
 
+    internal var onShuffleTailAppended: ((oldCount: Int) -> Unit)? = null
+
+    override fun addMediaItems(mediaItems: MutableList<MediaItem>) {
+        val oldCount = exoPlayer.mediaItemCount
+        super.addMediaItems(mediaItems)
+        if (exoPlayer.shuffleModeEnabled && oldCount > 0 && mediaItems.isNotEmpty()) {
+            onShuffleTailAppended?.invoke(oldCount)
+        }
+    }
+
+    override fun addMediaItems(index: Int, mediaItems: MutableList<MediaItem>) {
+        val oldCount = exoPlayer.mediaItemCount
+        super.addMediaItems(index, mediaItems)
+        if (exoPlayer.shuffleModeEnabled && index >= oldCount && oldCount > 0 && mediaItems.isNotEmpty()) {
+            onShuffleTailAppended?.invoke(oldCount)
+        }
+    }
+
     override fun removeListener(listener: Player.Listener) {
         val wrapper = wrappedListeners.remove(listener)
         super.removeListener(wrapper ?: listener)

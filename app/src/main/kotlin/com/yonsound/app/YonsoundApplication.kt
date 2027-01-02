@@ -8,11 +8,18 @@ import coil.ImageLoaderFactory
 import coil.annotation.ExperimentalCoilApi
 import coil.disk.DiskCache
 import coil.imageLoader
+import coil.memory.MemoryCache
 import java.io.File
 
 class YonsoundApplication : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
+            .allowRgb565(true)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.15)
+                    .build()
+            }
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, COIL_ART_CACHE_DIR))

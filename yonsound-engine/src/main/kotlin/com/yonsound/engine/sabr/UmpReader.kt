@@ -114,7 +114,7 @@ class UmpReader(
     }
 
     companion object {
-        const val DEFAULT_MAX_PART_SIZE_BYTES: Int = 16 * 1024 * 1024
+        const val DEFAULT_MAX_PART_SIZE_BYTES: Int = 8 * 1024 * 1024
         const val EOF: Long = -1L
 
         private const val MAX_VARINT_1_BYTE: Long = 0x7FL

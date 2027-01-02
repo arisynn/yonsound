@@ -11,6 +11,17 @@ Item prioritas utama dari audit teknis sudah diselesaikan di **`v1.2.1`** (`vers
 
 ---
 
+## Audit Perbaikan `v1.3.0-beta2` (`versionCode = 45` — Diterapkan 2 Jan 2027)
+
+- [x] **P0 — Hilangkan rekomposisi 60–120 Hz di Pemutar Vinyl (`VinylTurntableHero.kt`)**: memindahkan pembacaan `recordRotation`, `angularVelocity`, `armAngleAnim`, dan `armLiftAnim` keluar dari fase komposisi ke `graphicsLayer` / `onDrawBehind` (plus optimasi serupa untuk `miniVinylAngle` di `BottomDock.kt`).
+- [x] **P1 — Audio Focus & Kontrol Media/Widget (`MediaSessionCallbackHandler.kt`, `YonsoundMediaService.kt`)**: mengembalikan `Boolean` pada `onMediaButtonPlayIntent` agar penolakan fokus audio Android 16/17 tidak memicu flicker `prepare()/play()` ganda, mengubah toggle Play/Pause ke `player.playWhenReady` agar bisa menjeda saat buffering, menangani `KEYCODE_HEADSETHOOK` & fokus secara idempoten, dan men-cache `hasPlacedWidgets`.
+- [x] **P1 — Sentralisasi Pengali Volume (`MediaServiceAudioEffects.kt`, `PlaybackEffectsController.kt`)**: menyatukan `normalizationLinearGain * duckFactor * sleepFadeFactor * crossfadeFactor` lewat custom session command `SET_VOLUME_FACTORS` agar ducking notifikasi dan normalisasi volume tidak tertimpa sleep timer atau crossfade.
+- [x] **P1 — Integritas Urutan Shuffle (`YonsoundSessionPlayer.kt`, `MediaSessionCallbackHandler.kt`, `PlaybackSessionPersistence.kt`, `YonsoundPlayback.kt`)**: sinkronisasi `lastShuffleOrder` saat restore, append tail shuffle secara atomik di main thread service (`YonsoundSessionPlayer.addMediaItems`), mempertahankan urutan shuffle saat `performFullReload`/`setAudioQuality`, memindahkan latch `sessionRestored` ke setelah `store.load()`, dan memangkas autoplay basi jika dimatikan sebelum controller terhubung.
+- [x] **P1 — Stabilitas Streaming, SABR, & Unduhan Offline (`YonsoundDataSource.kt`, `SabrAudioSession.kt`, `OfflineDownloadManager.kt`, `OfflineDownloadStore.kt`, `YonsoundMediaArtworkLoader.kt`)**: atribusi error terstruktur pada `TerminalStreamException`, validasi sidik kontainer/itag (`StreamFormatFingerprint`) sebelum resume byte-offset, menangkap `SecurityException` di `HybridLocalBypassDataSource`, invalidasi PO-Token SABR saat `sps == 3` menghasilkan 0 byte, menolak stream SABR-only di unduhan offline, indeks memori tanpa I/O disk sinkron di main thread (`OfflineDownloadStore`, `YonsoundMediaArtworkLoader`), serta timeout Binder artwork 1,5 detik (`YonsoundArtworkContentProvider`).
+- [x] **P1 & P2 — Performa UI, Widget, Keamanan WebView & Parser Lokal**: cache `RenderEffect` terkuantisasi di `yonsoundBackdropBlur`, pre-blur Coil di `VinylBackdropRefractionLayer` (tanpa overdraw `.blur(48.dp)`), isolasi tick `positionMs` 500ms di `BottomDockCoordinator`/`BottomDock` dan `AppOverlaysAndDialogs`, cache bitmap idle + backdrop `RGB_565` `240×120` di `YonsoundWidgetProvider`, hardening `WebSettings` + allowlist host HTTPS Google/YouTube + inset sistem API 36 di `YonsoundLoginActivity`/`YonsoundWebRefresher`, cap Coil MemoryCache 15% + RGB_565, `getPixels` massal di `SmartCenterSquareTransformation`, `try/finally` recycle + pruning `shared_lyrics`, kunci stabil `LazyColumn` lirik, target sentuh 48dp + TalkBack di `BottomDock`, dukungan footer ID3v2.4 di `FlacMetadataReader`, dan `UTF-16BE` di `LocalLyricsReader`.
+
+---
+
 ## Rencana Desain Pemutar Baru — Editorial Dial Player (Dicatat 2 Jan 2027 — Belum Dikerjakan)
 
 Referensi visual tersimpan di: [`docs/design/player-editorial-dial-concept.jpg`](docs/design/player-editorial-dial-concept.jpg)

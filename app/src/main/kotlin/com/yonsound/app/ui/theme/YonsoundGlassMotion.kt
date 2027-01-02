@@ -435,8 +435,16 @@ internal fun Modifier.yonsoundBackdropBlur(enabled: Boolean, radiusDp: Dp = 12.d
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@composed this
     val density = LocalDensity.current
     val animEnabled = remember { areSystemAnimatorsEnabled() }
-    val blurPx by animateFloatAsState(
-        targetValue = if (enabled) with(density) { radiusDp.toPx() } else 0f,
+    val maxBlurPx = with(density) { radiusDp.toPx() }.coerceAtLeast(1f)
+    val cachedEffects = remember(maxBlurPx) {
+        val radii = floatArrayOf(maxBlurPx * 0.35f, maxBlurPx * 0.70f, maxBlurPx)
+        Array(radii.size) { idx ->
+            val r = radii[idx].coerceAtLeast(1f)
+            RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP).asComposeRenderEffect()
+        }
+    }
+    val blurFraction by animateFloatAsState(
+        targetValue = if (enabled) 1f else 0f,
         animationSpec = if (animEnabled) {
             tween(if (enabled) 240 else 180, easing = YonsoundMotion.EmphasizedDecelerate)
         } else {
@@ -445,10 +453,11 @@ internal fun Modifier.yonsoundBackdropBlur(enabled: Boolean, radiusDp: Dp = 12.d
         label = "pastel_backdrop_blur"
     )
     this.graphicsLayer {
-        renderEffect = if (blurPx > 0.5f) {
-            RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP).asComposeRenderEffect()
-        } else {
-            null
+        renderEffect = when {
+            blurFraction <= 0.08f -> null
+            blurFraction < 0.45f -> cachedEffects[0]
+            blurFraction < 0.80f -> cachedEffects[1]
+            else -> cachedEffects[2]
         }
     }
 }

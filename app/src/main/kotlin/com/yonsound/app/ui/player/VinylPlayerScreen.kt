@@ -1069,10 +1069,11 @@ private fun VinylBackdropRefractionLayer(
                     contentDescription = null,
                     modifier = Modifier
                         .fillMaxSize()
-                        .scale(1.34f)
-                        .blur(48.dp),
+                        .scale(1.24f),
                     cornerRadius = 0.dp,
-                    decodeSizePx = 180
+                    smartCenterSquare = false,
+                    decodeSizePx = 128,
+                    backdropBlur = true
                 )
             }
             Box(

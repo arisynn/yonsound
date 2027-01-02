@@ -220,6 +220,7 @@ internal class YonsoundPlayback(
                     toMediaItem = { track, origin -> track.toMediaItem(queueOrigin = origin) },
                     onRestoredContext = autoplay::restoreContext
                 )
+                autoplay.trimUpcomingAutoplayItemsIfDisabled(connected)
                 updateFromPlayer(connected)
                 effects.readSkipSilence(connected)
                 effects.syncNormalizeAudio(connected, _flags.value.normalizeAudio)
@@ -452,11 +453,16 @@ internal class YonsoundPlayback(
         updateFromPlayer(player)
     }
 
-    private fun MediaController.reanchorShuffleIfEnabled() {
+    private fun MediaController.reanchorShuffleIfEnabled(preserveExisting: Boolean = false) {
         if (!shuffleModeEnabled || mediaItemCount <= 1) return
         val cmd = SessionCommand(ACTION_REANCHOR_SHUFFLE, Bundle.EMPTY)
         if (availableSessionCommands.contains(cmd)) {
-            sendCustomCommand(cmd, Bundle.EMPTY)
+            val args = if (preserveExisting) {
+                Bundle().apply { putBoolean(EXTRA_PRESERVE_SHUFFLE_ORDER, true) }
+            } else {
+                Bundle.EMPTY
+            }
+            sendCustomCommand(cmd, args)
         }
     }
 
@@ -910,7 +916,7 @@ internal class YonsoundPlayback(
                 failedPositionMs = null
                 val items = (0 until mediaItemCount).map { getMediaItemAt(it) }
                 setMediaItems(items, savedIdx, savedPosMs)
-                reanchorShuffleIfEnabled()
+                reanchorShuffleIfEnabled(preserveExisting = true)
                 prepare()
                 playWhenReady = targetPlayWhenReady
                 if (targetPlayWhenReady) play()
@@ -959,7 +965,7 @@ internal class YonsoundPlayback(
             )
         }
         setMediaItems(items, savedIdx, savedPosMs)
-        reanchorShuffleIfEnabled()
+        reanchorShuffleIfEnabled(preserveExisting = true)
         prepare()
         playWhenReady = targetPlayWhenReady
         if (targetPlayWhenReady) play()
@@ -1014,7 +1020,7 @@ internal class YonsoundPlayback(
                 )
             }
             setMediaItems(items, savedIdx, savedPosMs)
-            reanchorShuffleIfEnabled()
+            reanchorShuffleIfEnabled(preserveExisting = true)
             prepare()
             playWhenReady = wasPlayWhenReady
             prefetchUpcomingFromPlayer(this)
@@ -1251,9 +1257,18 @@ internal class YonsoundPlayback(
             val errorPosMs = player.currentPosition.coerceAtLeast(0L)
             failedPositionMs = errorPosMs
             val track = _playbackState.value.currentTrack
-            val isOfflineFailure = YonsoundSourceBridge.offlineErrorPending ||
+            val terminalError = generateSequence(error as Throwable?) { it.cause }
+                .take(8)
+                .filterIsInstance<TerminalStreamException>()
+                .firstOrNull()
+            val matchesCurrentTrack = terminalError == null ||
+                terminalError.trackId == null ||
+                track == null ||
+                terminalError.trackId == track.id
+            val isOfflineFailure = (matchesCurrentTrack && terminalError?.isOffline == true) ||
                 hasOfflineCause(error) ||
-                (_flags.value.isOffline && !YonsoundSourceBridge.isNetworkAvailable())
+                (_flags.value.isOffline && !YonsoundSourceBridge.isNetworkAvailable()) ||
+                (terminalError == null && YonsoundSourceBridge.offlineErrorPending)
             if (isOfflineFailure) {
                 YonsoundSourceBridge.offlineErrorPending = false
                 YonsoundSourceBridge.verificationPending = false
@@ -1279,15 +1294,24 @@ internal class YonsoundPlayback(
                 activeClient = activeClient
             )
             pendingSelectedClient = null
-            if (YonsoundSourceBridge.verificationPending) {
+            val needsVerification = (matchesCurrentTrack && terminalError?.verificationRequired == true) ||
+                (terminalError == null && YonsoundSourceBridge.verificationPending)
+            if (needsVerification) {
+                val reason = terminalError?.verificationReason
+                    ?: YonsoundSourceBridge.verificationReason
+                    ?: "VERIFICATION_REQUIRED"
                 YonsoundSourceBridge.verificationPending = false
-                val reason = YonsoundSourceBridge.verificationReason ?: "VERIFICATION_REQUIRED"
                 YonsoundSourceBridge.verificationReason = null
                 onVerificationRequired(track?.id, track?.title, reason)
                 return
             }
+            // Clear stale cross-track flags if a different track errored cleanly.
+            YonsoundSourceBridge.offlineErrorPending = false
             val recoveryKey = "${track?.id}:${player.currentMediaItem?.queueOccurrence}"
-            if (isParserException(error) && track != null) {
+            val isContainerMismatch = generateSequence(error as Throwable?) { it.cause }
+                .take(8)
+                .any { it is StreamContainerMismatchException }
+            if ((isParserException(error) || isContainerMismatch) && track != null) {
                 YonsoundAudioCache.evictTrack(track.id)
                 if (autoRecoveryAttemptedKey != recoveryKey) {
                     autoRecoveryAttemptedKey = recoveryKey

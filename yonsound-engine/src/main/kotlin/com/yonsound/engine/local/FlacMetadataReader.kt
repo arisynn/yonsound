@@ -42,7 +42,9 @@ internal object FlacMetadataReader {
                     ((id3Rest[3].toInt() and 0x7F) shl 14) or
                     ((id3Rest[4].toInt() and 0x7F) shl 7) or
                     (id3Rest[5].toInt() and 0x7F)
-            if (!skipFully(input, synchsafeSize.toLong())) return null
+            val hasFooter = (id3Rest[1].toInt() and 0x10) != 0
+            val totalSkip = synchsafeSize.toLong() + if (hasFooter) 10L else 0L
+            if (!skipFully(input, totalSkip)) return null
             if (!readFully(input, header, 0, 4)) return null
         }
 

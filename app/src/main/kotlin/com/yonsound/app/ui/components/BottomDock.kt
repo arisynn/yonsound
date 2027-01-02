@@ -79,8 +79,14 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -154,6 +160,7 @@ private fun rememberBlueMistMiniPalette(isDark: Boolean): MiniPlayerPalette {
 @Composable
 internal fun MorphingYonsoundBottomDock(
     playback: PlaybackState,
+    playbackFlow: StateFlow<PlaybackState>? = null,
     isResolving: Boolean,
     hasTrack: Boolean,
     isLiked: Boolean,
@@ -230,9 +237,9 @@ internal fun MorphingYonsoundBottomDock(
     val renderTrack = renderPlayback.currentTrack
 
     val miniExpandedHeight = 54.dp
-    val miniCollapsedHeight = 46.dp
-    val navRowHeight = 46.dp
-    val orbSize = 46.dp
+    val miniCollapsedHeight = 48.dp
+    val navRowHeight = 48.dp
+    val orbSize = 48.dp
     val dockGap = 6.dp
     val pickerExpandedWidth = 170.dp
 
@@ -320,6 +327,7 @@ internal fun MorphingYonsoundBottomDock(
             ) {
                 MorphingMiniPlayerCapsule(
                     playback = renderPlayback,
+                    playbackFlow = playbackFlow,
                     track = renderTrack,
                     isResolving = isResolving,
                     isLiked = isLiked,
@@ -371,7 +379,7 @@ internal fun MorphingYonsoundBottomDock(
                 0.5f to glassPalette.borderColor.copy(alpha = 0.82f),
                 1.0f to glassPalette.borderColor.copy(alpha = 0.50f)
             )
-            val orbShape = RoundedCornerShape(23.dp)
+            val orbShape = RoundedCornerShape(24.dp)
             val rightA11yLabel = if (effectiveCollapsed) {
                 strings.t(
                     "Tab ${currentTab.label(strings)}. Ketuk untuk buka navigasi, tahan atau geser ke kiri untuk pindah tab.",
@@ -387,7 +395,22 @@ internal fun MorphingYonsoundBottomDock(
                     .width(currentRightWidth)
                     .height(navRowHeight)
                     .zIndex(3f)
-                    .semantics { contentDescription = rightA11yLabel }
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = rightA11yLabel
+                        onClick(label = rightA11yLabel) {
+                            if (latestCollapsed) {
+                                if (latestLockCompact) {
+                                    isPickerOpen = !isPickerOpen
+                                } else {
+                                    latestOnExpandDock()
+                                }
+                            } else {
+                                latestOnSelectTab(YonsoundTab.SEARCH)
+                            }
+                            true
+                        }
+                    }
                     .shadow(
                         elevation = 10.dp,
                         shape = orbShape,
@@ -783,8 +806,89 @@ private fun CollapsedThreeTabPickerContent(
 }
 
 @Composable
+private fun MiniPlayerProgressOverlay(
+    playbackFlow: StateFlow<PlaybackState>?,
+    fallbackPlayback: PlaybackState,
+    trackDurationMs: Long,
+    isDarkTheme: Boolean,
+    palette: MiniPlayerPalette
+) {
+    val progressFlow = remember(playbackFlow, trackDurationMs) {
+        playbackFlow?.map { state ->
+            val dur = if (state.durationMs > 0L) state.durationMs else trackDurationMs.coerceAtLeast(0L)
+            if (dur > 0L) (state.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+        }?.distinctUntilChanged()
+    }
+    val initialProgress = remember(fallbackPlayback.positionMs, fallbackPlayback.durationMs, trackDurationMs) {
+        val dur = if (fallbackPlayback.durationMs > 0L) fallbackPlayback.durationMs else trackDurationMs.coerceAtLeast(0L)
+        if (dur > 0L) (fallbackPlayback.positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+    }
+    val targetProgress = if (progressFlow != null) {
+        progressFlow.collectAsStateWithLifecycle(initialValue = initialProgress).value
+    } else {
+        initialProgress
+    }
+    val smoothProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 260),
+        label = "morph_mini_progress"
+    )
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val splitX = (size.width * smoothProgress).coerceIn(0f, size.width)
+        if (isDarkTheme) {
+            if (splitX > 0f) {
+                drawRect(
+                    color = palette.progressTint.copy(alpha = 0.16f),
+                    topLeft = Offset.Zero,
+                    size = Size(splitX, size.height)
+                )
+            }
+            if (splitX < size.width) {
+                drawRect(
+                    color = Color(0xFF0A131E).copy(alpha = 0.30f),
+                    topLeft = Offset(splitX, 0f),
+                    size = Size(size.width - splitX, size.height)
+                )
+            }
+            if (splitX > 2f && splitX < size.width - 2f) {
+                drawLine(
+                    color = palette.progressTint.copy(alpha = 0.34f),
+                    start = Offset(splitX, 0f),
+                    end = Offset(splitX, size.height),
+                    strokeWidth = 1.4f
+                )
+            }
+        } else {
+            if (splitX > 0f) {
+                drawRect(
+                    color = palette.progressTint.copy(alpha = 0.14f),
+                    topLeft = Offset.Zero,
+                    size = Size(splitX, size.height)
+                )
+            }
+            if (splitX < size.width) {
+                drawRect(
+                    color = Color.White.copy(alpha = 0.38f),
+                    topLeft = Offset(splitX, 0f),
+                    size = Size(size.width - splitX, size.height)
+                )
+            }
+            if (splitX > 2f && splitX < size.width - 2f) {
+                drawLine(
+                    color = palette.progressTint.copy(alpha = 0.30f),
+                    start = Offset(splitX, 0f),
+                    end = Offset(splitX, size.height),
+                    strokeWidth = 1.4f
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MorphingMiniPlayerCapsule(
     playback: PlaybackState,
+    playbackFlow: StateFlow<PlaybackState>? = null,
     track: TrackItem,
     isResolving: Boolean,
     isLiked: Boolean,
@@ -814,41 +918,39 @@ private fun MorphingMiniPlayerCapsule(
     val playBtnFgColor = if (isDarkTheme) Color(0xFF0E1722) else Color.White
     val likedHeartColor = if (isDarkTheme) Color(0xFFFF8A9B) else Color(0xFFE04F6A)
 
-    val effectiveDurationMs = if (playback.durationMs > 0L) playback.durationMs else track.durationMs.coerceAtLeast(0L)
-    val targetProgress = if (effectiveDurationMs > 0L) {
-        (playback.positionMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-    val smoothProgress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = tween(durationMillis = 260),
-        label = "morph_mini_progress"
-    )
-
     // Continuous spinning miniature vinyl disc (NEVER resets when morphing between Expanded <-> Collapsed!)
-    var miniVinylAngle by remember { mutableFloatStateOf(0f) }
-    var miniAngularVel by remember { mutableFloatStateOf(0f) }
-    val miniMotorActive = isPlaying || miniAngularVel > 0.4f
+    val miniVinylAngleState = remember { mutableFloatStateOf(0f) }
+    val miniAngularVelRef = remember { FloatArray(1) }
+    var miniCoasting by remember { mutableStateOf(false) }
+    val miniMotorActive = isPlaying || miniCoasting
     LaunchedEffect(miniMotorActive, animEnabled) {
         if (!animEnabled) {
-            miniAngularVel = 0f
+            miniAngularVelRef[0] = 0f
+            miniCoasting = false
             return@LaunchedEffect
         }
         if (!miniMotorActive) return@LaunchedEffect
+        miniCoasting = true
         var lastFrameNs = 0L
         while (true) {
             val stop = withFrameNanos { frameNs ->
                 if (lastFrameNs != 0L) {
                     val dtSec = ((frameNs - lastFrameNs) / 1_000_000_000f).coerceAtMost(0.05f)
                     val targetVel = if (latestIsPlaying) 64f else 0f
-                    val tau = if (targetVel > miniAngularVel) 0.22f else 0.30f
-                    miniAngularVel += (targetVel - miniAngularVel) * (1f - exp(-dtSec / tau))
-                    if (!latestIsPlaying && miniAngularVel < 0.4f) miniAngularVel = 0f
-                    miniVinylAngle = (miniVinylAngle + dtSec * miniAngularVel) % 360f
+                    var vel = miniAngularVelRef[0]
+                    val tau = if (targetVel > vel) 0.22f else 0.30f
+                    vel += (targetVel - vel) * (1f - exp(-dtSec / tau))
+                    if (!latestIsPlaying && vel < 0.4f) vel = 0f
+                    miniAngularVelRef[0] = vel
+                    miniVinylAngleState.floatValue = (miniVinylAngleState.floatValue + dtSec * vel) % 360f
                 }
                 lastFrameNs = frameNs
-                !latestIsPlaying && miniAngularVel <= 0.4f
+                !latestIsPlaying && miniAngularVelRef[0] <= 0.4f
             }
-            if (stop) break
+            if (stop) {
+                miniCoasting = false
+                break
+            }
         }
     }
 
@@ -965,57 +1067,14 @@ private fun MorphingMiniPlayerCapsule(
                 )
             }
     ) {
-        // 2-Tone Blue Mist Background Progress Overlay (consistent with YonSound Blue Mist theme)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val splitX = (size.width * smoothProgress).coerceIn(0f, size.width)
-            if (isDarkTheme) {
-                if (splitX > 0f) {
-                    drawRect(
-                        color = palette.progressTint.copy(alpha = 0.16f),
-                        topLeft = Offset.Zero,
-                        size = Size(splitX, size.height)
-                    )
-                }
-                if (splitX < size.width) {
-                    drawRect(
-                        color = Color(0xFF0A131E).copy(alpha = 0.30f),
-                        topLeft = Offset(splitX, 0f),
-                        size = Size(size.width - splitX, size.height)
-                    )
-                }
-                if (splitX > 2f && splitX < size.width - 2f) {
-                    drawLine(
-                        color = palette.progressTint.copy(alpha = 0.34f),
-                        start = Offset(splitX, 0f),
-                        end = Offset(splitX, size.height),
-                        strokeWidth = 1.4f
-                    )
-                }
-            } else {
-                if (splitX > 0f) {
-                    drawRect(
-                        color = palette.progressTint.copy(alpha = 0.14f),
-                        topLeft = Offset.Zero,
-                        size = Size(splitX, size.height)
-                    )
-                }
-                if (splitX < size.width) {
-                    drawRect(
-                        color = Color.White.copy(alpha = 0.38f),
-                        topLeft = Offset(splitX, 0f),
-                        size = Size(size.width - splitX, size.height)
-                    )
-                }
-                if (splitX > 2f && splitX < size.width - 2f) {
-                    drawLine(
-                        color = palette.progressTint.copy(alpha = 0.30f),
-                        start = Offset(splitX, 0f),
-                        end = Offset(splitX, size.height),
-                        strokeWidth = 1.4f
-                    )
-                }
-            }
-        }
+        // 2-Tone Blue Mist Background Progress Overlay isolated so 500ms position ticks never recompose the dock
+        MiniPlayerProgressOverlay(
+            playbackFlow = playbackFlow,
+            fallbackPlayback = playback,
+            trackDurationMs = track.durationMs,
+            isDarkTheme = isDarkTheme,
+            palette = palette
+        )
 
         // Subtle buffering indicator at bottom edge when resolving / buffering
         if (isResolving || playback.status == PlaybackStatus.BUFFERING) {
@@ -1048,7 +1107,7 @@ private fun MorphingMiniPlayerCapsule(
                                 alpha = vinylPeekAlpha
                                 scaleX = vinylPeekScale
                                 scaleY = vinylPeekScale
-                                rotationZ = miniVinylAngle
+                                rotationZ = miniVinylAngleState.floatValue
                             }
                             .clip(CircleShape)
                             .background(

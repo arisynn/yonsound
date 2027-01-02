@@ -47,6 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.yonsound.app.backup.YonsoundBackupPreview
 import com.yonsound.app.state.PlayerViewModel
 import com.yonsound.app.state.VerificationConsentRequest
@@ -141,19 +143,27 @@ internal fun YonsoundAppOverlays(
 ) {
     val appContext = LocalContext.current
     val strings = LocalYonsoundStrings.current
-    val needsLivePlayback = uiState.showNowPlaying ||
-        uiState.showQueueSheet ||
-        uiState.showAudioControlsSheet ||
+    val needsTimelinePlayback = uiState.showNowPlaying ||
         uiState.showLyrics ||
-        uiState.showRewind ||
+        uiState.showRewind
+    val needsCoarsePlayback = uiState.showQueueSheet ||
+        uiState.showAudioControlsSheet ||
         showSesiSheet ||
         uiState.trackInfoTarget != null ||
         showOfflineSheet ||
         diagnosticTarget != null
-    val playback = if (needsLivePlayback) {
-        viewModel.playback.collectAsStateWithLifecycle().value
-    } else {
-        PlaybackState()
+    val coarsePlaybackFlow = remember(viewModel.playback) {
+        viewModel.playback
+            .map { it.copy(positionMs = 0L, bufferedPositionMs = 0L) }
+            .distinctUntilChanged()
+    }
+    val initialCoarsePlayback = remember(viewModel.playback) { snapshotCoarsePlayback(viewModel.playback) }
+    val playback = when {
+        needsTimelinePlayback -> viewModel.playback.collectAsStateWithLifecycle().value
+        needsCoarsePlayback -> coarsePlaybackFlow.collectAsStateWithLifecycle(
+            initialValue = initialCoarsePlayback
+        ).value
+        else -> PlaybackState()
     }
     val needsRouteOptions = uiState.showNowPlaying || uiState.trackInfoTarget != null
     val streamRouteOptions = if (needsRouteOptions) {

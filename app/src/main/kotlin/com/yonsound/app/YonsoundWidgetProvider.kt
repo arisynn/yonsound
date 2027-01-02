@@ -153,6 +153,8 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
         /** Evicts all in-memory widget cover bitmaps when user clears temporary app cache. */
         internal fun clearArtworkMemoryCache() {
             runCatching { visualCache?.evictAll() }
+            cachedIdleDarkBackdrop = null
+            cachedIdleLightBackdrop = null
             lyricsCache.clear()
         }
 
@@ -666,12 +668,25 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun renderIdleBackdropBitmap(isDark: Boolean): Bitmap =
+        @Volatile
+        private var cachedIdleDarkBackdrop: Bitmap? = null
+
+        @Volatile
+        private var cachedIdleLightBackdrop: Bitmap? = null
+
+        private fun renderIdleBackdropBitmap(isDark: Boolean): Bitmap {
             if (isDark) {
-                renderAdaptiveBackdropBitmap(0xFF345773.toInt(), 0xFF101F2E.toInt(), isDark = true)
+                cachedIdleDarkBackdrop?.takeUnless { it.isRecycled }?.let { return it }
+                return renderAdaptiveBackdropBitmap(0xFF345773.toInt(), 0xFF101F2E.toInt(), isDark = true).also {
+                    cachedIdleDarkBackdrop = it
+                }
             } else {
-                renderAdaptiveBackdropBitmap(0xFF9AC2DC.toInt(), 0xFF6B97B4.toInt(), isDark = false)
+                cachedIdleLightBackdrop?.takeUnless { it.isRecycled }?.let { return it }
+                return renderAdaptiveBackdropBitmap(0xFF9AC2DC.toInt(), 0xFF6B97B4.toInt(), isDark = false).also {
+                    cachedIdleLightBackdrop = it
+                }
             }
+        }
 
         private fun renderSleeveWithVinylBitmap(
             squareArt: Bitmap,
@@ -750,9 +765,9 @@ class YonsoundWidgetProvider : AppWidgetProvider() {
         }
 
         private fun renderAdaptiveBackdropBitmap(primaryRgb: Int, secondaryRgb: Int, isDark: Boolean): Bitmap {
-            val w = 320
-            val h = 160
-            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val w = 240
+            val h = 120
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
             val canvas = Canvas(out)
 
             val colors = if (isDark) {

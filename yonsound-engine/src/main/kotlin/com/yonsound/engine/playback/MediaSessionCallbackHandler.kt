@@ -26,6 +26,7 @@ internal const val ACTION_TOGGLE_LIKE = "com.yonsound.action.TOGGLE_LIKE"
 internal const val ACTION_TOGGLE_SHUFFLE = "com.yonsound.action.TOGGLE_SHUFFLE"
 internal const val EXTRA_SHUFFLE_ENABLED = "shuffle_enabled"
 internal const val ACTION_REANCHOR_SHUFFLE = "com.yonsound.action.REANCHOR_SHUFFLE"
+internal const val EXTRA_PRESERVE_SHUFFLE_ORDER = "preserve_shuffle_order"
 internal const val ACTION_APPEND_SHUFFLED_TAIL = "com.yonsound.action.APPEND_SHUFFLED_TAIL"
 internal const val EXTRA_OLD_QUEUE_SIZE = "old_queue_size"
 internal const val ACTION_CYCLE_REPEAT = "com.yonsound.action.CYCLE_REPEAT"
@@ -109,6 +110,16 @@ internal fun buildAppendedShuffleOrder(
 
 internal fun MediaSession.ControllerInfo.isOwnApp(): Boolean = uid == Process.myUid()
 
+internal fun isValidShufflePermutation(order: IntArray, itemCount: Int): Boolean {
+    if (order.size != itemCount) return false
+    val seen = BooleanArray(itemCount)
+    for (idx in order) {
+        if (idx !in 0 until itemCount || seen[idx]) return false
+        seen[idx] = true
+    }
+    return true
+}
+
 /**
  * Handles Media3 [MediaSession.Callback] access control, media button key events,
  * media item URI resolution, custom notification layout buttons, and own-app custom commands.
@@ -121,13 +132,36 @@ internal class MediaSessionCallbackHandler(
     private val getNormalizeAudioEnabled: () -> Boolean,
     private val onApplyPreferredAudioDevice: (ExoPlayer, Int?) -> Pair<Boolean, Int?>,
     private val getPreferredAudioDeviceId: () -> Int?,
-    private val onMediaButtonPlayIntent: () -> Unit = {},
+    private val onApplyVolumeFactors: (sleepFade: Float?, crossfade: Float?) -> Unit = { _, _ -> },
+    private val onMediaButtonPlayIntent: () -> Boolean = { true },
     private val onMediaButtonPauseIntent: () -> Unit = {}
 ) : MediaSession.Callback {
     private var lastShuffleOrder: IntArray? = null
 
     fun clearShuffleOrderCache() {
         lastShuffleOrder = null
+    }
+
+    /**
+     * Synchronously updates [ExoPlayer]'s shuffle order on the service main thread immediately
+     * after items are appended to the tail of the queue, eliminating the IPC race window where
+     * `DefaultShuffleOrder` could insert autoplay tracks ahead of `currentIndex`.
+     */
+    fun appendShuffledTailAtomically(oldCount: Int) {
+        if (!player.shuffleModeEnabled || player.mediaItemCount <= 1) return
+        if (oldCount !in 1 until player.mediaItemCount) return
+        val wasPlayWhenReady = player.playWhenReady
+        val order = buildAppendedShuffleOrder(
+            previousOrder = lastShuffleOrder,
+            itemCount = player.mediaItemCount,
+            currentIndex = player.currentMediaItemIndex,
+            oldCount = oldCount
+        )
+        lastShuffleOrder = order
+        player.setShuffleOrder(DefaultShuffleOrder(order, System.nanoTime()))
+        if (wasPlayWhenReady && !player.playWhenReady) {
+            player.playWhenReady = true
+        }
     }
 
     override fun onConnect(
@@ -141,6 +175,7 @@ internal class MediaSessionCallbackHandler(
                     .add(YonsoundSourceBridge.setNormalizeAudioCommand())
                     .add(YonsoundSourceBridge.setEqCommand())
                     .add(YonsoundSourceBridge.setPreferredAudioDeviceCommand())
+                    .add(YonsoundSourceBridge.setVolumeFactorsCommand())
                     .add(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_REANCHOR_SHUFFLE, Bundle.EMPTY))
@@ -215,19 +250,17 @@ internal class MediaSessionCallbackHandler(
         }
         when (keyEvent.keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                if (player.isPlaying) {
+                if (player.playWhenReady) {
                     onMediaButtonPauseIntent()
                     player.pause()
-                } else if (player.mediaItemCount > 0) {
-                    onMediaButtonPlayIntent()
+                } else if (player.mediaItemCount > 0 && onMediaButtonPlayIntent()) {
                     if (player.playbackState == Player.STATE_IDLE) player.prepare()
                     player.play()
                 }
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                if (player.mediaItemCount > 0) {
-                    onMediaButtonPlayIntent()
+                if (player.mediaItemCount > 0 && onMediaButtonPlayIntent()) {
                     if (player.playbackState == Player.STATE_IDLE) player.prepare()
                     player.play()
                 }
@@ -262,10 +295,8 @@ internal class MediaSessionCallbackHandler(
             }
             // Let Media3's built-in multi-click detector handle wired HEADSETHOOK
             // (1x click = Play/Pause, 2x click = Next, 3x click = Previous).
+            // Audio focus & userManuallyPaused state are enforced in YonsoundMediaService.onPlayWhenReadyChanged.
             KeyEvent.KEYCODE_HEADSETHOOK -> {
-                if (player.mediaItemCount > 0 && player.playbackState == Player.STATE_IDLE) {
-                    player.prepare()
-                }
                 return super.onMediaButtonEvent(session, controllerInfo, intent)
             }
             else -> return super.onMediaButtonEvent(session, controllerInfo, intent)
@@ -319,7 +350,7 @@ internal class MediaSessionCallbackHandler(
                     !player.shuffleModeEnabled
                 }
                 val wasPlayWhenReady = player.playWhenReady
-                if (target && !player.shuffleModeEnabled && player.mediaItemCount > 1) {
+                if (target && (!player.shuffleModeEnabled || lastShuffleOrder == null) && player.mediaItemCount > 1) {
                     val order = buildAnchoredShuffleOrder(player.mediaItemCount, player.currentMediaItemIndex)
                     lastShuffleOrder = order
                     player.setShuffleOrder(DefaultShuffleOrder(order, System.nanoTime()))
@@ -339,7 +370,13 @@ internal class MediaSessionCallbackHandler(
                 }
                 if (player.shuffleModeEnabled && player.mediaItemCount > 1) {
                     val wasPlayWhenReady = player.playWhenReady
-                    val order = buildAnchoredShuffleOrder(player.mediaItemCount, player.currentMediaItemIndex)
+                    val preserveExisting = args.getBoolean(EXTRA_PRESERVE_SHUFFLE_ORDER, false)
+                    val existing = lastShuffleOrder
+                    val order = if (preserveExisting && existing != null && isValidShufflePermutation(existing, player.mediaItemCount)) {
+                        existing
+                    } else {
+                        buildAnchoredShuffleOrder(player.mediaItemCount, player.currentMediaItemIndex)
+                    }
                     lastShuffleOrder = order
                     player.setShuffleOrder(DefaultShuffleOrder(order, System.nanoTime()))
                     if (wasPlayWhenReady && !player.playWhenReady) {
@@ -355,19 +392,9 @@ internal class MediaSessionCallbackHandler(
                     return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
                 }
                 val oldCount = args.getInt(EXTRA_OLD_QUEUE_SIZE, -1)
-                if (player.shuffleModeEnabled && player.mediaItemCount > 1 && oldCount in 1 until player.mediaItemCount) {
-                    val wasPlayWhenReady = player.playWhenReady
-                    val order = buildAppendedShuffleOrder(
-                        previousOrder = lastShuffleOrder,
-                        itemCount = player.mediaItemCount,
-                        currentIndex = player.currentMediaItemIndex,
-                        oldCount = oldCount
-                    )
-                    lastShuffleOrder = order
-                    player.setShuffleOrder(DefaultShuffleOrder(order, System.nanoTime()))
-                    if (wasPlayWhenReady && !player.playWhenReady) {
-                        player.playWhenReady = true
-                    }
+                // If YonsoundSessionPlayer already updated lastShuffleOrder atomically during addMediaItems, skip duplicate reshuffle.
+                if (lastShuffleOrder?.size != player.mediaItemCount) {
+                    appendShuffledTailAtomically(oldCount)
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
@@ -439,6 +466,23 @@ internal class MediaSessionCallbackHandler(
                         }
                     )
                 )
+            }
+            YonsoundSourceBridge.SET_VOLUME_FACTORS_ACTION -> {
+                if (!controller.isOwnApp()) {
+                    return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                }
+                val sleepFade = if (args.containsKey(YonsoundSourceBridge.VOLUME_SLEEP_FADE_FACTOR)) {
+                    args.getFloat(YonsoundSourceBridge.VOLUME_SLEEP_FADE_FACTOR, 1.0f)
+                } else {
+                    null
+                }
+                val crossfade = if (args.containsKey(YonsoundSourceBridge.VOLUME_CROSSFADE_FACTOR)) {
+                    args.getFloat(YonsoundSourceBridge.VOLUME_CROSSFADE_FACTOR, 1.0f)
+                } else {
+                    null
+                }
+                onApplyVolumeFactors(sleepFade, crossfade)
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
         }
