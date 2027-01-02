@@ -11,6 +11,34 @@ Item prioritas utama dari audit teknis sudah diselesaikan di **`v1.2.1`** (`vers
 
 ---
 
+## Rencana Desain Pemutar Baru — Editorial Dial Player (Dicatat 2 Jan 2027 — Belum Dikerjakan)
+
+Referensi visual tersimpan di: [`docs/design/player-editorial-dial-concept.jpg`](docs/design/player-editorial-dial-concept.jpg)
+
+![Konsep Desain Editorial Dial Player](docs/design/player-editorial-dial-concept.jpg)
+
+### Spesifikasi Tata Letak & Interaksi
+- [ ] **Header Editorial (Kiri Atas — mengikuti mode mirror)**
+  - Judul lagu besar dengan tipografi editorial tegas (*display serif / bold*, adaptif untuk judul panjang), nama artis huruf kapital bersih di bawahnya, dan label konteks pemutaran (*playlist / album / radio / antrean*, mis. *`i go back to you.`*) berformat miring.
+  - **Logo Antrean pada baris konteks**: tambahkan ikon antrean (mis. ikon *queue list*) di samping teks konteks miring tersebut; ketuk untuk membuka panel/sheet **Antrean** (*Queue*).
+- [ ] **Sampul Lingkaran Asimetris & Seekbar Busur Dial (Statis, Tanpa Putaran)**
+  - Sampul album berbentuk lingkaran besar yang sedikit terpotong (*bleed*) di sisi kanan (default) dengan **cover statis / tidak berputar** (berbeda dari piringan vinyl sebelumnya).
+  - **Curved Radial Tick-Mark Seekbar**: garis busur melingkari sisi tepi sampul lengkap dengan *tick marks* halus, indikator posisi aktif bercahaya lembut beserta stempel waktu berjalan (mis. `0:43`), serta durasi total/sisa waktu (mis. `3:21`) di ujung busur; mendukung geser (*scrub*) langsung sepanjang busur.
+- [ ] **Kapsul Kontrol Vertikal Mengambang (Default di Kiri, Bisa di-Mirror ke Kanan)**
+  - Kapsul vertikal mengambang berisi 5 kontrol inti: **Sebelumnya (`|<`)**, tombol bulat menonjol **Putar/Jeda**, **Berikutnya (`>|`)**, **Suka (`♡`)**, dan **Lainnya (`...`)**.
+  - **Menu Titik Tiga (`...`)**: menampung seluruh kontrol sekunder yang disesuaikan rapi agar tidak ada fitur yang hilang — *Acak (Shuffle)*, *Ulangi (Repeat)*, *Simpan / Tambah ke Playlist*, *Bagikan*, *Sleep Timer*, *Audio / EQ / Output*, *Info Lagu & Ganti Jalur*, *Sesi (Denger Bareng)*, dan *AOD / opsi pemutar*.
+  - **Opsi Mirror di Pengaturan**: tambahkan pengaturan (di *Pengaturan → Tampilan / Pemutar*) untuk membalik sisi tata letak (**default: kontrol vertikal di kiri**, sampul di kanan; **mirror: kontrol vertikal di kanan**, sampul + busur seekbar di kiri dengan perataan header & lirik ikut menyesuaikan untuk kenyamanan satu tangan).
+- [ ] **Pratinjau Lirik Live di Bagian Bawah**
+  - Di bawah sampul lingkaran, tampilkan **lirik tersinkron langsung (live)** — baris aktif tebal kontras tinggi + baris berikutnya lebih redup.
+  - **Ketuk untuk buka layar penuh**: saat pratinjau lirik diketuk, langsung membuka tampilan **Lirik Penuh** seperti layar sebelumnya (mendukung romanisasi, ketuk baris untuk lompat waktu, dan kartu bagikan lirik).
+- [ ] **Animasi Ganti Lagu yang Halus & Sinematik**
+  - Tambahkan transisi ganti lagu yang terasa hidup namun tetap elegan untuk cover statis: animasi masuk/keluar sampul lingkaran sesuai arah (*next/prev* — mis. *directional slide + soft scale/crossfade*), transisi teks judul/artis/konteks yang berjenjang (*staggered*), *sweep* halus pada jarum/indikator busur waktu, dan *crossfade* lirik live — tetap menghormati pengaturan animator sistem (`areSystemAnimatorsEnabled`).
+- [ ] **Pertahankan Desain Pemutar Lama (Vinyl) di Pengaturan (Jangan Dihapus)**
+  - Desain **Pemutar Vinyl** lama tetap dipertahankan utuh (jangan dihapus) dan dapat dipilih melalui opsi **Gaya Pemutar** di *Pengaturan → Tampilan / Pemutar* (pengguna bebas berpindah antara **Editorial Dial** dan **Vinyl Klasik**).
+- [ ] **Dukungan Mode Terang & Gelap**: pertahankan estetika **Blue Mist** lembut untuk Mode Terang (sesuai desain referensi) dan padanan gelap kontras nyaman untuk Mode Gelap.
+
+---
+
 ## Bug & Permintaan Baru (Dicatat 24 Des 2026 — Perbaikan Diterapkan)
 
 - [x] **Bug: Cover art tidak ikut ter-update di Lock Screen / Notification Shade**
